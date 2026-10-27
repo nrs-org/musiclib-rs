@@ -119,10 +119,12 @@ Each backend module mirrors the API entity it wraps (e.g. `musicbrainz/{artist,r
 `HttpClientConfig::build()` composes a layered client, innermost → outermost:
 
 ```
-DefaultHttpClient → DomainScheduler → Coalescer (opt) → DB cache (opt) → Memory cache (opt) → Activity layer
+DefaultHttpClient → DomainScheduler → Coalescer (opt) → DB cache (opt) → Memory cache (opt) → Activity layer → Usage layer
 ```
 
 Cache hits at an outer layer bypass scheduling and batching.
+
+`http::usage` counts requests per job: a `Usage` set with `usage::scope` (carried into `Activity::spawn` tasks) is tagged on each request by the outermost layer, a coalesced batch carries every member's, and `QuotaCounter` charges YouTube units to each. The server's Jobs view reads it (`ingest_progress::JobProgressSink`).
 
 `Coalescer` (`http/coalescer.rs`) merges single-entity requests matched by per-backend `CoalesceRule`s (YouTube `videos`/`channels`/`playlists.list`, Spotify tracks/albums/artists) into batched calls. Full batches fire immediately; partial batches fire only when `http::Activity` (`http/activity.rs`) reports the process idle, i.e. every piece of running work is parked in a coalescer queue. Traversal roots must be wrapped in `Activity::global().track(..)` (the pipeline does this) so CPU work between awaits isn't mistaken for idleness; tasks started with `Activity::spawn` are tracked too, including while queued for their first poll. `DomainScheduler` (`http/scheduler.rs`) enforces per-domain concurrency and a two-phase retry on 429 (and per-domain extra statuses like MusicBrainz's 503): phase 1 honours `Retry-After` for N attempts, phase 2 is exponential backoff. The special host key `"*"` is the default applied to unlisted domains. Host keys include the port (`localhost:5000`), so self-hosted services get their own cap; the import walk is parallel, so an uncapped one can be overloaded.
 

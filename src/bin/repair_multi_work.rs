@@ -36,7 +36,7 @@ use musiclib_rs::{
     app_dirs,
     http::HttpClientConfig,
     musicdb::{MusicDb, merge_songs, songs_from_track_extra},
-    pipeline::{progress::HttpActivityClient, softmatch::edition_guard_violations},
+    pipeline::softmatch::edition_guard_violations,
     providers::{
         FetchProvider,
         registry::{RegistryConfig, build_providers},
@@ -473,7 +473,7 @@ async fn run() -> anyhow::Result<()> {
     let mut http_config: HttpClientConfig =
         load_config(args.http_config.as_deref(), &config_dir.join("http.yaml")).await?;
     http_config.coalescer_rules = musiclib_rs::providers::registry::coalesce_rules();
-    let http = HttpActivityClient::new(http_config.build().await?);
+    let http = http_config.build().await?;
     let providers = build_providers(&registry_config, http)?;
 
     let db_path = args

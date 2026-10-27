@@ -42,6 +42,9 @@ impl HttpClient for QuotaCounter {
     ) -> Result<Arc<Response>, Error> {
         if req.url.starts_with(YOUTUBE_API_PREFIX) {
             self.youtube_count.fetch_add(1, Ordering::Relaxed);
+            for usage in &req.usage {
+                usage.charge_youtube_unit();
+            }
         }
         self.inner.make_request(req, body_extractor).await
     }
