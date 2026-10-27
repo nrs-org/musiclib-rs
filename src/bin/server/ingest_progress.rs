@@ -7,7 +7,7 @@
 //! how this is wired to a job.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -15,7 +15,7 @@ use std::{
 };
 
 use musiclib_rs::pipeline::{
-    progress::HttpActivityClient,
+    progress::{DomainActivity, HttpActivityClient},
     state::{ImportPhase, ImportProgress},
 };
 use serde_json::json;
@@ -43,11 +43,16 @@ const MAX_FAILURES: usize = 100;
 
 pub struct JobProgressSink {
     handle: JobHandle,
+    /// Process-wide like `youtube_quota`: the job reports each host's `done`
+    /// past `http_done_start`.
     activity: Arc<HttpActivityClient>,
+    http_done_start: HashMap<String, usize>,
     /// Shared with every other job (and the CLI's own counter is per-run) —
     /// a process-wide running total, same scope as `activity`. See
-    /// `AppState::youtube_quota`.
+    /// `AppState::youtube_quota`. The job reports what it adds past
+    /// `youtube_quota_start`; jobs that overlap count each other's units.
     youtube_quota: Arc<AtomicU64>,
+    youtube_quota_start: u64,
     fetched: AtomicU64,
     failed: AtomicU64,
     recent: Mutex<VecDeque<String>>,
@@ -64,10 +69,18 @@ impl JobProgressSink {
         activity: Arc<HttpActivityClient>,
         youtube_quota: Arc<AtomicU64>,
     ) -> Arc<Self> {
+        let http_done_start = activity
+            .snapshot()
+            .into_iter()
+            .map(|d| (d.host, d.done))
+            .collect();
+        let youtube_quota_start = youtube_quota.load(Ordering::Relaxed);
         Arc::new(Self {
             handle,
             activity,
+            http_done_start,
             youtube_quota,
+            youtube_quota_start,
             fetched: AtomicU64::new(0),
             failed: AtomicU64::new(0),
             recent: Mutex::new(VecDeque::with_capacity(RECENT_LINES)),
@@ -96,6 +109,17 @@ impl JobProgressSink {
         recent.push_back(line);
     }
 
+    /// The activity snapshot with each host's `done` counted from the job's
+    /// start, leaving out hosts the job hasn't touched.
+    fn http_snapshot(&self) -> Vec<DomainActivity> {
+        let mut http = self.activity.snapshot();
+        for d in &mut http {
+            d.done -= self.http_done_start.get(&d.host).copied().unwrap_or(0);
+        }
+        http.retain(|d| d.in_flight > 0 || d.done > 0);
+        http
+    }
+
     fn report(&self, message: String) {
         let recent: Vec<String> = self.recent.lock().unwrap().iter().cloned().collect();
         let failures = self.failures.lock().unwrap().clone();
@@ -104,8 +128,9 @@ impl JobProgressSink {
             "entries_failed": self.failed.load(Ordering::Relaxed),
             "recent": recent,
             "failures": failures,
-            "http": self.activity.snapshot(),
-            "youtube_quota_units": self.youtube_quota.load(Ordering::Relaxed),
+            "http": self.http_snapshot(),
+            "youtube_quota_units":
+                self.youtube_quota.load(Ordering::Relaxed) - self.youtube_quota_start,
         });
         if let serde_json::Value::Object(detail) = &mut detail {
             for (k, v) in self.extra.lock().unwrap().iter() {
