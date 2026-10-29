@@ -11,8 +11,8 @@ use crate::providers::{
     },
     std_values::StandardRoleNames,
     types::{
-        Alias, CachedChildSource, ChildRef, Contribution, EntityResult, EntrySpecificData,
-        EntryType, Error, TrackPosition,
+        CachedChildSource, ChildRef, Contribution, EntityResult, EntrySpecificData, EntryType,
+        Error, TrackPosition,
     },
 };
 
@@ -170,7 +170,7 @@ pub(crate) fn artist_child_refs(artists: &[ReleaseArtist]) -> Vec<ChildRef> {
                 HashSet::from([artist_url(&a.id.to_string())]),
             )]
             .into(),
-            name: Some(a.name.clone()),
+            name: Some(super::display_name(&a.name, true)),
             contributions: vec![Contribution {
                 role: if a.role.is_empty() {
                     StandardRoleNames::LISTED_ARTIST.into()
@@ -179,16 +179,29 @@ pub(crate) fn artist_child_refs(artists: &[ReleaseArtist]) -> Vec<ChildRef> {
                 },
                 main_artist: a.role.is_empty(),
                 source: SOURCE.into(),
-                extra: serde_json::json!({
-                    "index": i,
-                    "credited_name": if a.anv.is_empty() { &a.name } else { &a.anv },
-                    "joinphrase": a.join,
-                    "tracks": a.tracks,
-                }),
+                extra: credit_extra(i, a),
             }],
             ..Default::default()
         })
         .collect()
+}
+
+/// A credit's `extra`: its credited name is cleaned like the artist's own
+/// (`super::names`), with the printed one kept as `credited_name_raw` when
+/// that changed it.
+fn credit_extra(index: usize, a: &ReleaseArtist) -> serde_json::Value {
+    let raw = if a.anv.is_empty() { &a.name } else { &a.anv };
+    let credited = super::display_name(raw, true);
+    let mut extra = serde_json::json!({
+        "index": index,
+        "credited_name": credited,
+        "joinphrase": a.join,
+        "tracks": a.tracks,
+    });
+    if &credited != raw {
+        extra["credited_name_raw"] = serde_json::json!(raw);
+    }
+    extra
 }
 
 /// Staff credits printed in the release's main credit section, retaining
@@ -313,7 +326,7 @@ pub async fn get_release(client: &DiscogsClient, url: &str) -> Result<EntityResu
                         HashSet::from([track_url(id, &effective_pos)]),
                     )]
                     .into(),
-                    name: Some(t.title.clone()),
+                    name: Some(super::display_name(&t.title, false)),
                     duration_ms: t.duration.as_deref().and_then(parse_duration_ms),
                     appears_on: false,
                     position: Some(effective_pos),
@@ -364,12 +377,7 @@ pub async fn get_release(client: &DiscogsClient, url: &str) -> Result<EntityResu
                 num_tracks: Some(num_tracks),
             },
             children,
-            aliases: vec![Alias {
-                name: r.title.clone(),
-                source: SOURCE.into(),
-                primary: true,
-                ..Default::default()
-            }],
+            aliases: super::aliases(&r.title, false, true),
         });
         async move { result }
     })
@@ -398,6 +406,23 @@ mod tests {
 
     fn release_api_url(id: &str) -> String {
         DiscogsClient::build_url(&format!("releases/{id}"), &[])
+    }
+
+    #[test]
+    fn artist_credit_drops_the_discogs_artist_number() {
+        let artist = super::ReleaseArtist {
+            id: 1,
+            name: "Hama (20)".into(),
+            anv: String::new(),
+            join: String::new(),
+            role: String::new(),
+            tracks: String::new(),
+        };
+        let refs = super::artist_child_refs(&[artist]);
+        assert_eq!(refs[0].name.as_deref(), Some("Hama"));
+        let extra = &refs[0].contributions[0].extra;
+        assert_eq!(extra["credited_name"], "Hama");
+        assert_eq!(extra["credited_name_raw"], "Hama (20)");
     }
 
     #[test]

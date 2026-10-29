@@ -15,6 +15,14 @@
 #   fetched.
 # - Artists encountered along the way are leaves: their own discographies
 #   are NOT fetched.
+# - YouTube channel and Niconico account contents (uploads, playlists,
+#   mylists, series) are not fetched: MusicBrainz, Spotify and Discogs carry
+#   the discography, and MVs come in where MusicBrainz links them to a
+#   recording. For an artist whose uploads are the discography (utaite,
+#   VTubers), use utaite_ or vtuber_fetch_discography.yaml instead.
+# - YouTube Music albums and singles (`OLAK5uy_…` playlists, from the
+#   channel's YouTube Music discography) are the artist's own releases, so
+#   they're still fetched, with their tracks (`ytmusic_release`).
 #
 # Use no_fetch_discography.yaml as the options when you want the opposite.
 
@@ -22,6 +30,19 @@ main:
   child_rules:
     - match: { entry_type: artist }
       fetch: ./no_fetch_discography.yaml::main  # artists fetched as leaves
+    - match:
+        all:
+          - { external_type: "youtube:playlist" }
+          - { url_regex: "[?&]list=OLAK5uy_" }
+      fetch: ytmusic_release                    # YouTube Music albums and singles
+    - match:
+        any:
+          - { external_type: "youtube:video" }
+          - { external_type: "youtube:playlist" }
+          - { external_type: "nicovideo:video" }
+          - { external_type: "nicovideo:mylist" }
+          - { external_type: "nicovideo:series" }
+      fetch: null                               # other channel / account contents
     - match: { appears_on: true }
       fetch: ./no_fetch_discography.yaml::main  # releases they only appear on: tracklist as stubs
     - match:
@@ -38,3 +59,15 @@ track:
   child_rules:
     - match: always
       fetch: ./no_fetch_discography.yaml::main  # album(s), credits, original: one hop
+
+ytmusic_release:
+  child_rules:
+    - match: { entry_type: artist }
+      fetch: ./no_fetch_discography.yaml::main  # artists fetched as leaves
+    - match:
+        all:
+          - { entry_type: track }
+          - { not: { duration_range: { min: 60000, max: 1200000 } } }
+      fetch: null                               # same track filter as `main`
+    - match: { entry_type: track }
+      fetch: track

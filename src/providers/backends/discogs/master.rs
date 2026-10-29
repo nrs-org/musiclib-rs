@@ -106,7 +106,7 @@ impl PageFetcher for MasterVersionsPageFetcher {
                     HashSet::from([release_url(&v.id.to_string())]),
                 )]
                 .into(),
-                name: v.title,
+                name: v.title.map(|t| super::display_name(&t, false)),
                 ..Default::default()
             })
             .collect();
@@ -174,12 +174,7 @@ pub async fn get_master(client: &DiscogsClient, url: &str) -> Result<EntityResul
                 Arc::new(CachedChildSource::from_children(artist_refs)),
                 Arc::new(CachedChildSource::new(Box::new(versions_source))),
             ],
-            aliases: vec![crate::providers::types::Alias {
-                name: m.title.clone(),
-                source: SOURCE.into(),
-                primary: true,
-                ..Default::default()
-            }],
+            aliases: super::aliases(&m.title, false, true),
         });
         async move { result }
     })

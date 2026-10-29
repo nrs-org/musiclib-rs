@@ -10,7 +10,7 @@ use crate::providers::{
             parse_duration_ms, parse_track_position, release_credit_refs,
         },
     },
-    types::{Alias, CachedChildSource, EntityResult, EntrySpecificData, Error, TrackPosition},
+    types::{CachedChildSource, EntityResult, EntrySpecificData, Error, TrackPosition},
 };
 
 pub async fn get_track(client: &DiscogsClient, url: &str) -> Result<EntityResult<()>, Error> {
@@ -81,12 +81,7 @@ pub async fn get_track(client: &DiscogsClient, url: &str) -> Result<EntityResult
                             songs: vec![],
                         },
                         children: vec![Arc::new(CachedChildSource::from_children(artist_refs))],
-                        aliases: vec![Alias {
-                            name: t.title.clone(),
-                            source: SOURCE.into(),
-                            primary: true,
-                            ..Default::default()
-                        }],
+                        aliases: super::aliases(&t.title, false, true),
                     })
                 }
             };

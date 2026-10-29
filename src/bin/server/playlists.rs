@@ -26,7 +26,6 @@ use std::{
 };
 
 use bytes::Bytes;
-use futures::future::join_all;
 use hyper::{Method, StatusCode};
 use musiclib_rs::musicdb::{Error as DbError, NewPlaylistItem, PlaylistRow};
 use serde::Deserialize;
@@ -190,22 +189,18 @@ async fn show(state: &Arc<AppState>, id: i64) -> HyperResponse {
         Err(e) => return internal(&e.to_string()),
     };
     // Credits are per soft-identity, like the graph's: one line per entry.
-    let lines = join_all(
-        entry_ids
-            .iter()
-            .map(|&id| crate::playback::artist_line(&state.db, id, None)),
-    )
-    .await;
-    let artists: HashMap<i64, Vec<String>> = entry_ids
-        .iter()
-        .zip(lines)
-        .map(|(&id, line)| {
-            let names = line
-                .map(|artists| artists.into_iter().map(|a| a.name).collect())
-                .unwrap_or_default();
-            (id, names)
-        })
-        .collect();
+    // Missing lines just leave the items unlabelled.
+    let artists: HashMap<i64, Vec<String>> =
+        match crate::playback::artist_lines(&state.db, &entry_ids).await {
+            Ok(lines) => lines
+                .into_iter()
+                .map(|(id, line)| (id, line.into_iter().map(|a| a.name).collect()))
+                .collect(),
+            Err(e) => {
+                tracing::warn!("couldn't read playlist artist lines: {e:#}");
+                HashMap::new()
+            }
+        };
     let items: Vec<Value> = items
         .iter()
         .map(|item| {

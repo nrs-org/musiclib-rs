@@ -150,13 +150,7 @@ fn edition_sort_rank(ed: &EditionRef) -> u8 {
 /// Every member of `entry_id`'s soft-identity component, `entry_id` included
 /// — a solo (no soft links) entry is a one-member component of itself.
 pub async fn component_members(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<i64>> {
-    let (projection, _) = db.display_projections_around(&[entry_id]).await?;
-    let canonical = projection.component_of(entry_id).unwrap_or(entry_id);
-    Ok(projection
-        .members_by_component
-        .get(&canonical)
-        .cloned()
-        .unwrap_or_else(|| vec![entry_id]))
+    Ok(db.display_groups(&[entry_id]).await?.members(entry_id))
 }
 
 /// One row of `dedupe_by_edition`: the edition group's default edition,
@@ -295,7 +289,7 @@ pub async fn entry_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<Cr
     let mut artist_ids: Vec<i64> = Vec::new();
     let mut imported_names = HashMap::new();
     for &m in &members {
-        for c in db.main_artist_credits(m).await? {
+        for (_, c) in db.main_artist_credits(&[m]).await? {
             if let Some(name) = c.credited_name.filter(|n| !n.is_empty()) {
                 imported_names.entry(c.artist_entry_id).or_insert(name);
             }
@@ -371,21 +365,14 @@ pub async fn entry_aliases(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<St
 
 /// Just the display title and component-wide sources of each of `ids` —
 /// what `entry_summaries_with` computes for `title`/`sources`, without
-/// resolving every edition sibling. For listings of hundreds of entries,
+/// resolving every edition sibling. `members_of` gives each id's
+/// soft-identity members. For listings of hundreds of entries,
 /// where some may sit in a huge edition group.
-pub async fn entry_titles_with(
+pub async fn entry_titles_by(
     db: &MusicDb,
     ids: &[i64],
-    projection: &SoftIdentityProjection,
+    members_of: impl Fn(i64) -> Vec<i64>,
 ) -> anyhow::Result<HashMap<i64, (Option<String>, Vec<SourceRef>)>> {
-    let members_of = |id: i64| {
-        let canonical = projection.component_of(id).unwrap_or(id);
-        projection
-            .members_by_component
-            .get(&canonical)
-            .cloned()
-            .unwrap_or_else(|| vec![id])
-    };
     let expanded: Vec<i64> = ids
         .iter()
         .flat_map(|&id| members_of(id))
@@ -447,6 +434,28 @@ pub async fn entry_summaries_with(
     projection: &SoftIdentityProjection,
     editions: &EditionProjection,
 ) -> anyhow::Result<HashMap<i64, EntrySummary>> {
+    summaries(db, ids, projection, editions, true).await
+}
+
+/// `entry_summaries_with` without `editions`, which is every sibling of
+/// every id: quadratic over a song when `ids` are its versions (the
+/// relations graph).
+pub async fn entry_summaries_without_editions(
+    db: &MusicDb,
+    ids: &[i64],
+    projection: &SoftIdentityProjection,
+    editions: &EditionProjection,
+) -> anyhow::Result<HashMap<i64, EntrySummary>> {
+    summaries(db, ids, projection, editions, false).await
+}
+
+async fn summaries(
+    db: &MusicDb,
+    ids: &[i64],
+    projection: &SoftIdentityProjection,
+    editions: &EditionProjection,
+    with_editions: bool,
+) -> anyhow::Result<HashMap<i64, EntrySummary>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -470,6 +479,9 @@ pub async fn entry_summaries_with(
     for &id in ids {
         let canonical = projection.component_of(id).unwrap_or(id);
         fetch_component(canonical, &mut components);
+        if !with_editions {
+            continue;
+        }
         for sibling in editions.members_of(canonical) {
             fetch_component(sibling, &mut components);
         }
@@ -524,8 +536,12 @@ pub async fn entry_summaries_with(
         let release_date = earliest_release(&member_sources);
 
         let default_canonical = editions.default_member_of(canonical);
-        let mut edition_list: Vec<EditionRef> = editions
-            .members_of(canonical)
+        let siblings = if with_editions {
+            editions.members_of(canonical)
+        } else {
+            Vec::new()
+        };
+        let mut edition_list: Vec<EditionRef> = siblings
             .into_iter()
             .map(|sib| {
                 let sib_members = components.get(&sib).cloned().unwrap_or_else(|| vec![sib]);

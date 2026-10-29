@@ -119,6 +119,38 @@ pub struct Alias {
     pub extra: serde_json::Value,
     // treat this with a grain of salt, an entry will have many "primary" aliases (each provider has at least one).
     pub primary: bool,
+    /// A provider's raw name that a cleanup rule replaced (Discogs' `Hama
+    /// (20)`, YouTube Music's `Album - X`): stored so the rule can be
+    /// undone, but never shown, searched or matched on.
+    pub demoted: bool,
+}
+
+impl Alias {
+    /// The aliases for a provider's `raw` name that a cleanup rule turned
+    /// into `names` (original first): the first is primary when `primary`
+    /// is, the rest are plain aliases, and `raw` itself is kept demoted
+    /// unless the rule left it as it was.
+    pub fn cleaned(source: &str, raw: &str, names: &[&str], primary: bool) -> Vec<Alias> {
+        let mut out: Vec<Alias> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| Alias {
+                name: (*name).to_string(),
+                source: source.to_string(),
+                primary: primary && i == 0,
+                ..Default::default()
+            })
+            .collect();
+        if names != [raw] {
+            out.push(Alias {
+                name: raw.to_string(),
+                source: source.to_string(),
+                demoted: true,
+                ..Default::default()
+            });
+        }
+        out
+    }
 }
 
 /// A picture of an entity — album cover, artist photo, video thumbnail — as

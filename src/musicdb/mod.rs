@@ -154,6 +154,9 @@ mod entry_alias {
         pub locale: Option<String>,
         pub extra: Option<String>,
         pub primary: bool,
+        /// See `providers::types::Alias::demoted`. Readers skip these rows.
+        #[sea_orm(default_value = false)]
+        pub demoted: bool,
         /// See `entry_source::Model::run_id`.
         pub run_id: Option<i64>,
     }
@@ -549,11 +552,15 @@ mod dedup_block_key {
 // triple regardless of which side was passed first. Disabling a row (enabled=0)
 // tombstones the decision without losing history.
 mod batch;
+mod discography;
+mod display_groups;
 mod jobs;
 mod playlists;
 mod roots;
 mod songs;
 pub use batch::{FetchedPair, NewChildEdge, StubPair};
+pub use discography::{CreditFact, ListingFact, SourceFact};
+pub use display_groups::DisplayGroups;
 pub use jobs::JobRunRow;
 pub use playlists::{NewPlaylistItem, PlaylistItemRow, PlaylistRow};
 pub use roots::{NewUpdateRoot, UpdateRootEdit, UpdateRootRow};
@@ -1330,6 +1337,72 @@ fn build_edition_projection(
         conflicts,
         different,
     }
+}
+
+/// What the display projections treat as one identity: a confirmed
+/// `same_identity` or softmatch's `variant` (see
+/// `soft_identity_projection_for_display`).
+const DISPLAY_SAME_KINDS: &[&str] = &[SAME_IDENTITY, "variant"];
+
+/// Every relation kind either display projection reads, as a SQL list.
+/// Compile-time constants, so safe to inline as SQL literals.
+fn display_kinds_sql() -> String {
+    DISPLAY_SAME_KINDS
+        .iter()
+        .chain(EDITION_KINDS)
+        .chain([&DIFFERENT_IDENTITY, &DIFFERENT_SONG])
+        .map(|kind| format!("'{kind}'"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The enabled display-kind relations in the region reachable from `seeds`
+/// through them (see `display_projections_region`).
+async fn region_relations_on<C: ConnectionTrait>(
+    db: &C,
+    seeds: &[i64],
+) -> Result<Vec<RelationRow>, Error> {
+    let kinds = display_kinds_sql();
+    let stmt = Statement::from_sql_and_values(
+        db.get_database_backend(),
+        format!(
+            "WITH RECURSIVE region(id) AS (
+               SELECT value FROM json_each(?)
+               UNION
+               SELECT r.entry_b FROM entry_relation r JOIN region ON r.entry_a = region.id
+               WHERE r.enabled AND r.kind IN ({kinds})
+               UNION
+               SELECT r.entry_a FROM entry_relation r JOIN region ON r.entry_b = region.id
+               WHERE r.enabled AND r.kind IN ({kinds})
+             )
+             SELECT r.* FROM entry_relation r
+             WHERE r.enabled AND r.kind IN ({kinds}) AND r.entry_a IN region"
+        ),
+        [serde_json::to_string(seeds).expect("ids serialize").into()],
+    );
+    Ok(entry_relation::Entity::find()
+        .from_raw_sql(stmt)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(RelationRow::from)
+        .collect())
+}
+
+/// Both display projections over `seeds` and the endpoints of `relations`,
+/// which must hold every display-kind relation among them.
+fn build_display_projections(
+    seeds: impl IntoIterator<Item = i64>,
+    relations: Vec<RelationRow>,
+) -> (SoftIdentityProjection, EditionProjection) {
+    let nodes: BTreeSet<i64> = seeds
+        .into_iter()
+        .chain(relations.iter().flat_map(|r| [r.entry_a, r.entry_b]))
+        .collect();
+    let identity =
+        build_soft_identity_projection(nodes, relations.iter().cloned(), DISPLAY_SAME_KINDS);
+    let editions = build_edition_projection(&identity, relations);
+    (identity, editions)
 }
 
 /// Max pairs per `pair_condition` query. Each pair becomes one OR branch;
@@ -2227,10 +2300,18 @@ impl MusicDb {
         // After the migrations: rebuilding `entry_source` (user_version 4)
         // drops its triggers.
         sea_orm::ConnectionTrait::execute_unprepared(&db, ENTRY_CHANGED_TRIGGERS).await?;
-        Ok(Self {
+        sea_orm::ConnectionTrait::execute_unprepared(&db, &display_groups::schema_sql()).await?;
+        let mdb = Self {
             db,
             write_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
-        })
+        };
+        if user_version < 13 {
+            // `display_group` starts empty; fill it once.
+            mdb.rebuild_display_groups().await?;
+            sea_orm::ConnectionTrait::execute_unprepared(&mdb.db, "PRAGMA user_version = 13;")
+                .await?;
+        }
+        Ok(mdb)
     }
 
     /// Path of the main database file, or `None` for an in-memory database.
@@ -2353,7 +2434,8 @@ impl MusicDb {
              JOIN entry_alias ea ON ea.id = entry_alias_fts.rowid \
              JOIN entry_source es ON es.source = ea.source AND es.identifier = ea.identifier \
              JOIN entry e ON e.id = es.entry_id \
-             WHERE entry_alias_fts MATCH ? AND (?2 IS NULL OR e.entry_type = ?2) \
+             WHERE entry_alias_fts MATCH ? AND NOT ea.demoted \
+               AND (?2 IS NULL OR e.entry_type = ?2) \
              GROUP BY es.entry_id \
              ORDER BY MIN(entry_alias_fts.rank) \
              LIMIT ?3",
@@ -2389,7 +2471,8 @@ impl MusicDb {
              FROM entry_alias ea \
              JOIN entry_source es ON es.source = ea.source AND es.identifier = ea.identifier \
              JOIN entry e ON e.id = es.entry_id \
-             WHERE ea.name LIKE ? ESCAPE '\\' AND (?2 IS NULL OR e.entry_type = ?2) \
+             WHERE ea.name LIKE ? ESCAPE '\\' AND NOT ea.demoted \
+               AND (?2 IS NULL OR e.entry_type = ?2) \
              LIMIT ?3",
             [pattern.into(), entry_type.into(), (limit as i64).into()],
         );
@@ -2401,15 +2484,20 @@ impl MusicDb {
             .collect()
     }
 
-    /// The main-artist credits on each of `entry_id`'s sources, in credit
-    /// order. Every source credits the artists separately (MusicBrainz,
-    /// Spotify and a YouTube uploader for one track), so callers pick one
-    /// source's list rather than merging them. Ignore historical rows that
-    /// incorrectly target a track or release instead of an artist.
-    pub async fn main_artist_credits(&self, entry_id: i64) -> Result<Vec<MainCredit>, Error> {
+    /// The main-artist credits on each source of each of `entry_ids`, with
+    /// the entry they're on, in credit order per source. Every source
+    /// credits the artists separately (MusicBrainz, Spotify and a YouTube
+    /// uploader for one track), so callers pick one source's list rather
+    /// than merging them. Ignore historical rows that incorrectly target a
+    /// track or release instead of an artist.
+    pub async fn main_artist_credits(
+        &self,
+        entry_ids: &[i64],
+    ) -> Result<Vec<(i64, MainCredit)>, Error> {
         let stmt = Statement::from_sql_and_values(
             self.db.get_database_backend(),
-            "SELECT c.source AS source, c.identifier AS identifier, c.role AS role, \
+            "SELECT es.entry_id AS entry_id, \
+                    c.source AS source, c.identifier AS identifier, c.role AS role, \
                     artist.entry_id AS artist_entry_id, \
                     json_extract(c.extra, '$.credited_name') AS credited_name, \
                     json_extract(c.extra, '$.joinphrase') AS join_phrase \
@@ -2419,23 +2507,28 @@ impl MusicDb {
                ON artist.source = c.artist_source AND artist.identifier = c.artist_identifier \
              JOIN entry artist_entry ON artist_entry.id = artist.entry_id \
                AND artist_entry.entry_type = 'artist' \
-             WHERE es.entry_id = ? AND c.main_artist \
+             WHERE es.entry_id IN (SELECT value FROM json_each(?)) AND c.main_artist \
              ORDER BY c.source, c.identifier, json_extract(c.extra, '$.index'), c.id",
-            [entry_id.into()],
+            [serde_json::to_string(entry_ids)
+                .expect("ids serialize")
+                .into()],
         );
         self.db
             .query_all_raw(stmt)
             .await?
             .iter()
             .map(|row| {
-                Ok(MainCredit {
-                    source: row.try_get("", "source")?,
-                    identifier: row.try_get("", "identifier")?,
-                    role: row.try_get("", "role")?,
-                    artist_entry_id: row.try_get("", "artist_entry_id")?,
-                    credited_name: row.try_get("", "credited_name")?,
-                    join_phrase: row.try_get("", "join_phrase")?,
-                })
+                Ok((
+                    row.try_get("", "entry_id")?,
+                    MainCredit {
+                        source: row.try_get("", "source")?,
+                        identifier: row.try_get("", "identifier")?,
+                        role: row.try_get("", "role")?,
+                        artist_entry_id: row.try_get("", "artist_entry_id")?,
+                        credited_name: row.try_get("", "credited_name")?,
+                        join_phrase: row.try_get("", "join_phrase")?,
+                    },
+                ))
             })
             .collect()
     }
@@ -3064,6 +3157,7 @@ impl MusicDb {
                 a.locale.as_deref(),
                 a.extra.as_deref().unwrap_or("null"),
                 a.primary,
+                a.demoted,
             ))
         })
         .map(|a| a.id)
@@ -3549,6 +3643,7 @@ impl MusicDb {
                     a.locale.as_deref(),
                     a.extra.as_deref().unwrap_or("null"),
                     a.primary,
+                    a.demoted,
                 )
             })
             .collect();
@@ -3560,6 +3655,7 @@ impl MusicDb {
                     a.locale.as_deref(),
                     &a.extra.to_string(),
                     a.primary,
+                    a.demoted,
                 ))
             })
             .collect();
@@ -3575,6 +3671,7 @@ impl MusicDb {
                     locale: Set(alias.locale.clone()),
                     extra: Set(Some(alias.extra.to_string())),
                     primary: Set(alias.primary),
+                    demoted: Set(alias.demoted),
                     run_id: Set(run_id),
                 })
                 .collect();
@@ -3709,6 +3806,7 @@ impl MusicDb {
     /// Every alias row. Used to build the alias list per pair.
     pub async fn all_alias_rows(&self) -> Result<Vec<AliasRow>, Error> {
         Ok(entry_alias::Entity::find()
+            .filter(entry_alias::Column::Demoted.eq(false))
             .all(&self.db)
             .await?
             .into_iter()
@@ -3878,58 +3976,21 @@ impl MusicDb {
     /// it: the region is closed under every kind either projection reads,
     /// so it holds each seed's whole identity component, edition group and
     /// any cannot-link that could block a union inside them. One recursive
-    /// query instead of loading every entry and relation, which is what
-    /// made per-request display lookups (entry page, search, shuffle) scale
-    /// with the library.
-    pub async fn display_projections_around(
+    /// query instead of loading every entry and relation.
+    ///
+    /// Reads go through `display_projections_around`, which uses the stored
+    /// `display_group` rows instead; this walk is its fallback while they
+    /// are stale, and what edits use (`edit_song`, `set_edition_derivation`), since
+    /// they run right after other writes.
+    pub async fn display_projections_region(
         &self,
         seeds: &[i64],
     ) -> Result<(SoftIdentityProjection, EditionProjection), Error> {
-        const SAME_KINDS: &[&str] = &[SAME_IDENTITY, "variant"];
         if seeds.is_empty() {
             return Ok(Default::default());
         }
-        // Compile-time constants, so safe to inline as SQL literals.
-        let kinds = SAME_KINDS
-            .iter()
-            .chain(EDITION_KINDS)
-            .chain([&DIFFERENT_IDENTITY, &DIFFERENT_SONG])
-            .map(|kind| format!("'{kind}'"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let stmt = Statement::from_sql_and_values(
-            self.db.get_database_backend(),
-            format!(
-                "WITH RECURSIVE region(id) AS (
-                   SELECT value FROM json_each(?)
-                   UNION
-                   SELECT r.entry_b FROM entry_relation r JOIN region ON r.entry_a = region.id
-                   WHERE r.enabled AND r.kind IN ({kinds})
-                   UNION
-                   SELECT r.entry_a FROM entry_relation r JOIN region ON r.entry_b = region.id
-                   WHERE r.enabled AND r.kind IN ({kinds})
-                 )
-                 SELECT r.* FROM entry_relation r
-                 WHERE r.enabled AND r.kind IN ({kinds}) AND r.entry_a IN region"
-            ),
-            [serde_json::to_string(seeds).expect("ids serialize").into()],
-        );
-        let relations: Vec<RelationRow> = entry_relation::Entity::find()
-            .from_raw_sql(stmt)
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(RelationRow::from)
-            .collect();
-        let region: BTreeSet<i64> = seeds
-            .iter()
-            .copied()
-            .chain(relations.iter().flat_map(|r| [r.entry_a, r.entry_b]))
-            .collect();
-        let identity =
-            build_soft_identity_projection(region, relations.iter().cloned(), SAME_KINDS);
-        let editions = build_edition_projection(&identity, relations);
-        Ok((identity, editions))
+        let relations = region_relations_on(&self.db, seeds).await?;
+        Ok(build_display_projections(seeds.iter().copied(), relations))
     }
 
     /// Append a user/model judgment and atomically update the active soft
@@ -4173,6 +4234,7 @@ impl MusicDb {
                     entry_alias::Column::Source,
                     entry_alias::Column::Identifier,
                 ))
+                .filter(entry_alias::Column::Demoted.eq(false))
                 .all(&self.db)
         })
         .await?
@@ -4224,6 +4286,7 @@ impl MusicDb {
                     entry_alias::Column::Source,
                     entry_alias::Column::Identifier,
                 ))
+                .filter(entry_alias::Column::Demoted.eq(false))
                 .all(&self.db)
         })
         .await?;
@@ -4465,6 +4528,7 @@ impl MusicDb {
                     entry_alias::Column::Source,
                     entry_alias::Column::Identifier,
                 ))
+                .filter(entry_alias::Column::Demoted.eq(false))
                 .all(&self.db)
         })
         .await?;
@@ -4795,7 +4859,7 @@ impl MusicDb {
             ));
         }
         let (identity, _) = self
-            .display_projections_around(&[original, derived])
+            .display_projections_region(&[original, derived])
             .await?;
         let members = |id: i64| {
             let canonical = identity.component_of(id).unwrap_or(id);
@@ -5116,15 +5180,22 @@ pub struct BarrierGroupRow {
 }
 
 /// An alias's identity under its pair: (name, locale, extra as stored,
-/// primary).
-pub type AliasKey = (String, Option<String>, String, bool);
+/// primary, demoted).
+pub type AliasKey = (String, Option<String>, String, bool, bool);
 
-pub fn alias_key(name: &str, locale: Option<&str>, extra: &str, primary: bool) -> AliasKey {
+pub fn alias_key(
+    name: &str,
+    locale: Option<&str>,
+    extra: &str,
+    primary: bool,
+    demoted: bool,
+) -> AliasKey {
     (
         name.to_string(),
         locale.map(str::to_string),
         extra.to_string(),
         primary,
+        demoted,
     )
 }
 
@@ -6637,6 +6708,7 @@ mod tests {
             locale: None,
             extra: serde_json::Value::Null,
             primary: true,
+            demoted: false,
         }
     }
 
@@ -6687,6 +6759,69 @@ mod tests {
         );
         let plain = row("plain").await;
         assert_eq!((plain.num_tracks, plain.track_extra), (None, None));
+    }
+
+    /// A demoted alias (a raw name a cleanup rule replaced) is stored, and
+    /// kept apart from a same-named live one, but no reader sees it.
+    #[tokio::test]
+    async fn demoted_aliases_are_stored_but_never_read() {
+        let mdb = mem_db().await;
+        let entry = mdb.insert_entry(None).await.unwrap();
+        mdb.upsert_pair(
+            "youtube",
+            "p1",
+            entry,
+            None,
+            &EntrySpecificData::Release {
+                release_type: None,
+                num_discs: None,
+                num_tracks: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        let aliases = crate::providers::types::Alias::cleaned(
+            "youtube",
+            "Album - Going My Way",
+            &["Going My Way"],
+            true,
+        );
+        for _ in 0..2 {
+            mdb.insert_aliases_for_pair("youtube", "p1", &aliases, None)
+                .await
+                .unwrap();
+        }
+        assert_eq!(alias_count(&mdb).await, 2);
+
+        let pair = ("youtube".to_string(), "p1".to_string());
+        let rows = mdb
+            .alias_rows_for_pairs(std::slice::from_ref(&pair))
+            .await
+            .unwrap();
+        let names: Vec<_> = rows.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Going My Way"]);
+        assert_eq!(mdb.all_alias_rows().await.unwrap().len(), 1);
+        assert_eq!(
+            mdb.pair_titles(std::slice::from_ref(&pair)).await.unwrap()[&pair],
+            "Going My Way"
+        );
+        assert_eq!(
+            mdb.search_entry_ids_by_alias("going", 10).await.unwrap(),
+            vec![entry]
+        );
+        assert!(
+            mdb.search_entry_ids_by_alias("album", 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            mdb.search_entry_ids_by_alias("- ", 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -6941,6 +7076,7 @@ mod tests {
                 locale: Set(None),
                 extra: Set(None),
                 primary: Set(true),
+                demoted: Set(false),
                 run_id: Set(None),
             })
             .exec(&db)
@@ -7013,7 +7149,13 @@ mod tests {
         .await
         .unwrap();
 
-        let credits = mdb.main_artist_credits(release).await.unwrap();
+        let credits: Vec<_> = mdb
+            .main_artist_credits(&[release])
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(_, c)| c)
+            .collect();
         assert_eq!(credits.len(), 2);
         assert!(credits.iter().all(|c| c.artist_entry_id == artist_id));
         assert_eq!(credits[0].credited_name.as_deref(), Some("Singer"));
@@ -7237,7 +7379,7 @@ mod tests {
                 .unwrap()
                 .try_get("", "user_version")
                 .unwrap();
-            assert_eq!(version, 12);
+            assert_eq!(version, 13);
         }
     }
 
@@ -7314,6 +7456,7 @@ mod tests {
                     locale: Set(None),
                     extra: Set(Some("null".to_string())),
                     primary: Set(true),
+                    demoted: Set(false),
                     run_id: Set(None),
                 })
                 .exec(&mdb.db)

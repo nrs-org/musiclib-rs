@@ -308,6 +308,7 @@ fn entry_to_entity_result(
             locale: a.locale,
             primary: a.primary,
             extra: serde_json::Value::Null,
+            demoted: false,
         })
         .collect();
 

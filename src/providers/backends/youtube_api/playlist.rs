@@ -32,6 +32,19 @@ fn is_album_playlist(id: &str) -> bool {
     id.starts_with("OLAK5uy_")
 }
 
+/// A playlist's title without the `Album - ` (or `EP - `, `Single - `)
+/// YouTube Music puts before an album playlist's name.
+pub(crate) fn playlist_title<'a>(id: &str, raw: &'a str) -> &'a str {
+    if !is_album_playlist(id) {
+        return raw;
+    }
+    ["Album - ", "EP - ", "Single - "]
+        .iter()
+        .find_map(|prefix| raw.strip_prefix(prefix))
+        .filter(|rest| !rest.trim().is_empty())
+        .unwrap_or(raw)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PlaylistListResponse {
     items: Vec<Playlist>,
@@ -257,12 +270,12 @@ pub async fn get_playlist(client: &YoutubeClient, url: &str) -> Result<EntityRes
                         num_tracks: None,
                     },
                     children: vec![Arc::new(CachedChildSource::new(Box::new(children_source)))],
-                    aliases: vec![Alias {
-                        name: p.snippet.title.clone(),
-                        source: SOURCE.into(),
-                        primary: true,
-                        ..Default::default()
-                    }],
+                    aliases: Alias::cleaned(
+                        SOURCE,
+                        &p.snippet.title,
+                        &[playlist_title(id, &p.snippet.title)],
+                        true,
+                    ),
                 })
             }
         },
@@ -274,6 +287,24 @@ pub async fn get_playlist(client: &YoutubeClient, url: &str) -> Result<EntityRes
 #[cfg(test)]
 mod tests {
     use crate::providers::types::child_next;
+
+    #[test]
+    fn album_playlist_titles_lose_their_kind_prefix() {
+        use super::playlist_title;
+        let album = "OLAK5uy_k0LMyMgS9wHxzWVO1uZ4JEtqoFUEEMu3I";
+        assert_eq!(
+            playlist_title(album, "Album - Going My Way"),
+            "Going My Way"
+        );
+        assert_eq!(playlist_title(album, "Single - Way 2 U"), "Way 2 U");
+        assert_eq!(playlist_title(album, "Album - "), "Album - ");
+        assert_eq!(playlist_title(album, "Okaerinasai"), "Okaerinasai");
+        // A user's own playlist keeps whatever it is called.
+        assert_eq!(
+            playlist_title("PLabcdefghijk", "Album - Going My Way"),
+            "Album - Going My Way"
+        );
+    }
     use std::{collections::HashSet, sync::Arc};
 
     use http::Method;

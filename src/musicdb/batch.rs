@@ -276,6 +276,7 @@ impl MusicDb {
                 a.locale.as_deref(),
                 a.extra.as_deref().unwrap_or("null"),
                 a.primary,
+                a.demoted,
             );
             seen.entry((a.source, a.identifier))
                 .or_default()
@@ -290,6 +291,7 @@ impl MusicDb {
                     alias.locale.as_deref(),
                     &alias.extra.to_string(),
                     alias.primary,
+                    alias.demoted,
                 );
                 if seen.insert(key) {
                     models.push(entry_alias::ActiveModel {
@@ -300,6 +302,7 @@ impl MusicDb {
                         locale: sea_orm::ActiveValue::Set(alias.locale.clone()),
                         extra: sea_orm::ActiveValue::Set(Some(alias.extra.to_string())),
                         primary: sea_orm::ActiveValue::Set(alias.primary),
+                        demoted: sea_orm::ActiveValue::Set(alias.demoted),
                         run_id: sea_orm::ActiveValue::Set(run_id),
                     });
                 }

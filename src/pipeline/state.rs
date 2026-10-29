@@ -121,8 +121,14 @@ pub enum ImportPhase {
     Committing,
     /// Soft-dedup: embedding new or retitled entries' titles.
     Embedding,
-    /// Soft-dedup: looking up candidate pairs for the new entries.
-    Candidates,
+    /// Soft-dedup: looking up candidate pairs for the new entries, one pass
+    /// (`step`) over them at a time. `total` is the number of entries the
+    /// step goes through.
+    Candidates {
+        step: &'static str,
+        done: usize,
+        total: usize,
+    },
     /// The match script's `prepare` hook over the scored entries.
     Preparing { done: usize, total: usize },
     /// The match script's `decide` over every candidate pair (all cores).
@@ -394,6 +400,7 @@ impl State {
                 a.locale.as_deref(),
                 &a.extra.to_string(),
                 a.primary,
+                a.demoted,
             ));
         }
     }

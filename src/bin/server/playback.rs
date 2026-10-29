@@ -10,7 +10,7 @@
 //! and every change is broadcast back as a full snapshot.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     convert::Infallible,
     path::PathBuf,
     sync::{
@@ -807,14 +807,79 @@ pub(crate) async fn artist_line(
     // Every entry soft-linked to the track: its sources are spread over
     // them (a Discogs track, the MusicBrainz recording, the YouTube upload).
     let members = crate::entries::component_members(db, entry_id).await?;
-    let mut credits = Vec::new();
-    for &m in &members {
-        credits.extend(db.main_artist_credits(m).await?);
-    }
+    let credits: Vec<MainCredit> = db
+        .main_artist_credits(&members)
+        .await?
+        .into_iter()
+        .map(|(_, c)| c)
+        .collect();
     let credits = credited_artists(&credits, mounted);
     let ids: Vec<_> = credits.iter().map(|c| c.artist_entry_id).collect();
     let summaries = crate::entries::entry_summaries(db, &ids).await?;
     let overrides = db.credit_display_names(&members).await?;
+    Ok(render_artist_line(
+        &credits, &summaries, &overrides, &members,
+    ))
+}
+
+/// `artist_line` of each of `ids`, with no mounted source, in one batch of
+/// queries rather than a batch per track: a song's hundreds of versions
+/// (the relations graph, an entry's editions) would otherwise each pay for
+/// their own lookups, a region walk apiece while `display_group` is stale.
+pub(crate) async fn artist_lines(
+    db: &MusicDb,
+    ids: &[i64],
+) -> anyhow::Result<HashMap<i64, Vec<CreditedArtist>>> {
+    let groups = db.display_groups(ids).await?;
+    let members: HashMap<i64, Vec<i64>> = ids.iter().map(|&id| (id, groups.members(id))).collect();
+    let all_members: Vec<i64> = members
+        .values()
+        .flatten()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut credits_by_entry: HashMap<i64, Vec<MainCredit>> = HashMap::new();
+    for (entry, credit) in db.main_artist_credits(&all_members).await? {
+        credits_by_entry.entry(entry).or_default().push(credit);
+    }
+    let credited: HashMap<i64, Vec<&MainCredit>> = members
+        .iter()
+        .map(|(&id, ms)| {
+            let credits: Vec<&MainCredit> = ms
+                .iter()
+                .flat_map(|m| credits_by_entry.get(m).into_iter().flatten())
+                .collect();
+            (id, credited_artists(credits, None))
+        })
+        .collect();
+    let artist_ids: Vec<i64> = credited
+        .values()
+        .flatten()
+        .map(|c| c.artist_entry_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let summaries = crate::entries::entry_summaries(db, &artist_ids).await?;
+    let overrides = db.credit_display_names(&all_members).await?;
+    Ok(credited
+        .iter()
+        .map(|(&id, credits)| {
+            let line = render_artist_line(credits, &summaries, &overrides, &members[&id]);
+            (id, line)
+        })
+        .collect())
+}
+
+/// One track's artist line from the credits `credited_artists` picked, the
+/// credited artists' summaries and the credit renames on the track's
+/// `members` (`overrides` may hold other tracks' too).
+fn render_artist_line(
+    credits: &[&MainCredit],
+    summaries: &HashMap<i64, crate::entries::EntrySummary>,
+    overrides: &[(i64, i64, String)],
+    members: &[i64],
+) -> Vec<CreditedArtist> {
     // A manual whole-line rename can predate structured credit rendering.
     // When it exactly matches the imported line, keep the original parts
     // clickable instead of collapsing them back into one name.
@@ -825,7 +890,7 @@ pub(crate) async fn artist_line(
             c.artist_entry_id == artist.entry_id
                 || artist.soft_linked_ids.contains(&c.artist_entry_id)
         })
-        && let Some(name) = crate::entries::credit_name(&overrides, &members, artist)
+        && let Some(name) = crate::entries::credit_name(overrides, members, artist)
     {
         let imported_line: Option<String> = credits
             .iter()
@@ -840,11 +905,11 @@ pub(crate) async fn artist_line(
         } else {
             // A different rename still replaces this single library artist's
             // whole line once, even when catalog artists were merged.
-            return Ok(vec![CreditedArtist {
+            return vec![CreditedArtist {
                 entry_id: artist.entry_id,
                 name: name.to_owned(),
                 join_phrase: String::new(),
-            }]);
+            }];
         }
     }
     let mut artists: Vec<CreditedArtist> = Vec::new();
@@ -852,7 +917,7 @@ pub(crate) async fn artist_line(
         let Some(artist) = summaries.get(&c.artist_entry_id) else {
             continue;
         };
-        let name = crate::entries::credit_name(&overrides, &members, artist)
+        let name = crate::entries::credit_name(overrides, members, artist)
             .filter(|_| !use_imported_credit)
             .or(c.credited_name.as_deref().filter(|n| !n.is_empty()))
             .or(artist.title.as_deref());
@@ -877,13 +942,16 @@ pub(crate) async fn artist_line(
             });
         }
     }
-    Ok(artists)
+    artists
 }
 
 /// The artists one source credits as main artists, in credit order. The
 /// mounted source's own credits win, then MusicBrainz's, then any other
 /// source's; an uploader only when nothing lists artists.
-fn credited_artists<'a>(credits: &'a [MainCredit], mounted: Option<&str>) -> Vec<&'a MainCredit> {
+fn credited_artists<'a>(
+    credits: impl IntoIterator<Item = &'a MainCredit>,
+    mounted: Option<&str>,
+) -> Vec<&'a MainCredit> {
     let mut by_source: BTreeMap<(&str, &str), Vec<&MainCredit>> = BTreeMap::new();
     for c in credits {
         by_source

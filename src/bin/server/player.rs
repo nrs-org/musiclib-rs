@@ -20,7 +20,6 @@ use std::{
 };
 
 use bytes::Bytes;
-use futures::future::join_all;
 use hyper::{Method, StatusCode};
 use musiclib_rs::{
     musicdb::{
@@ -219,7 +218,15 @@ pub async fn route(
                 return respond::method_not_allowed();
             }
             let id = &p["/api/entries/".len()..p.len() - "/discography".len()];
-            discography(state, id).await
+            discography(state, id, None, query).await
+        }
+        p if p.starts_with("/api/entries/") && p.contains("/discography/") => {
+            if *method != Method::GET {
+                return respond::method_not_allowed();
+            }
+            let rest = &p["/api/entries/".len()..];
+            let (id, part) = rest.split_once("/discography/").unwrap_or((rest, ""));
+            discography(state, id, Some(part), query).await
         }
         p if p.starts_with("/api/entries/") && p.ends_with("/appearances") => {
             if *method != Method::GET {
@@ -820,23 +827,20 @@ async fn entry_details(state: &Arc<AppState>, id: &str) -> HyperResponse {
     };
     let mut summary = summary.clone();
     if summary.editions.len() > 1 {
-        let lines = join_all(
-            summary
-                .editions
-                .iter()
-                .map(|ed| crate::playback::artist_line(&state.db, ed.entry_id, None)),
-        )
-        .await;
-        for (ed, line) in summary.editions.iter_mut().zip(lines) {
-            // A missing artist line just leaves the edition unlabelled —
-            // never worth failing the whole entry page over.
-            if let Ok(artists) = line {
-                ed.artist_credit =
-                    (!artists.is_empty()).then(|| crate::playback::credit_line(&artists));
-                ed.artists = artists.into_iter().map(|a| a.name).collect();
-            }
-        }
         let ids: Vec<i64> = summary.editions.iter().map(|ed| ed.entry_id).collect();
+        // Missing artist lines just leave the editions unlabelled — never
+        // worth failing the whole entry page over.
+        match crate::playback::artist_lines(&state.db, &ids).await {
+            Ok(mut lines) => {
+                for ed in &mut summary.editions {
+                    let artists = lines.remove(&ed.entry_id).unwrap_or_default();
+                    ed.artist_credit =
+                        (!artists.is_empty()).then(|| crate::playback::credit_line(&artists));
+                    ed.artists = artists.into_iter().map(|a| a.name).collect();
+                }
+            }
+            Err(e) => tracing::warn!("couldn't read artist lines of {entry_id}'s editions: {e:#}"),
+        }
         match crate::preferences::edition_weights(&state.db, &ids).await {
             Ok(weights) => {
                 for ed in &mut summary.editions {
@@ -868,15 +872,50 @@ async fn entry_details(state: &Arc<AppState>, id: &str) -> HyperResponse {
     respond::json(StatusCode::OK, body)
 }
 
-/// `GET /api/entries/{id}/discography` — an artist's releases and tracks
-/// (`discography::discography`).
-async fn discography(state: &Arc<AppState>, id: &str) -> HyperResponse {
+/// `GET /api/entries/{id}/discography` — an artist page's counts and first
+/// rows; `/discography/releases`, `/tracks` and `/shuffle` (`part`) — the
+/// rest, on demand (see `discography`).
+async fn discography(
+    state: &Arc<AppState>,
+    id: &str,
+    part: Option<&str>,
+    query: &str,
+) -> HyperResponse {
     let entry_id = match parse_entry_id(id) {
         Ok(id) => id,
         Err(resp) => return resp,
     };
-    match crate::discography::discography(&state.db, entry_id).await {
-        Ok(d) => respond::json_typed(StatusCode::OK, &d),
+    let params = parse_query(query);
+    let param = |k: &str| params.get(k).map(String::as_str).unwrap_or("");
+    let number = |k: &str, default: usize| {
+        params
+            .get(k)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    };
+    let filter = params.get("filter").map_or("all", String::as_str);
+    let (offset, limit) = (number("offset", 0), number("limit", usize::MAX));
+    let db = &state.db;
+    let result = match part {
+        None => crate::discography::summary(db, entry_id)
+            .await
+            .map(|s| Some(json!(s))),
+        Some("releases") => crate::discography::releases(db, entry_id, filter, offset, limit)
+            .await
+            .map(|p| p.map(|p| json!(p))),
+        Some("tracks") => {
+            crate::discography::tracks(db, entry_id, filter, param("q"), offset, limit)
+                .await
+                .map(|p| p.map(|p| json!(p)))
+        }
+        Some("shuffle") => crate::discography::shuffle(db, entry_id)
+            .await
+            .map(|t| Some(json!({ "tracks": t }))),
+        Some(_) => return respond::not_found(),
+    };
+    match result {
+        Ok(Some(body)) => respond::json(StatusCode::OK, body),
+        Ok(None) => respond::error(StatusCode::BAD_REQUEST, "bad_request", "unknown filter"),
         Err(e) => respond::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
@@ -1039,77 +1078,6 @@ fn parse_relation_body(body: &[u8]) -> Result<RelationRequest, HyperResponse> {
         .map_err(|e| respond::error(StatusCode::BAD_REQUEST, "invalid_input", &e.to_string()))
 }
 
-/// `entry_id`'s direct structural neighbors via `entry_child` — e.g. a
-/// release's tracks, or a track's release. Read-only display data, distinct
-/// from the editable soft-identity graph: `entry_child` is importer-owned
-/// (there's no feedback/edit path for it), so this only ever *adds* nodes
-/// and edges, never something `entry_relations` needs to let the UI change.
-/// Scoped to one hop each direction from `entry_id` itself — not expanded
-/// recursively for every soft-identity sibling, to keep the response bounded.
-async fn structural_edges_around(
-    db: &MusicDb,
-    entry_id: i64,
-) -> Result<(Vec<(i64, i64, Option<i32>, Option<i32>)>, Vec<i64>), DbError> {
-    let pairs = db.pairs_by_entry_ids(&[entry_id]).await?;
-
-    let children = db.child_rows_for_parent_pairs(&pairs).await?;
-    let child_pairs: Vec<(String, String)> = children
-        .iter()
-        .map(|c| (c.child_source.clone(), c.child_identifier.clone()))
-        .collect();
-    let child_entry_by_pair: HashMap<(String, String), i64> = db
-        .source_rows_for_pairs(&child_pairs)
-        .await?
-        .into_iter()
-        .map(|s| ((s.source, s.identifier), s.entry_id))
-        .collect();
-
-    let parents = db.child_rows_for_child_pairs(&pairs).await?;
-    let parent_pairs: Vec<(String, String)> = parents
-        .iter()
-        .map(|c| (c.parent_source.clone(), c.parent_identifier.clone()))
-        .collect();
-    let parent_entry_by_pair: HashMap<(String, String), i64> = db
-        .source_rows_for_pairs(&parent_pairs)
-        .await?
-        .into_iter()
-        .map(|s| ((s.source, s.identifier), s.entry_id))
-        .collect();
-
-    let mut edges: Vec<(i64, i64, Option<i32>, Option<i32>)> = Vec::new();
-    for c in &children {
-        let key = (c.child_source.clone(), c.child_identifier.clone());
-        if let Some(&child_id) = child_entry_by_pair.get(&key)
-            && child_id != entry_id
-        {
-            edges.push((entry_id, child_id, c.disc_no, c.track_no));
-        }
-    }
-    for c in &parents {
-        let key = (c.parent_source.clone(), c.parent_identifier.clone());
-        if let Some(&parent_id) = parent_entry_by_pair.get(&key)
-            && parent_id != entry_id
-        {
-            edges.push((parent_id, entry_id, c.disc_no, c.track_no));
-        }
-    }
-    // The same two entries can be linked by more than one underlying pair
-    // (e.g. both a MusicBrainz and a Discogs release->track pairing) — fold
-    // those down to a single displayed edge.
-    edges.sort_by_key(|&(p, c, _, _)| (p, c));
-    edges.dedup_by_key(|&mut (p, c, _, _)| (p, c));
-
-    let mut new_ids: Vec<i64> = edges
-        .iter()
-        .flat_map(|&(p, c, _, _)| [p, c])
-        .filter(|&id| id != entry_id)
-        .collect();
-    new_ids.sort_unstable();
-    new_ids.dedup();
-
-    Ok((edges, new_ids))
-}
-
 /// The relations graph around `id`'s edition group: every relation row
 /// (enabled or not) touching an edition or a soft-identity member, and the
 /// rows between the entries those reach (`MusicDb::relation_graph_around`),
@@ -1119,9 +1087,9 @@ async fn structural_edges_around(
 /// out of the *live* component, or a plain "Unlink" would make the
 /// downgraded edge (and the undo it's supposed to offer) vanish outright.
 /// Each node carries its edition role (`edition_group`, `edition_size`,
-/// `default_edition`, `folds_into` — see `EditionProjection`). Also folds
-/// in `id`'s direct structural (`entry_child`) neighbors as read-only
-/// nodes/edges — see `structural_edges_around`.
+/// `default_edition`, `folds_into` — see `EditionProjection`). Child
+/// (`entry_child`) edges are left out: an artist or release can have
+/// thousands, and the discography/release views already list them.
 async fn entry_relations(state: &Arc<AppState>, id: &str) -> HyperResponse {
     let entry_id = match parse_entry_id(id) {
         Ok(v) => v,
@@ -1137,30 +1105,22 @@ async fn entry_relations(state: &Arc<AppState>, id: &str) -> HyperResponse {
             );
         }
     };
-    let (structural_edges, structural_ids) =
-        match structural_edges_around(&state.db, entry_id).await {
-            Ok(v) => v,
-            Err(e) => {
-                return respond::error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal",
-                    &e.to_string(),
-                );
-            }
-        };
     let mut node_ids: Vec<i64> = vec![entry_id];
     for r in &edges {
         node_ids.push(r.entry_a);
         node_ids.push(r.entry_b);
     }
-    node_ids.extend(structural_ids);
     node_ids.sort_unstable();
     node_ids.dedup();
     let (identity, editions) = match state.db.display_projections_around(&node_ids).await {
         Ok(v) => v,
         Err(e) => return db_error_response(e),
     };
-    let summaries = match entry_summaries_with(&state.db, &node_ids, &identity, &editions).await {
+    let summaries = match crate::entries::entry_summaries_without_editions(
+        &state.db, &node_ids, &identity, &editions,
+    )
+    .await
+    {
         Ok(s) => s,
         Err(e) => {
             return respond::error(
@@ -1179,22 +1139,18 @@ async fn entry_relations(state: &Arc<AppState>, id: &str) -> HyperResponse {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let artist_lines = join_all(
-        track_identities
-            .iter()
-            .map(|&id| crate::playback::artist_line(&state.db, id, None)),
-    )
-    .await;
-    let artists: HashMap<i64, Vec<String>> = track_identities
-        .into_iter()
-        .zip(artist_lines)
-        .map(|(id, line)| {
-            let names = line
-                .map(|artists| artists.into_iter().map(|a| a.name).collect())
-                .unwrap_or_default();
-            (id, names)
-        })
-        .collect();
+    // Unlabelled versions are better than no graph.
+    let artists: HashMap<i64, Vec<String>> =
+        match crate::playback::artist_lines(&state.db, &track_identities).await {
+            Ok(lines) => lines
+                .into_iter()
+                .map(|(id, line)| (id, line.into_iter().map(|a| a.name).collect()))
+                .collect(),
+            Err(e) => {
+                tracing::warn!("couldn't read artist lines around {entry_id}: {e:#}");
+                HashMap::new()
+            }
+        };
     let mut durations: HashMap<i64, i64> = HashMap::new();
     match state.db.source_rows_by_entry_ids(&node_ids).await {
         Ok(rows) => {
@@ -1277,24 +1233,12 @@ async fn entry_relations(state: &Arc<AppState>, id: &str) -> HyperResponse {
             })
         })
         .collect();
-    let structural_edges: Vec<_> = structural_edges
-        .into_iter()
-        .map(|(parent_entry_id, child_entry_id, disc_no, track_no)| {
-            json!({
-                "parent_entry_id": parent_entry_id,
-                "child_entry_id": child_entry_id,
-                "disc_no": disc_no,
-                "track_no": track_no,
-            })
-        })
-        .collect();
     respond::json(
         StatusCode::OK,
         json!({
             "entry_id": entry_id,
             "nodes": nodes,
             "edges": edges,
-            "structural_edges": structural_edges,
         }),
     )
 }

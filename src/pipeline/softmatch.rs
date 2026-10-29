@@ -161,6 +161,9 @@ fn report(progress: Option<&dyn ImportProgress>, phase: ImportPhase) {
 /// Verdicts written between two `ImportPhase::Applying` reports.
 const APPLY_REPORT_EVERY: usize = 100;
 
+/// Entries looked up between two `ImportPhase::Candidates` reports.
+const CANDIDATES_REPORT_EVERY: usize = 200;
+
 /// The `SoftMatchConfig` shared by every caller that runs online soft-dedup
 /// after an ingest (the `import` CLI, the `server` binary's ingest job):
 /// RELATE and soft MERGE (`same_identity`) decisions are both written
@@ -2231,11 +2234,19 @@ async fn generate_focused_candidates(
     embed_k: usize,
     embed_sim_threshold: f64,
     embed_max_pages: usize,
+    progress: Option<&dyn ImportProgress>,
 ) -> anyhow::Result<(CandidateChannels, HashMap<i64, EntryInfo>)> {
     if focus_entries.is_empty() {
         return Ok((CandidateChannels::new(), HashMap::new()));
     }
+    let total = focus_entries.len();
+    let step = |step: &'static str, done: usize| {
+        if done % CANDIDATES_REPORT_EVERY == 0 {
+            report(progress, ImportPhase::Candidates { step, done, total });
+        }
+    };
     let focus_set: HashSet<i64> = focus_entries.keys().copied().collect();
+    step("indexing", 0);
     reindex_block_keys(db, focus_entries).await?;
 
     let mut output = CandidateChannels::new();
@@ -2243,7 +2254,8 @@ async fn generate_focused_candidates(
 
     // exact_name / token / duration_credit / tracklist(fingerprint): plain
     // membership lookups, capped the same way `emit_blocks` caps in-memory blocks.
-    for entry in focus_entries.values() {
+    for (i, entry) in focus_entries.values().enumerate() {
+        step("names", i);
         if entry.entry_type == "unknown" {
             continue;
         }
@@ -2327,7 +2339,8 @@ async fn generate_focused_candidates(
 
     // char_ngram: rank by shared-trigram count, same as the in-memory blocker,
     // but only among entries that actually share a trigram with this one.
-    for entry in focus_entries.values() {
+    for (i, entry) in focus_entries.values().enumerate() {
+        step("trigrams", i);
         if entry.entry_type == "unknown" {
             continue;
         }
@@ -2364,7 +2377,8 @@ async fn generate_focused_candidates(
     // tracklist_overlap: candidates found via shared child tracks, confirmed by
     // Jaccard ratio once full child lists are available (after the batched fetch below).
     let mut overlap_pending: Vec<(i64, i64, usize)> = Vec::new();
-    for entry in focus_entries.values() {
+    for (i, entry) in focus_entries.values().enumerate() {
+        step("tracklists", i);
         if entry.entry_type != "release" || entry.child_entry_ids.is_empty() {
             continue;
         }
@@ -2390,7 +2404,8 @@ async fn generate_focused_candidates(
     let mut semantic_pending: Vec<(i64, i64)> = Vec::new();
     if let Some(cache) = embed_cache {
         let l2_threshold = (2.0 * (1.0 - embed_sim_threshold)).sqrt();
-        for entry in focus_entries.values() {
+        for (i, entry) in focus_entries.values().enumerate() {
+            step("embeddings", i);
             if entry.best_title.is_none() || entry.entry_type == "unknown" {
                 continue;
             }
@@ -2420,6 +2435,14 @@ async fn generate_focused_candidates(
     }
 
     let all_ids: Vec<i64> = candidate_ids.into_iter().collect();
+    report(
+        progress,
+        ImportPhase::Candidates {
+            step: "loading",
+            done: 0,
+            total: all_ids.len(),
+        },
+    );
     let entries = entry_infos_by_ids(db, &all_ids).await?;
 
     for (a, b, shared) in overlap_pending {
@@ -3284,7 +3307,6 @@ async fn match_focus(
         Some(Arc::clone(&known)),
     )
     .await?;
-    report(progress, ImportPhase::Candidates);
     let (candidate_channels, entries) = generate_focused_candidates(
         db,
         &focus_entries,
@@ -3294,6 +3316,7 @@ async fn match_focus(
         config.embed_k,
         config.embed_sim_threshold,
         config.embed_max_pages,
+        progress,
     )
     .await?;
     score_candidates(
@@ -3548,6 +3571,7 @@ mod tests {
                 locale: None,
                 extra: serde_json::Value::Null,
                 primary: true,
+                demoted: false,
             }],
             None,
         )
@@ -3587,7 +3611,7 @@ mod tests {
         assert_eq!(focus_entries[&new_id].durations, vec![180_500]);
 
         let (channels, entries) =
-            generate_focused_candidates(&db, &focus_entries, 50, 30, None, 20, 0.45, 1)
+            generate_focused_candidates(&db, &focus_entries, 50, 30, None, 20, 0.45, 1, None)
                 .await
                 .unwrap();
 
@@ -3996,7 +4020,12 @@ mod tests {
             match_changed_entries(&db, &DedupConfig::default(), &[], &config)
                 .await
                 .unwrap();
-            let searched = phases.0.lock().unwrap().contains(&ImportPhase::Candidates);
+            let searched = phases
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|phase| matches!(phase, ImportPhase::Candidates { .. }));
             (
                 searched,
                 db.entries_changed_since_softmatch().await.unwrap(),

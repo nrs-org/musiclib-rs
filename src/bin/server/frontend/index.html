@@ -133,6 +133,29 @@
     margin: 0 0 12px;
   }
 
+  .rail-head-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .rail-toggle {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 6px;
+  }
+
+  /* Collapsed: the rail shrinks to a strip holding only its toggle. */
+  .app.rail-collapsed { grid-template-columns: 44px 1fr; }
+  .app.rail-collapsed .rail { overflow: hidden; }
+  .app.rail-collapsed .rail-head { padding: 14px 0; border-bottom: none; }
+  .app.rail-collapsed .rail-head-row { margin: 0; justify-content: center; }
+  .app.rail-collapsed .wordmark,
+  .app.rail-collapsed .rail-head-actions,
+  .app.rail-collapsed .rail-head > :not(.rail-head-row),
+  .app.rail-collapsed .rail > :not(.rail-head) { display: none; }
+
   .wordmark {
     font-family: var(--serif);
     font-size: 20px;
@@ -1743,8 +1766,7 @@
     height: 100%;
   }
 
-  .node circle,
-  .node rect {
+  .node circle {
     fill: var(--paper);
     stroke: var(--ink-faint);
     stroke-width: 1.5px;
@@ -1752,33 +1774,20 @@
   }
 
   /* Fill hue is the entry's type (track/release/release_group/artist);
-     shape (circle vs. square, set in JS by `.node.structural`) and stroke
-     stay reserved for dedup-graph role, so the two encodings never fight
-     over the same channel. Nodes with no known type keep the plain paper
-     fill from the base rule above. */
-  .node.type-artist circle,
-  .node.type-artist rect {
+     stroke stays reserved for dedup-graph role, so the two encodings never
+     fight over the same channel. Nodes with no known type keep the plain
+     paper fill from the base rule above. */
+  .node.type-artist circle {
     fill: var(--type-artist);
   }
-  .node.type-release_group circle,
-  .node.type-release_group rect {
+  .node.type-release_group circle {
     fill: var(--type-release-group);
   }
-  .node.type-release circle,
-  .node.type-release rect {
+  .node.type-release circle {
     fill: var(--type-release);
   }
-  .node.type-track circle,
-  .node.type-track rect {
+  .node.type-track circle {
     fill: var(--type-track);
-  }
-
-  /* Structural nodes stay visually "recessed" relative to dedup-graph
-     members — same type hue, just faded — rather than losing the type
-     color to a flat override. */
-  .node.structural circle,
-  .node.structural rect {
-    fill-opacity: 0.45;
   }
 
   .node.self circle {
@@ -1786,8 +1795,7 @@
     stroke-width: 3px;
   }
 
-  .node.selected-for-link circle,
-  .node.selected-for-link rect {
+  .node.selected-for-link circle {
     stroke: var(--verdigris);
     stroke-width: 3px;
   }
@@ -1871,9 +1879,8 @@
     stroke: transparent;
     stroke-width: 14px;
     pointer-events: stroke;
-    /* Every edge opens its details on click now, structural included (see
-       the edge join in `update()`), so every edge gets the pointer cursor —
-       not just dedup edges like before the click behavior was unified. */
+    /* Every edge opens its details on click (see the edge join in
+       `update()`), so every edge gets the pointer cursor. */
     cursor: pointer;
   }
 
@@ -1935,14 +1942,6 @@
   .edge-item:hover .edge.dedup.removed {
     stroke: var(--ink-soft);
     opacity: 0.9;
-  }
-
-  .edge.structural {
-    stroke-dasharray: 5 3;
-    stroke-width: 1.5px;
-  }
-  .edge-item:hover .edge.structural {
-    stroke: var(--brass-ink);
   }
 
   /* The dangling "creating a link" line — see `pendingLine` — is purely
@@ -2157,8 +2156,7 @@
   .node.detached { opacity: 0.4; }
   .node-label.detached-label { fill-opacity: 0.45; }
   .node.detached circle:first-child { stroke-dasharray: 3 3; }
-  .node.selected circle:first-child,
-  .node.selected rect:first-child {
+  .node.selected circle:first-child {
     stroke: var(--verdigris);
     stroke-width: 3.5px;
   }
@@ -2948,6 +2946,25 @@
     border: 1px solid var(--rail);
     background: var(--ink);
     box-shadow: 0 20px 44px rgba(0, 0, 0, 0.35);
+  }
+
+  /* Capped to the space above the player bar: a long edition list or
+     search panel scrolls inside its strip instead of pushing the dock off
+     the top of the screen. Stage mode is exempt — it grows with the page. */
+  #player-dock:not(.stage) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - var(--player-bar-h) - 40px);
+  }
+
+  #player-dock:not(.stage) > * { flex-shrink: 0; }
+
+  #player-dock:not(.stage) > .player-dock-find,
+  #player-dock:not(.stage) > .player-dock-editions,
+  #player-dock:not(.stage) > .player-dock-queue {
+    flex-shrink: 1;
+    min-height: 72px;
+    overflow-y: auto;
   }
 
   #player-dock[hidden] { display: none; }
@@ -4039,6 +4056,9 @@
       grid-template-rows: 46vh 1fr;
     }
     .rail { border-right: none; border-bottom: 1px solid var(--rail); }
+    .app.rail-collapsed { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    .app.rail-collapsed .rail-head { padding: 8px 10px; }
+    .app.rail-collapsed .rail-head-row { justify-content: flex-start; }
     .invite { margin-top: 8vh; }
     :root { --player-bar-h: 76px; }
     .player-bar { gap: 10px; padding: 0 10px; }
@@ -4054,7 +4074,15 @@
     <aside class="rail" aria-label="Library">
       <div class="rail-head">
         <div class="rail-head-row">
-          <p class="wordmark">Library</p>
+          <span class="rail-head-title">
+            <button id="rail-toggle" class="ghost-btn rail-toggle" type="button" aria-expanded="true" title="Collapse sidebar" aria-label="Collapse sidebar">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" stroke="currentColor" stroke-width="1.3"/>
+                <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.3"/>
+              </svg>
+            </button>
+            <p class="wordmark">Library</p>
+          </span>
           <span class="rail-head-actions">
             <button id="shuffle-library" class="ghost-btn" type="button" title="Play a shuffle of your library, mixing familiar and new tracks">Shuffle all</button>
             <button id="shuffle-mix" class="ghost-btn" type="button" title="Shuffle mix settings" aria-label="Shuffle mix settings"></button>
@@ -7972,7 +8000,7 @@
   // browser hear about them over a BroadcastChannel. A burst of writes
   // (a batch merge) reloads once.
   const LibraryChanges = (() => {
-    const WRITES = /^\/api\/(relations\/|songs\/edit|nrs\/merge|source-privacy|entries\/\d+\/(display-name|credits\/))/;
+    const WRITES = /^\/api\/(relations\/|songs\/edit|nrs\/merge|source-privacy|barriers\/|entries\/\d+\/(display-name|credits\/|split))/;
     const listeners = new Set();
     let timer = null;
     let channel = null;
@@ -11392,6 +11420,23 @@
     document.getElementById("shuffle-mix-settings")?.scrollIntoView({ block: "start" });
   });
 
+  // The rail collapses to a strip; remembered per browser.
+  const appEl = document.querySelector(".app");
+  const railToggle = document.getElementById("rail-toggle");
+  const RAIL_COLLAPSED_KEY = "rail_collapsed";
+  function setRailCollapsed(collapsed) {
+    appEl.classList.toggle("rail-collapsed", collapsed);
+    railToggle.setAttribute("aria-expanded", String(!collapsed));
+    const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
+    railToggle.title = label;
+    railToggle.setAttribute("aria-label", label);
+    try { localStorage.setItem(RAIL_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch {}
+  }
+  try { if (localStorage.getItem(RAIL_COLLAPSED_KEY) === "1") setRailCollapsed(true); } catch {}
+  railToggle.addEventListener("click", () => {
+    setRailCollapsed(!appEl.classList.contains("rail-collapsed"));
+  });
+
   let debounceHandle;
   searchEl.addEventListener("input", () => {
     clearTimeout(debounceHandle);
@@ -11408,6 +11453,7 @@
     const inTextField = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA");
     if (e.key === "/" && active !== searchEl && !inTextField) {
       e.preventDefault();
+      if (appEl.classList.contains("rail-collapsed")) setRailCollapsed(false);
       searchEl.focus();
       searchEl.select();
     }
@@ -11929,10 +11975,8 @@
   // `record_identity_feedback` — reversible, and logged as real calibration
   // data (`dedup_feedback`), not a UI-only toggle.
   //
-  // Structural (`entry_child`) edges ride along in the same graph as
-  // read-only context — they're importer-owned facts, not something this UI
-  // offers feedback on, so they're rendered distinctly (directed, dashed)
-  // and never enter the click-to-link/unlink flow below.
+  // Child (`entry_child`) edges are not drawn: an artist or release can
+  // have thousands, and the discography and release views list them.
 
   // A plain string hash (FNV-1a), used in place of Math.random() to seed
   // node starting positions — the same entry_id always hashes to the same
@@ -12196,11 +12240,9 @@
   const LABEL_LINE_HEIGHT = LABEL_FONT_SIZE * 1.4;
   const LABEL_OFFSET_Y = GRAPH_NODE_RADIUS + 14;
   // Which node kind's label wins when two overlap — the entry you're
-  // looking at, then the things you can actually act on (dedup links),
-  // then read-only structural context last.
-  const GRAPH_LABEL_PRIORITY = { self: 0, member: 1, structural: 2 };
-  // Arrowheads: release → track structure, and original → derived edition.
-  const STRUCTURAL_MARKER_ID = "graph-arrow-main";
+  // looking at, then its relations.
+  const GRAPH_LABEL_PRIORITY = { self: 0, member: 1 };
+  // Arrowhead: original → derived edition.
   const EDITION_MARKER_ID = "graph-arrow-edition";
 
   // The key under the hint. Swatches reuse the graph's own classes and
@@ -12241,7 +12283,6 @@
       [lineSwatch("edge dedup related"), "other relation"],
       [lineSwatch("edge dedup blocked"), "blocked"],
       [lineSwatch("edge dedup removed"), "removed"],
-      [lineSwatch("edge structural", STRUCTURAL_MARKER_ID), "release to track"],
       [hullSwatch, "edition group"],
       [nodeSwatch("edition-default"), "default edition"],
       [nodeSwatch("edition-folded"), "scores its original"],
@@ -12334,6 +12375,16 @@
     // detach (a Cut stroke included) visibly happens instead of a node just
     // vanishing, and stays one click from "Put back". Cleared on re-anchor.
     const detachedHere = new Map();
+    // Entries dragged in from search, by id, that the relations response
+    // doesn't hold yet: every rebuild (mode or view switch, a refresh)
+    // draws them again, until an edit makes them part of the graph.
+    // Cleared on re-anchor.
+    const droppedHere = new Map();
+    function addDropped(nodes, present) {
+      for (const node of droppedHere.values()) {
+        if (!present(node.entry_id)) nodes.push({ ...node });
+      }
+    }
     const graphHost = el("div", { className: "dedup-graph" });
     const detailPanel = el("div", { className: "graph-detail-panel" }, [
       el("p", { className: "graph-detail-empty", text: "Click a node for details." }),
@@ -12364,11 +12415,11 @@
       };
       return group;
     }
+    // Edit only adds tools and panel actions: the graph stays as drawn.
     const modeSeg = segmented("Mode", [["view", "View"], ["edit", "Edit"]], (value) => {
       editing = value === "edit";
       tool = "select";
       resetSelection();
-      if (lastData) buildGraph(lastData);
     });
     const viewSeg = segmented("Show", [["song", "Song"], ["raw", "All relations"]], (value) => {
       viewMode = value;
@@ -12398,7 +12449,7 @@
         "Click a version to select it; Ctrl+click adds to the selection. The panel below detaches, moves or relabels " +
         "what's selected; Delete detaches. Drag an entry in from search to add it.",
       connect: "Click the version something was made from, then the version made from it.",
-      cut: "Drag across lines to cut them.",
+      cut: "Drag across lines to cut them. Middle-drag pans.",
     };
     function syncToolbar() {
       modeSeg.sync(editing ? "edit" : "view");
@@ -12413,7 +12464,9 @@
       undoBtn.title = undoStack.length ? `Undo: ${undoStack[undoStack.length - 1].label} (Ctrl+Z)` : "Nothing to undo";
       redoBtn.title = redoStack.length ? `Redo: ${redoStack[redoStack.length - 1].label} (Ctrl+Shift+Z)` : "Nothing to redo";
       let hint = editing ? HINTS[tool] : HINTS.view;
-      if (editing && tool === "cut" && viewMode === "song") hint = "Drag across lines to detach the versions at their ends.";
+      if (editing && tool === "cut" && viewMode === "song") {
+        hint = "Drag across lines to detach the versions at their ends. Middle-drag pans.";
+      }
       if (pickParent) hint = "Click the version they were made from. Esc cancels.";
       hintEl.textContent = hint;
       graphHost.classList.toggle("tool-cut", editing && tool === "cut");
@@ -12749,6 +12802,40 @@
         if (!ok) for (const n of leaving) detachedHere.delete(n.identity ?? n.entry_id);
       });
     }
+    // Versions an edit took out of the anchor's song, from whichever view
+    // (a Cut in All relations, an unlinked upload): kept as ghosts too, the
+    // same as a detach from song view. An upload leaving a recording that
+    // stays gets a ghost of its own.
+    function noteDetached(prev, next) {
+      const before = songMembers(prev);
+      if (!before) return;
+      const after = new Set((songMembers(next) || []).map((n) => n.entry_id));
+      const byIdentity = new Map();
+      for (const n of before) {
+        const identity = n.identity ?? n.entry_id;
+        if (!byIdentity.has(identity)) byIdentity.set(identity, []);
+        byIdentity.get(identity).push(n);
+      }
+      const ghost = (key, rep, uploads) => {
+        if (detachedHere.has(key)) return;
+        const fields = nodeFields(rep);
+        detachedHere.set(key, {
+          ...fields,
+          subtitle: rep.artists?.[0],
+          sources: uploads.flatMap((n) => n.sources || []),
+          formerParent: rep.song_parent ?? rep.song_original,
+          formerKind: kindOf(fields),
+        });
+      };
+      for (const [identity, uploads] of byIdentity) {
+        const gone = uploads.filter((n) => !after.has(n.entry_id));
+        if (gone.length === uploads.length) {
+          ghost(identity, uploads.find((n) => n.entry_id === identity) || uploads[0], uploads);
+        } else {
+          for (const n of gone) ghost(n.entry_id, n, [n]);
+        }
+      }
+    }
     function detachSelection() {
       detachNodes([...selection].map((id) => currentNodesById.get(id)).filter(Boolean));
     }
@@ -12839,7 +12926,6 @@
     // no per-entry suffix needed now that this SVG isn't rebuilt per entry.
     const defs = svgEl("defs");
     for (const [id, cls] of [
-      [STRUCTURAL_MARKER_ID, "graph-arrowhead"],
       [EDITION_MARKER_ID, "graph-arrowhead edition"],
     ]) {
       const marker = svgEl("marker", {
@@ -12911,8 +12997,9 @@
     const zoomBehavior = d3
       .zoom()
       .scaleExtent([0.15, 3])
-      // The Cut tool drags across the canvas; only the wheel zooms then.
-      .filter((event) => !(editing && tool === "cut") || event.type === "wheel")
+      // The middle button always pans. The Cut tool's left drag cuts, so
+      // only the wheel and the middle button move the camera then.
+      .filter((event) => event.type === "wheel" || event.button === 1 || !(editing && tool === "cut"))
       .on("zoom", (event) => {
         viewport.setAttribute("transform", event.transform.toString());
         currentZoomK = event.transform.k;
@@ -12921,6 +13008,9 @@
       })
       .on("end", () => rememberLayout());
     d3.select(svg).call(zoomBehavior);
+    // No autoscroll on a middle-button pan. Capture phase: d3-zoom stops
+    // other listeners from seeing the mousedown.
+    svg.addEventListener("mousedown", (event) => event.button === 1 && event.preventDefault(), true);
 
     // Cytoscape's `cy.fit()` used to re-center/re-scale the camera onto
     // whatever the layout actually produced — seeding node positions inside
@@ -12976,7 +13066,7 @@
     }
 
     // Edges carry real, otherwise-invisible data (kind/origin/confidence
-    // for a dedup edge, disc/track position for a structural one) that
+    // for a dedup edge) that
     // color/dash-pattern alone only hints at. Surfaced on hover rather than
     // click since click is already spoken for (link/unlink/force-block —
     // see the hint text above the graph), the same split as a node's own
@@ -12986,13 +13076,6 @@
         return `${capitalize(d.kindText || "version")} of ${truncateLabel(nodeName(d.source), 40)}`;
       }
       if (d.edgeType === "identity") return "same recording, another upload";
-      if (d.edgeType === "structural") {
-        const parts = ["structural"];
-        if (d.discNo != null || d.trackNo != null) {
-          parts.push(`disc ${d.discNo ?? "?"} · track ${d.trackNo ?? "?"}`);
-        }
-        return parts.join(" · ");
-      }
       const parts = [edgeKindLabel(d)];
       if (d.directed) parts[0] += ` of ${truncateLabel(endpointLabel(d.source), 28)}`;
       else if (EDITION_KIND_SET.has(d.kind)) parts.push("original unknown");
@@ -13174,7 +13257,7 @@
     // interpolated ones, so it takes plain `{x,y}` points rather than
     // reading `d.source`/`d.target` itself.
     function edgeLineCoords(d, source, target) {
-      if (d.edgeType === "structural" || d.edgeType === "tree" || d.directed) {
+      if (d.edgeType === "tree" || d.directed) {
         // Shorten the line short of the target node's edge so the
         // arrowhead is visible instead of hiding under the node shape.
         const dx = target.x - source.x;
@@ -13300,7 +13383,6 @@
         .join(" ");
     }
     function edgeClass(d) {
-      if (d.edgeType === "structural") return "edge structural";
       if (d.edgeType === "tree") return "edge tree";
       if (d.edgeType === "identity") return "edge identity-link";
       return [
@@ -13318,10 +13400,9 @@
     // for stroke width means a hub with many same-kind neighbors (identical
     // color/dash pattern otherwise) still reads as "some of these are more
     // certain than others" instead of forty identical spokes. `null` leaves
-    // the CSS class's own stroke-width alone (structural edges, or any
+    // the CSS class's own stroke-width alone (tree/identity edges, or any
     // dedup edge missing a confidence value).
     function edgeMarker(d) {
-      if (d.edgeType === "structural") return `url(#${STRUCTURAL_MARKER_ID})`;
       if (d.edgeType === "tree") return `url(#${EDITION_MARKER_ID})`;
       return d.directed && d.enabled ? `url(#${EDITION_MARKER_ID})` : null;
     }
@@ -13335,27 +13416,22 @@
     // same constant for every edge and a hub with many members still settled
     // into one perfectly uniform ring (identical distance *and* identical
     // mutual repulsion is exactly the equilibrium that produces a circle).
-    // The same is true, worse, for structural (release→track) edges — no
-    // confidence field at all, so a release with dozens of tracks is the
-    // single most common way to hit this: every child sits at the exact
-    // same fixed distance/strength from the same parent, the textbook
-    // "spokes settle into a perfect ring" equilibrium.
     //
     // What actually breaks the circle is giving each edge its own
-    // distance/strength at all, dedup or structural alike. `hashUnit`
+    // distance/strength at all. `hashUnit`
     // (already used to seed node starting positions, see above) gives a
     // per-edge offset that's random-*looking* but stable across reloads —
     // same graph, same jitter, same layout — rather than reintroducing the
     // "different shape every reload" problem the deterministic tick count
     // and seeded random source above exist to avoid.
     function edgeLinkDistance(d) {
-      const conf = d.edgeType === "structural" ? 0.7 : typeof d.confidence === "number" ? d.confidence : 0.5;
-      const base = 110 - conf * 40; // 82 (structural) / 70 (confident dedup) .. 110 (weak dedup)
+      const conf = typeof d.confidence === "number" ? d.confidence : 0.5;
+      const base = 110 - conf * 40; // 70 (confident dedup) .. 110 (weak dedup)
       const jitter = (hashUnit(d.id, "link-dist") - 0.5) * 60; // ±30px, stable per edge
       return Math.max(30, base + jitter);
     }
     function edgeLinkStrength(d) {
-      const conf = d.edgeType === "structural" ? 0.7 : typeof d.confidence === "number" ? d.confidence : 0.5;
+      const conf = typeof d.confidence === "number" ? d.confidence : 0.5;
       return 0.35 + conf * 0.25 + hashUnit(d.id, "link-strength") * 0.15;
     }
 
@@ -13505,7 +13581,7 @@
       return { fromPositions, releaseAfterSettle };
     }
 
-    // Join fresh data or a dropped-in node onto the existing graph. Keep
+    // Join a fresh projection onto the existing graph. Keep
     // known nodes and the camera in place, settling only new raw nodes.
     function update(nodes, links, layoutMode = renderedViewMode || viewMode) {
       d3.select(svg).interrupt();
@@ -13523,15 +13599,10 @@
 
       const { fromPositions, releaseAfterSettle } = restoreNodePositions(nodes, layoutMode, w, h);
 
-      // `nodeById.get(l.source)` resolves a fresh (string-id) link from a
-      // server re-fetch; when `links` is instead the same array reused from
-      // the drop handler, `.source`/`.target` are already the live node
-      // object references from a previous resolution, so the lookup misses
-      // (wrong key type) and the `|| l.source` fallback keeps them as-is —
-      // still correct, since the referenced node objects haven't changed.
+      // Every projection builds fresh links with string ids.
       for (const l of links) {
-        l.source = nodeById.get(l.source) || l.source;
-        l.target = nodeById.get(l.target) || l.target;
+        l.source = nodeById.get(l.source);
+        l.target = nodeById.get(l.target);
       }
 
       currentNodesById = nodeById;
@@ -13565,7 +13636,7 @@
               .attr("data-node-id", (d) => d.id)
               .attr("opacity", 0)
               .call(dragBehavior);
-            g.append((d) => svgEl(d.kind === "structural" ? "rect" : "circle"));
+            g.append(() => svgEl("circle", { r: GRAPH_NODE_RADIUS }));
             g.append(() => svgEl("circle", { class: "edition-badge", cx: 8, cy: -8, r: 4 }));
             g.on("mouseenter", (event, d) => showHoverLabel(d));
             g.on("mouseleave", hideHoverLabel);
@@ -13574,20 +13645,7 @@
           (update) => update,
           (exit) => exit.transition().duration(200).attr("opacity", 0).remove()
         )
-        .attr("class", nodeClass)
-        .each(function (d) {
-          const shape = d3.select(this).select("circle, rect");
-          if (d.kind === "structural") {
-            shape
-              .attr("x", -GRAPH_NODE_RADIUS)
-              .attr("y", -GRAPH_NODE_RADIUS)
-              .attr("width", GRAPH_NODE_RADIUS * 2)
-              .attr("height", GRAPH_NODE_RADIUS * 2)
-              .attr("rx", 4);
-          } else {
-            shape.attr("r", GRAPH_NODE_RADIUS);
-          }
-        });
+        .attr("class", nodeClass);
 
       // A separate data join (not nested inside the node <g> above) —
       // see labelLayer's own comment for why labels need their own layer.
@@ -13630,8 +13688,7 @@
         .join(
           (enter) => {
             const g = enter.append("g").attr("class", "edge-item").attr("opacity", 0);
-            // A structural edge's visible stroke is 1.5px, a dedup edge's
-            // 1–4px (see `edgeStrokeWidth`) — far too thin to reliably click
+            // A dedup edge's visible stroke is 1–4px (see `edgeStrokeWidth`) — far too thin to reliably click
             // or hover. The standard SVG fix: a second, wider, fully
             // transparent line stacked on the exact same path. It alone
             // receives pointer events (`.edge-hit` is `pointer-events:
@@ -13651,9 +13708,7 @@
             // losing the shift-click gesture entirely. Click now always opens
             // the same detail panel a node's click does, with explicit
             // buttons for whatever's actually possible on that edge's kind —
-            // see `showEdgeDetail`. Bound to every edge, structural included
-            // (read-only there, but still worth surfacing disc/track position
-            // without needing to hover).
+            // see `showEdgeDetail`.
             g.on("click", (event, d) => showEdgeDetail(d));
             g.on("mouseenter", showEdgeHoverLabel)
               .on("mousemove", showEdgeHoverLabel)
@@ -13696,8 +13751,10 @@
       // Ticking a fixed count synchronously has no such dependency: same
       // inputs, same iteration count, same output, always. Dragging restarts
       // the timer itself; keeping it stopped here also prevents an extra
-      // live tick from moving the nodes we just preserved.
-      for (let i = 0; i < 300; i++) simulation.tick();
+      // live tick from moving the nodes we just preserved. With every node
+      // pinned (song view's tree, or an edit that only took nodes away)
+      // there's nothing to settle.
+      if (nodes.some((n) => n.fx == null)) for (let i = 0; i < 300; i++) simulation.tick();
       for (const n of releaseAfterSettle) n.fx = n.fy = null;
       rememberLayout();
       if (!keepCamera) {
@@ -13792,6 +13849,7 @@
         return;
       }
       if (myToken !== loadToken) return;
+      if (lastData?.entry_id === data.entry_id) noteDetached(lastData, data);
       lastData = data;
       buildGraph(data);
     }
@@ -13800,8 +13858,7 @@
     // Disabled rows are left out unless `showRemoved` is on or this session
     // edited the pair, and so is everything no longer connected to the
     // anchor without them. An edition row with a known direction runs
-    // original → derived (`directed`), the way structural edges run
-    // release → track.
+    // original → derived (`directed`).
     function buildGraph(data) {
       syncToolbar();
       const members = viewMode === "song" ? songMembers(data) : null;
@@ -13904,10 +13961,13 @@
           });
         }
       }
+      // A member's uploads collapse into its recording's node.
+      const inSong = new Set(members.map((n) => n.entry_id));
       for (const [identity, ghost] of detachedHere) {
-        if (byIdentity.has(identity)) continue; // put back since
+        if (byIdentity.has(identity) || inSong.has(identity)) continue; // put back since
         nodes.push({ ...ghost, id: String(identity), entry_id: identity, inSong: false, detached: true, kind: "member" });
       }
+      addDropped(nodes, (id) => inSong.has(id) || nodes.some((n) => n.entry_id === id));
       for (const [identity, uploads] of byIdentity) {
         if (identity === original) continue;
         const rep = uploads.find((n) => n.entry_id === identity) || uploads[0];
@@ -13981,7 +14041,6 @@
       const shownEdges = data.edges.filter(
         (e) => e.enabled || showRemoved || touchedPairs.has(pairKey(e.entry_a, e.entry_b))
       );
-      const structuralEdges = data.structural_edges || [];
       const neighbors = new Map();
       const connect = (a, b) => {
         if (!neighbors.has(a)) neighbors.set(a, []);
@@ -13990,7 +14049,6 @@
         neighbors.get(b).push(a);
       };
       for (const e of shownEdges) connect(e.entry_a, e.entry_b);
-      for (const e of structuralEdges) connect(e.parent_entry_id, e.child_entry_id);
       const reachable = new Set([currentEntryId]);
       const queue = [currentEntryId];
       while (queue.length) {
@@ -14002,18 +14060,13 @@
         }
       }
       const dedupEdges = shownEdges.filter((e) => reachable.has(e.entry_a) && reachable.has(e.entry_b));
-      const memberIds = new Set();
-      for (const e of dedupEdges) {
-        memberIds.add(e.entry_a);
-        memberIds.add(e.entry_b);
-      }
-
       const nodes = data.nodes
         .filter((n) => reachable.has(n.entry_id))
         .map((n) => ({
           ...nodeFields(n),
-          kind: n.entry_id === currentEntryId ? "self" : memberIds.has(n.entry_id) ? "member" : "structural",
+          kind: n.entry_id === currentEntryId ? "self" : "member",
         }));
+      addDropped(nodes, (id) => reachable.has(id));
       const links = [];
       for (const e of dedupEdges) {
         const direction = editionDirection(e);
@@ -14034,17 +14087,6 @@
           state: dedupEdgeState(e),
         });
       }
-      for (const e of structuralEdges) {
-        links.push({
-          id: `struct-${e.parent_entry_id}-${e.child_entry_id}`,
-          source: String(e.parent_entry_id),
-          target: String(e.child_entry_id),
-          edgeType: "structural",
-          discNo: e.disc_no,
-          trackNo: e.track_no,
-        });
-      }
-
       update(nodes, links, "raw");
     }
 
@@ -14334,19 +14376,6 @@
         }
         return;
       }
-      if (d.edgeType === "structural") {
-        detailPanel.appendChild(el("p", { className: "graph-detail-title", text: "Release/track structure" }));
-        detailPanel.appendChild(
-          el("p", {
-            className: "graph-detail-type",
-            text: `${endpointLabel(d.source)} → ${endpointLabel(d.target)} · disc ${d.discNo ?? "?"} · track ${d.trackNo ?? "?"}`,
-          })
-        );
-        detailPanel.appendChild(
-          el("p", { className: "graph-detail-empty", text: "Importer-owned structure — not editable here." })
-        );
-        return;
-      }
       detailPanel.appendChild(el("p", { className: "graph-detail-title", text: edgeKindLabel(d) }));
       // `d.source` is the original for a directed edge (see `buildGraph`).
       const ends = d.directed
@@ -14509,7 +14538,7 @@
       e.preventDefault();
       graphHost.classList.remove("drag-over");
       const droppedId = Number(e.dataTransfer.getData("text/plain"));
-      if (!Number.isInteger(droppedId) || currentNodesById.has(String(droppedId))) return;
+      if (!lastData || !Number.isInteger(droppedId) || currentNodesById.has(String(droppedId))) return;
       let dropped;
       try {
         dropped = await api(`/api/entries/${droppedId}`);
@@ -14519,7 +14548,7 @@
       }
       const ownMember = (dropped.members || []).find((m) => m.entry_id === dropped.entry_id);
       const [x, y] = d3.pointer(e, viewport);
-      const newNode = {
+      const fields = {
         id: String(dropped.entry_id),
         entry_id: dropped.entry_id,
         // This node's own title, not the soft-dedup-merged `dropped.title`
@@ -14531,17 +14560,16 @@
         inSong: false,
         // No other versions: attaching it can't split anything.
         alone: (dropped.editions || []).length <= 1,
-        x,
-        y,
-        fx: x,
-        fy: y,
-        userPinned: true,
       };
-      update(Array.from(currentNodesById.values()).concat([newNode]), currentLinks);
+      // Pinned where it was dropped for this build only; later builds
+      // keep wherever it's been dragged since.
+      droppedHere.set(fields.id, { ...fields, x, y, userPinned: true });
+      buildGraph(lastData);
+      droppedHere.set(fields.id, fields);
       selection.clear();
-      selection.add(newNode.id);
+      selection.add(fields.id);
       d3.select(nodeLayer).selectAll(".node").attr("class", nodeClass);
-      renderDetail(newNode);
+      renderDetail(currentNodesById.get(fields.id));
     });
 
     const mergeBtn = el("button", { className: "ghost-btn", type: "button", text: "Merge with…" });
@@ -14599,6 +14627,7 @@
       if (entryId !== currentEntryId) {
         touchedPairs.clear();
         detachedHere.clear();
+        droppedHere.clear();
       }
       currentEntryId = entryId;
       currentEntryType = entryType;
@@ -15113,11 +15142,22 @@
   // ---------- pictures: `GET /api/entries/{id}/cover` (cover.rs) ----------
   //
   // The server picks each entry's picture and redirects to it, or answers
-  // 404 when there is none; the browser caches the answer for a day.
+  // 404 when there is none; the browser caches the answer for a day. The
+  // pick follows the entry's soft identity, so `rev` (new per page load
+  // and per library change) keeps an edit from serving yesterday's answer,
+  // and pictures on screen are pointed at the new one.
 
+  let coverRev = Date.now().toString(36);
   function coverUrl(entryId) {
-    return `/api/entries/${entryId}/cover`;
+    return `/api/entries/${entryId}/cover?rev=${coverRev}`;
   }
+  LibraryChanges.subscribe(() => {
+    coverRev = Date.now().toString(36);
+    for (const img of document.querySelectorAll('img[src*="/cover?rev="]')) {
+      const id = new URL(img.src).pathname.match(/^\/api\/entries\/(\d+)\/cover$/)?.[1];
+      if (id) img.src = coverUrl(id);
+    }
+  });
 
   // A picture box: the entry's cover, faded in once loaded, over the title's
   // first letter, which stays when there's no cover. `loading="lazy"`
@@ -15138,18 +15178,9 @@
 
   // ---------- an artist's page: what `GET /api/entries/{id}/discography`
   // (discography.rs) ties to the artist, as a release grid and a track
-  // list, each with filter chips ----------
+  // list, each with filter chips. The server sends the counts and first
+  // rows; chips, search, "Show all" and Shuffle fetch the rest ----------
 
-  const RELEASE_FILTERS = [
-    { label: "All", test: (r) => r.main && r.kind !== "playlist" },
-    { label: "Albums", test: (r) => r.main && (r.kind === "album" || r.kind === "compilation") },
-    { label: "EPs", test: (r) => r.main && r.kind === "ep" },
-    { label: "Singles", test: (r) => r.main && r.kind === "single" },
-    { label: "Other", test: (r) => r.main && r.kind === "other" },
-    { label: "Live", test: (r) => r.main && r.kind === "broadcast" },
-    { label: "Appears on", test: (r) => !r.main && r.kind !== "playlist" },
-    { label: "Playlists", test: (r) => r.kind === "playlist" },
-  ];
   const RELEASE_KIND_LABEL = {
     album: "Album",
     ep: "EP",
@@ -15159,10 +15190,8 @@
     playlist: "Playlist",
     other: "Other",
   };
-  const RELEASE_KIND_RANK = ["album", "compilation", "ep", "single", "other", "broadcast", "playlist"];
   const RELEASE_PREVIEW = 12;
   const TRACK_PREVIEW = 15;
-  const TOP_TRACKS = 5;
 
   function plural(n, one, many = one + "s") {
     return `${n} ${n === 1 ? one : many}`;
@@ -15185,33 +15214,60 @@
     return dots;
   }
 
-  // A row of filter chips, each with its count; chips with nothing to show
-  // are left out. `onPick(index)` fires on click and once for the default.
-  function filterChips(filters, items, onPick) {
+  // A row of filter chips from the server's `{key, label, count}` list;
+  // chips with nothing to show are left out. `onPick(key)` fires on click.
+  // `initial` (whose rows the caller already has) starts pressed, else the
+  // first chip is picked.
+  function filterChips(filters, onPick, initial) {
     const host = el("div", { className: "disco-filters", role: "group" });
     const buttons = [];
-    filters.forEach((f, i) => {
-      const count = items.filter(f.test).length;
-      if (!count) return;
+    for (const f of filters) {
+      if (!f.count) continue;
       const btn = el(
         "button",
         {
           className: "disco-filter",
           type: "button",
           "aria-pressed": "false",
-          onclick: () => pick(i, btn),
+          onclick: () => pick(f.key, btn),
         },
-        [el("span", { text: f.label }), el("span", { className: "disco-filter-count", text: String(count) })]
+        [el("span", { text: f.label }), el("span", { className: "disco-filter-count", text: String(f.count) })]
       );
-      buttons.push([i, btn]);
+      buttons.push([f.key, btn]);
       host.appendChild(btn);
-    });
-    function pick(i, btn) {
-      for (const [, b] of buttons) b.setAttribute("aria-pressed", String(b === btn));
-      onPick(i);
     }
-    if (buttons.length) pick(...buttons[0]);
+    function pick(key, btn, quiet = false) {
+      for (const [, b] of buttons) b.setAttribute("aria-pressed", String(b === btn));
+      if (!quiet) onPick(key);
+    }
+    const first = buttons.find(([key]) => key === initial) || buttons[0];
+    if (first) pick(first[0], first[1], first[0] === initial);
     return host;
+  }
+
+  // Fills `list` with `page.items` (each through `render`), and when the
+  // server holds more, a "Show all" button that fetches the rest from
+  // `url` (a query string already started).
+  function fillPagedList(list, page, render, noun, url) {
+    list.replaceChildren(...page.items.map(render));
+    if (list.nextElementSibling?.classList.contains("list-more")) list.nextElementSibling.remove();
+    if (page.items.length >= page.total) return;
+    const more = el("button", {
+      className: "ghost-btn list-more",
+      type: "button",
+      text: `Show all ${plural(page.total, noun)}`,
+      onclick: async () => {
+        more.disabled = true;
+        const rest = await api(`${url}&offset=${page.items.length}`).catch(() => null);
+        if (!rest || !list.isConnected || !more.isConnected) {
+          more.disabled = false;
+          return;
+        }
+        list.append(...rest.items.map(render));
+        more.remove();
+      },
+    });
+    list.after(more);
   }
 
   // Shows the first `preview` of `rows` (elements) in `list`, with a
@@ -15336,22 +15392,20 @@
 
   // Fills an artist's page: a summary into `metaEl`, then a shuffle button,
   // most-played tracks, the release grid and the track list into `host`.
-  function fillArtistPage(host, metaEl, disco) {
-    const { releases, tracks } = disco;
-    const mainReleases = releases.filter((r) => r.main && r.kind !== "playlist");
-    const count = (kinds) => mainReleases.filter((r) => kinds.includes(r.kind)).length;
-    const totalPlays = tracks.reduce((n, t) => n + t.plays, 0);
+  function fillArtistPage(host, metaEl, disco, entryId) {
+    const { counts, release_filters, track_filters, top_tracks, releases, tracks } = disco;
+    const base = `/api/entries/${entryId}/discography`;
     metaEl.textContent = [
-      count(["album", "compilation"]) && plural(count(["album", "compilation"]), "album"),
-      count(["ep"]) && plural(count(["ep"]), "EP"),
-      count(["single"]) && plural(count(["single"]), "single"),
-      tracks.length && plural(tracks.length, "track"),
-      totalPlays && plural(totalPlays, "play"),
+      counts.albums && plural(counts.albums, "album"),
+      counts.eps && plural(counts.eps, "EP"),
+      counts.singles && plural(counts.singles, "single"),
+      counts.tracks && plural(counts.tracks, "track"),
+      counts.plays && plural(counts.plays, "play"),
     ]
       .filter(Boolean)
       .join(" · ");
 
-    if (!releases.length && !tracks.length) {
+    if (!counts.releases && !counts.tracks) {
       host.appendChild(
         el("p", {
           className: "note artist-empty",
@@ -15361,96 +15415,114 @@
       return;
     }
 
-    const playable = tracks.filter((t) => t.playable).map((t) => ({ entry_id: t.entry_id, title: t.title }));
-    if (playable.length) {
+    if (counts.playable) {
       const icon = el("span", { className: "play-cta-icon" });
       icon.innerHTML = svgIcon("shuffle", 14);
-      const mainPlayable = tracks
-        .filter((t) => t.playable && t.main)
-        .map((t) => ({ entry_id: t.entry_id, title: t.title }));
+      const shuffle = el(
+        "button",
+        {
+          className: "play-cta",
+          type: "button",
+          onclick: async () => {
+            shuffle.disabled = true;
+            const res = await api(`${base}/shuffle`).catch(() => null);
+            shuffle.disabled = false;
+            if (res?.tracks.length) startQueue(shuffleArray(res.tracks), 0);
+          },
+        },
+        [icon, el("span", { text: "Shuffle" })]
+      );
       host.appendChild(
         el("div", { className: "play-cta-row" }, [
-          el(
-            "button",
-            {
-              className: "play-cta",
-              type: "button",
-              onclick: () => {
-                const pool = mainPlayable.length ? mainPlayable : playable;
-                startQueue(shuffleArray(pool), 0);
-              },
-            },
-            [icon, el("span", { text: "Shuffle" })]
-          ),
-          el("span", { className: "play-cta-hint", text: `${plural(playable.length, "playable track")}` }),
+          shuffle,
+          el("span", { className: "play-cta-hint", text: plural(counts.playable, "playable track") }),
         ])
       );
     }
 
-    const top = tracks
-      .filter((t) => t.plays > 0)
-      .sort((a, b) => b.plays - a.plays || (b.release_date || "").localeCompare(a.release_date || ""))
-      .slice(0, TOP_TRACKS);
-    if (top.length) {
-      const queue = top.filter((t) => t.playable).map((t) => ({ entry_id: t.entry_id, title: t.title }));
+    if (top_tracks.length) {
+      const queue = top_tracks.filter((t) => t.playable).map((t) => ({ entry_id: t.entry_id, title: t.title }));
       host.appendChild(
         el("section", { className: "artist-section" }, [
           sectionLabel("Most played"),
-          el("ul", { className: "manifest" }, top.map((t) => artistTrackRow(t, queue, { showDate: false }))),
+          el("ul", { className: "manifest" }, top_tracks.map((t) => artistTrackRow(t, queue, { showDate: false }))),
         ])
       );
     }
 
-    if (releases.length) {
+    if (counts.releases) {
       const grid = el("ul", { className: "release-grid" });
-      const chips = filterChips(RELEASE_FILTERS, releases, (i) => {
-        const shown = releases.filter(RELEASE_FILTERS[i].test);
-        // "All" is the overview: albums first, then EPs, singles, ... —
-        // newest first within each (the server's order). The other chips
-        // hold one kind each and stay purely chronological.
-        if (i === 0) shown.sort((a, b) => RELEASE_KIND_RANK.indexOf(a.kind) - RELEASE_KIND_RANK.indexOf(b.kind));
-        fillPreviewList(grid, shown.map(releaseTile), RELEASE_PREVIEW, "release");
-      });
+      const show = (page) =>
+        fillPagedList(grid, page, (r) => releaseTile(r), "release", `${base}/releases?filter=${page.filter}`);
+      let latest = 0;
+      const chips = filterChips(
+        release_filters,
+        async (key) => {
+          const mine = ++latest;
+          const page = await api(`${base}/releases?filter=${key}&limit=${RELEASE_PREVIEW}`).catch(() => null);
+          if (page && mine === latest && grid.isConnected) show(page);
+        },
+        releases.filter
+      );
+      show(releases);
       host.appendChild(
         el("section", { className: "artist-section" }, [
-          sectionLabel("Discography", plural(releases.length, "release")),
+          sectionLabel("Discography", plural(counts.releases, "release")),
           chips,
           grid,
         ])
       );
     }
 
-    if (tracks.length) {
-      const filters = [
-        { label: "All", test: () => true },
-        { label: "Main", test: (t) => t.main },
-        { label: "Featured & credits", test: (t) => !t.main },
-      ];
+    if (counts.tracks) {
       // "Main" only says something next to a non-empty "Featured".
-      if (tracks.every((t) => t.main)) filters.splice(1, 2);
+      const featured = track_filters.find((f) => f.key === "featured")?.count;
+      const filters = featured ? track_filters : track_filters.filter((f) => f.key === "all");
       const list = el("ul", { className: "manifest" });
-      let filter = filters[0];
       const search = el("input", {
         className: "track-filter",
         type: "search",
         placeholder: "Filter tracks",
         "aria-label": "Filter tracks",
       });
-      const render = () => {
-        const q = search.value.trim().toLowerCase();
-        const shown = tracks.filter((t) => filter.test(t) && (!q || (t.title || "").toLowerCase().includes(q)));
-        const queue = shown.filter((t) => t.playable).map((t) => ({ entry_id: t.entry_id, title: t.title }));
-        fillPreviewList(list, shown.map((t) => artistTrackRow(t, queue)), q ? Infinity : TRACK_PREVIEW, "track");
+      // A row's play button queues the playable rows loaded so far.
+      const show = (page, q) => {
+        const queue = [];
+        const render = (t) => {
+          if (t.playable) queue.push({ entry_id: t.entry_id, title: t.title });
+          return artistTrackRow(t, queue);
+        };
+        const query = q ? `&q=${encodeURIComponent(q)}` : "";
+        fillPagedList(list, page, render, "track", `${base}/tracks?filter=${page.filter}${query}`);
       };
-      search.addEventListener("input", render);
-      const chips = filterChips(filters, tracks, (i) => {
-        filter = filters[i];
-        render();
+      let filter = "all";
+      let latest = 0;
+      const load = async () => {
+        const mine = ++latest;
+        const q = search.value.trim();
+        // A search shows every match, like the full list it narrows.
+        const query = q ? `&q=${encodeURIComponent(q)}` : `&limit=${TRACK_PREVIEW}`;
+        const page = await api(`${base}/tracks?filter=${filter}${query}`).catch(() => null);
+        if (page && mine === latest && list.isConnected) show(page, q);
+      };
+      let typing;
+      search.addEventListener("input", () => {
+        clearTimeout(typing);
+        typing = setTimeout(load, 200);
       });
+      const chips = filterChips(
+        filters,
+        (key) => {
+          filter = key;
+          load();
+        },
+        "all"
+      );
       chips.appendChild(search);
+      show(tracks, "");
       host.appendChild(
         el("section", { className: "artist-section" }, [
-          sectionLabel("Tracks", plural(tracks.length, "track")),
+          sectionLabel("Tracks", plural(counts.tracks, "track")),
           chips,
           list,
         ])
@@ -15613,12 +15685,21 @@
       if (others.length) {
         titleEl.after(el("p", { className: "artist-aliases", text: others.join(" · ") }));
       }
-      const disco = await api(`/api/entries/${entryId}/discography`).catch(() => null);
-      if (disco) {
-        fillArtistPage(detail, dateEl, disco);
-      } else {
-        detail.appendChild(el("p", { className: "note", text: "Couldn't load this artist's discography." }));
-      }
+      // The discography is the slow request: mount the page without it and
+      // fill it in when it arrives, unless the page has moved on by then.
+      const discoEl = el("div", {}, [el("p", { className: "note", text: "Loading discography…" })]);
+      detail.appendChild(discoEl);
+      api(`/api/entries/${entryId}/discography`)
+        .catch(() => null)
+        .then((disco) => {
+          if (activeId !== entryId || !discoEl.isConnected) return;
+          discoEl.replaceChildren();
+          if (disco) {
+            fillArtistPage(discoEl, dateEl, disco, entryId);
+          } else {
+            discoEl.appendChild(el("p", { className: "note", text: "Couldn't load this artist's discography." }));
+          }
+        });
     } else {
       const playable = await api(`/api/entries/${entryId}/playable-sources`).catch(() => ({ sources: [] }));
       if (playable.sources.length) {
@@ -15746,6 +15827,8 @@
       }
     }
 
+    // A later navigation already owns the page.
+    if (activeId !== entryId) return;
     mainEl.innerHTML = "";
     mainEl.appendChild(detail);
 

@@ -179,7 +179,7 @@ impl MusicDb {
         if seeds.is_empty() {
             return Err(Error::InvalidInput("no entries to edit".into()));
         }
-        let (identity, editions) = self.display_projections_around(&seeds).await?;
+        let (identity, editions) = self.display_projections_region(&seeds).await?;
         let songs = Songs { identity, editions };
         let nodes: Vec<i64> = seeds
             .iter()

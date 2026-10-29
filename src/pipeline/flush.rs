@@ -553,7 +553,7 @@ pub async fn flush(
     // 8. Aliases: one batch per fetched pair. `insert_aliases_for_pair` has no
     //    uniqueness constraint to lean on (a pair can legitimately carry two
     //    same-named aliases from different sources), so dedupe the exact
-    //    (name, source, locale, primary) repeats here — an entity referenced
+    //    (name, source, locale, primary, demoted) repeats here — an entity referenced
     //    by many children (e.g. an artist credited on hundreds of tracks) can
     //    otherwise accumulate thousands of identical observations.
     let mut alias_rows = Vec::new();
@@ -565,7 +565,7 @@ pub async fn flush(
         let deduped: Vec<_> = meta
             .aliases
             .iter()
-            .filter(|a| seen.insert((&a.name, &a.source, &a.locale, a.primary)))
+            .filter(|a| seen.insert((&a.name, &a.source, &a.locale, a.primary, a.demoted)))
             .cloned()
             .collect();
         if meta.aliases.len() >= 50 && deduped.len() * 4 < meta.aliases.len() {
@@ -1955,6 +1955,7 @@ mod tests {
                 locale: None,
                 extra: serde_json::Value::Null,
                 primary,
+                demoted: false,
             })
             .collect();
         meta
