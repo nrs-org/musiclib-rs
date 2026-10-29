@@ -157,8 +157,8 @@ static CHANNEL_URL_RE: LazyLock<Regex> = LazyLock::new(|| {
             |
             user/(?P<user>[^/?\#&]+)
             |
-            # Handle (@handle)
-            (?P<handle>@[\w.\-]+)
+            # Handle (@handle); non-ASCII handles may arrive percent-encoded
+            (?P<handle>@[\w.\-%]+)
         )
         (?:/[^?\#]*)?(?:\?[^\#]*)?(?:\#.*)?
         $
@@ -210,8 +210,13 @@ pub fn channel_url(kind: ChannelKind, id: &str) -> String {
         ChannelKind::ChannelId => format!("https://www.youtube.com/channel/{id}"),
         ChannelKind::Custom => format!("https://www.youtube.com/c/{id}"),
         ChannelKind::User => format!("https://www.youtube.com/user/{id}"),
-        ChannelKind::Handle => format!("https://www.youtube.com/{id}"),
+        ChannelKind::Handle => format!("https://www.youtube.com/{}", decode_handle(id)),
     }
+}
+
+/// Percent-decode a handle so `@%E3%81%BF…` and `@み…` are one identity.
+pub fn decode_handle(handle: &str) -> std::borrow::Cow<'_, str> {
+    urlencoding::decode(handle).unwrap_or(std::borrow::Cow::Borrowed(handle))
 }
 
 pub fn canonicalize(source_key: &str, identifier: &str) -> Option<CanonicalizeResult> {
@@ -448,6 +453,18 @@ mod roundtrip_tests {
     fn channel_handle_roundtrip() {
         let url = "https://www.youtube.com/@kurzgesagt";
         let via_url = via_unknown(url).unwrap();
+        let via_canon = via_source(&via_url.canonical_identifier).unwrap();
+        assert_eq!(via_url, via_canon);
+    }
+
+    #[test]
+    fn percent_encoded_handle_canonicalizes_to_unicode() {
+        let encoded = "https://www.youtube.com/@%E3%81%BF%E3%81%91%E3%81%9F%E3%81%BE%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B";
+        let via_url = via_unknown(encoded).unwrap();
+        assert_eq!(
+            via_url.canonical_identifier,
+            "https://www.youtube.com/@みけたまちゃんねる"
+        );
         let via_canon = via_source(&via_url.canonical_identifier).unwrap();
         assert_eq!(via_url, via_canon);
     }

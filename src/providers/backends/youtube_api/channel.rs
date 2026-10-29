@@ -12,7 +12,8 @@ use crate::{
             youtube_api::{
                 SOURCE,
                 canonicalize::{
-                    ChannelKind, channel_url, match_channel_url, playlist_url, video_url,
+                    ChannelKind, channel_url, decode_handle, match_channel_url, playlist_url,
+                    video_url,
                 },
                 client::YoutubeClient,
                 types::{EXTERNAL_TYPE_PLAYLIST, EXTERNAL_TYPE_VIDEO},
@@ -748,7 +749,10 @@ fn channel_endpoint_and_params(
     let (key, value) = match channel_kind {
         ChannelKind::ChannelId => ("id", id.to_string()),
         ChannelKind::Custom | ChannelKind::User => ("forUsername", id.to_string()),
-        ChannelKind::Handle => ("forHandle", id.trim_start_matches('@').to_string()),
+        ChannelKind::Handle => (
+            "forHandle",
+            decode_handle(id).trim_start_matches('@').to_string(),
+        ),
     };
     (
         "channels",
