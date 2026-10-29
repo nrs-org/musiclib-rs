@@ -44,6 +44,18 @@ impl PairFactsSource {
                 | OpenFlags::SQLITE_OPEN_URI,
         )
         .with_context(|| format!("opening {} read-only for pair facts", path.display()))?;
+        // A DB from before `entry_alias.demoted` (an eval snapshot) has no
+        // demoted aliases: a temp view, which shadows the table, says so.
+        let has_demoted: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('entry_alias') WHERE name = 'demoted')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_demoted {
+            conn.execute_batch(
+                "CREATE TEMP VIEW entry_alias AS SELECT *, 0 AS demoted FROM main.entry_alias",
+            )?;
+        }
         Ok(Self {
             conn: Mutex::new(conn),
             cache: Mutex::new(HashMap::new()),
@@ -71,7 +83,7 @@ fn entry_of(c: &Connection, s: &str, i: &str) -> rusqlite::Result<Option<i64>> {
 /// `(name, primary)` in the reference order: primary first, then alias id.
 fn names(c: &Connection, s: &str, i: &str) -> rusqlite::Result<Vec<(String, bool)>> {
     c.prepare_cached(
-        r#"SELECT name, "primary" FROM entry_alias WHERE source = ?1 AND identifier = ?2 ORDER BY "primary" DESC, id"#,
+        r#"SELECT name, "primary" FROM entry_alias WHERE source = ?1 AND identifier = ?2 AND NOT demoted ORDER BY "primary" DESC, id"#,
     )?
     .query_map(params![s, i], |r| Ok((r.get(0)?, r.get::<_, Option<bool>>(1)?.unwrap_or(false))))?
     .collect()
@@ -103,7 +115,7 @@ fn best_name(c: &Connection, s: &str, i: &str) -> rusqlite::Result<Option<String
 fn first_name_sql(s: &str, i: &str) -> String {
     format!(
         r#"(SELECT a.name FROM entry_alias a WHERE a.source = {s} AND a.identifier = {i}
-            ORDER BY a."primary" DESC, a.id LIMIT 1)"#
+            AND NOT a.demoted ORDER BY a."primary" DESC, a.id LIMIT 1)"#
     )
 }
 

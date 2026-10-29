@@ -393,6 +393,21 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let local = tokio::task::LocalSet::new();
+    // Keep `display_group` current with writes from jobs, edits and other
+    // processes; reads use the slower region walk until it is.
+    {
+        let db = state.db.clone();
+        local.spawn_local(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if let Err(e) = db.refresh_display_groups().await {
+                    warn!("refreshing display groups failed: {e}");
+                }
+            }
+        });
+    }
     if let Some(config) = &state.registry.local {
         let base_dir = config.base_dir.clone().unwrap_or(std::env::current_dir()?);
         local.spawn_local(local_reload::run(state.db.clone(), base_dir));

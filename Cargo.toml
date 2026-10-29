@@ -144,3 +144,8 @@ split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]
 debug = "line-tables-only"
+
+# The bundled SQLite (rusqlite's and sqlx's `bundled`) is C built by `cc` at
+# the profile's opt-level; unoptimized, it slows every query in debug builds.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3

@@ -293,12 +293,12 @@ mod tests {
                 .await?
                 .is_some()
         );
-        assert_eq!(db.main_artist_credits(id).await?.len(), 1);
+        assert_eq!(db.main_artist_credits(&[id]).await?.len(), 1);
 
         write_track(&path, "No credit")?;
         assert!(reloader.poll(&db).await?.is_empty());
         assert_eq!(reloader.poll(&db).await?, [url]);
-        assert!(db.main_artist_credits(id).await?.is_empty());
+        assert!(db.main_artist_credits(&[id]).await?.is_empty());
         Ok(())
     }
 

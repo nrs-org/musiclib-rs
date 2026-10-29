@@ -13,9 +13,9 @@ use crate::providers::{
     listing::{ListingKey, ListingOrder, listing_source},
     std_values::StandardProviderKeys,
     types::{
-        Alias, CachedChildSource, ChildPage, ChildRef, CompiledChildMatcher,
-        CompiledEntryDataMatcher, CompiledMatcherExpr, EntityResult, EntrySpecificData, EntryType,
-        Error, PageFetcher, Tribool, default_eval_leaf, static_eval_expr,
+        CachedChildSource, ChildPage, ChildRef, CompiledChildMatcher, CompiledEntryDataMatcher,
+        CompiledMatcherExpr, EntityResult, EntrySpecificData, EntryType, Error, PageFetcher,
+        Tribool, default_eval_leaf, static_eval_expr,
     },
 };
 
@@ -116,7 +116,7 @@ impl PageFetcher for ArtistReleasesPageFetcher {
                     entry_type,
                     external_type,
                     sources: [(SOURCE.into(), HashSet::from([url]))].into(),
-                    name: rel.title,
+                    name: rel.title.map(|t| super::display_name(&t, false)),
                     appears_on: matches!(
                         rel.role.as_deref(),
                         Some("Appearance" | "TrackAppearance")
@@ -210,12 +210,7 @@ pub async fn get_artist(client: &DiscogsClient, url: &str) -> Result<EntityResul
     get_artist_raw::<ArtistResponse, _, _, Error, _>(client, url, |a, id| {
         let canonical = artist_url(id);
 
-        let mut aliases = vec![Alias {
-            name: a.name.clone(),
-            source: SOURCE.into(),
-            primary: true,
-            ..Default::default()
-        }];
+        let mut aliases = super::aliases(&a.name, true, true);
         // Generic composer-credit buckets ("Traditional", "Various", "Folk", …)
         // carry Discogs "name variations" lists running into the thousands —
         // every distinct work ever credited to them, not real aliases of one
@@ -236,12 +231,7 @@ pub async fn get_artist(client: &DiscogsClient, url: &str) -> Result<EntityResul
             );
         } else {
             for variation in &a.namevariations {
-                aliases.push(Alias {
-                    name: variation.clone(),
-                    source: SOURCE.into(),
-                    primary: false,
-                    ..Default::default()
-                });
+                aliases.extend(super::aliases(variation, true, false));
             }
         }
 

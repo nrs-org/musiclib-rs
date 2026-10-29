@@ -164,7 +164,12 @@ fn phase_message(phase: &ImportPhase) -> String {
         ImportPhase::Saving => "saving to the library".to_string(),
         ImportPhase::Committing => "committing the import".to_string(),
         ImportPhase::Embedding => "soft-dedup: embedding titles".to_string(),
-        ImportPhase::Candidates => "soft-dedup: finding candidate pairs".to_string(),
+        ImportPhase::Candidates { step, done, total } => {
+            format!(
+                "soft-dedup: finding candidate pairs ({step}), {} entries",
+                of(done, total)
+            )
+        }
         ImportPhase::Preparing { done, total } => {
             format!("soft-dedup: preparing entries, {}", of(done, total))
         }

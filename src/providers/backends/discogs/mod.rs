@@ -8,6 +8,47 @@ pub mod types;
 
 pub const SOURCE: &str = "discogs";
 
+/// The names a raw Discogs name stands for, original first. Discogs joins a
+/// title's translations with ` = ` (`琥珀糖 = Kohakutou`), and numbers
+/// artists who share a name (`Hama (20)`), which isn't part of the name.
+pub(crate) fn names(raw: &str, artist: bool) -> Vec<&str> {
+    let parts: Vec<&str> = raw.split(" = ").map(str::trim).collect();
+    let mut out: Vec<&str> = Vec::new();
+    if parts.len() > 1 && parts.iter().all(|p| !p.is_empty()) {
+        out.extend(parts);
+    } else {
+        out.push(raw);
+    }
+    if artist {
+        for name in &mut out {
+            *name = strip_artist_number(name);
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|name| seen.insert(*name));
+    out
+}
+
+/// `raw` without a trailing Discogs artist number (` (20)`).
+fn strip_artist_number(raw: &str) -> &str {
+    raw.strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .filter(|(name, n)| {
+            !name.trim().is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+        })
+        .map_or(raw, |(name, _)| name)
+}
+
+/// The name to show for a raw Discogs name: its original (first) one.
+pub(crate) fn display_name(raw: &str, artist: bool) -> String {
+    names(raw, artist)[0].to_string()
+}
+
+/// The aliases for a raw Discogs name (`Alias::cleaned`).
+pub(crate) fn aliases(raw: &str, artist: bool, primary: bool) -> Vec<Alias> {
+    Alias::cleaned(SOURCE, raw, &names(raw, artist), primary)
+}
+
 use std::{env, future::Future, sync::Arc};
 
 use async_trait::async_trait;
@@ -26,8 +67,8 @@ use crate::{
         },
         matcher::filter_children,
         types::{
-            CanonicalizeResult, EntityResult, EntryFetchOptions, EntryFetchOptionsPool, Error,
-            OptionsId,
+            Alias, CanonicalizeResult, EntityResult, EntryFetchOptions, EntryFetchOptionsPool,
+            Error, OptionsId,
         },
     },
 };
@@ -199,5 +240,49 @@ impl RawFetchProvider for Provider {
             .await;
         }
         Err(Error::UnsupportedSourceKey(source_key.to_string()).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{aliases, display_name, names};
+
+    #[test]
+    fn names_split_translations_and_drop_artist_numbers() {
+        assert_eq!(names("琥珀糖 = Kohakutou", false), ["琥珀糖", "Kohakutou"]);
+        assert_eq!(names("Hama (20)", true), ["Hama"]);
+        assert_eq!(
+            names("坂口弦太郎 (2) = Sakaguchi Gentaro", true),
+            ["坂口弦太郎", "Sakaguchi Gentaro"]
+        );
+        // Only an artist's number goes, and only a bare number.
+        assert_eq!(names("Hama (20)", false), ["Hama (20)"]);
+        assert_eq!(names("いのち (2024 Ver.)", true), ["いのち (2024 Ver.)"]);
+        assert_eq!(names("(1)", true), ["(1)"]);
+        // A side left empty means the ` = ` is part of the title.
+        assert_eq!(names("Yes = ", false), ["Yes = "]);
+        assert_eq!(names("Same = Same", false), ["Same"]);
+        assert_eq!(display_name("光 = Hikari (Instrumental)", false), "光");
+    }
+
+    #[test]
+    fn aliases_keep_the_raw_name_demoted() {
+        let got: Vec<_> = aliases("琥珀糖 = Kohakutou", false, true)
+            .into_iter()
+            .map(|a| (a.name, a.primary, a.demoted))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("琥珀糖".to_string(), true, false),
+                ("Kohakutou".to_string(), false, false),
+                ("琥珀糖 = Kohakutou".to_string(), false, true),
+            ]
+        );
+        let plain: Vec<_> = aliases("Watame", true, true)
+            .into_iter()
+            .map(|a| (a.name, a.primary, a.demoted))
+            .collect();
+        assert_eq!(plain, [("Watame".to_string(), true, false)]);
     }
 }

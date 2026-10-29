@@ -217,7 +217,10 @@ impl PageFetcher for ChannelPlaylistsPageFetcher {
                 entry_type: EntryType::Release,
                 sources: [(SOURCE.into(), HashSet::from([playlist_url(&p.id)]))].into(),
                 image: super::snippet_thumbnail(&p.snippet.extra),
-                name: p.snippet.title,
+                name: p
+                    .snippet
+                    .title
+                    .map(|t| super::playlist::playlist_title(&p.id, &t).to_string()),
                 external_type: EXTERNAL_TYPE_PLAYLIST.into(),
                 ..Default::default()
             })
