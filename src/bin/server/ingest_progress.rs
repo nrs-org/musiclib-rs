@@ -1,7 +1,6 @@
 //! Feeds a running `ingest` job's `JobProgress.detail` from the import
 //! pipeline's live per-pair fetch events (`pipeline::state::ImportProgress`)
-//! plus the process-wide HTTP activity snapshot (`pipeline::progress::
-//! HttpActivityClient`) — together, close to what the `import` CLI shows via
+//! plus the job's own HTTP counts (`http::usage::Usage`) — together, close to what the `import` CLI shows via
 //! its per-domain progress bars and `debug!` fetch logs, but polled instead
 //! of drawn to a terminal. See `player.rs`/`store_protocol.rs`'s `ingest` for
 //! how this is wired to a job.
@@ -14,9 +13,9 @@ use std::{
     },
 };
 
-use musiclib_rs::pipeline::{
-    progress::HttpActivityClient,
-    state::{ImportPhase, ImportProgress},
+use musiclib_rs::{
+    http::usage::Usage,
+    pipeline::state::{ImportPhase, ImportProgress},
 };
 use serde_json::json;
 
@@ -43,11 +42,8 @@ const MAX_FAILURES: usize = 100;
 
 pub struct JobProgressSink {
     handle: JobHandle,
-    activity: Arc<HttpActivityClient>,
-    /// Shared with every other job (and the CLI's own counter is per-run) —
-    /// a process-wide running total, same scope as `activity`. See
-    /// `AppState::youtube_quota`.
-    youtube_quota: Arc<AtomicU64>,
+    /// The job's requests: the job runs in its scope (`http::usage::scope`).
+    usage: Arc<Usage>,
     fetched: AtomicU64,
     failed: AtomicU64,
     recent: Mutex<VecDeque<String>>,
@@ -59,15 +55,10 @@ pub struct JobProgressSink {
 }
 
 impl JobProgressSink {
-    pub fn new(
-        handle: JobHandle,
-        activity: Arc<HttpActivityClient>,
-        youtube_quota: Arc<AtomicU64>,
-    ) -> Arc<Self> {
+    pub fn new(handle: JobHandle, usage: Arc<Usage>) -> Arc<Self> {
         Arc::new(Self {
             handle,
-            activity,
-            youtube_quota,
+            usage,
             fetched: AtomicU64::new(0),
             failed: AtomicU64::new(0),
             recent: Mutex::new(VecDeque::with_capacity(RECENT_LINES)),
@@ -104,8 +95,8 @@ impl JobProgressSink {
             "entries_failed": self.failed.load(Ordering::Relaxed),
             "recent": recent,
             "failures": failures,
-            "http": self.activity.snapshot(),
-            "youtube_quota_units": self.youtube_quota.load(Ordering::Relaxed),
+            "http": self.usage.domains(),
+            "youtube_quota_units": self.usage.youtube_units(),
         });
         if let serde_json::Value::Object(detail) = &mut detail {
             for (k, v) in self.extra.lock().unwrap().iter() {

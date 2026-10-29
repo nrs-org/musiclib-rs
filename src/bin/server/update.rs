@@ -18,7 +18,7 @@ use std::{
 use hyper::{Method, StatusCode};
 use musiclib_rs::{
     fetch_presets,
-    http::HttpClient,
+    http::usage::{self, Usage},
     pipeline::update::{RootOutcome, UpdateContext, UpdateOptions, UpdateStep, run_update},
     providers::{
         FetchProvider,
@@ -58,7 +58,7 @@ pub async fn refreshing_providers(
             .await?
             .with_kind_modes(state.registry.listings.clone()),
     );
-    let http: Arc<dyn HttpClient> = state.activity.clone();
+    let http = Arc::clone(&state.http);
     Ok(Arc::new(build_providers_with_listings(
         &state.registry,
         http,
@@ -212,25 +212,22 @@ async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
                 roots.len()
             ),
         );
-        let sink = JobProgressSink::new(
-            handle.clone(),
-            Arc::clone(&job_state.activity),
-            Arc::clone(&job_state.youtube_quota),
-        );
+        let usage = Usage::new();
+        let sink = JobProgressSink::new(handle.clone(), Arc::clone(&usage));
         let on_step = step_reporter(Arc::clone(&sink), roots.len());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
         // Off the main thread: see `offload`.
-        let result = crate::offload::run(async move {
+        let result = crate::offload::run(usage::scope(Arc::clone(&usage), async move {
             run_update(
                 UpdateContext {
                     db: &job_state.db,
                     registry: &job_state.registry,
-                    http: job_state.activity.clone(),
+                    http: Arc::clone(&job_state.http),
                     listing_db: job_state.listing_db.clone(),
                     ledger: Arc::clone(&job_state.ledger),
-                    youtube_quota: Arc::clone(&job_state.youtube_quota),
+                    youtube_quota: usage.youtube_counter(),
                     soft_cfg: job_state.soft_cfg.as_ref(),
                     progress: Some(sink),
                     on_step: Some(on_step),
@@ -241,7 +238,7 @@ async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
                 now,
             )
             .await
-        })
+        }))
         .await;
         match result {
             Ok(report) => handle.succeed(serde_json::to_value(&report).unwrap_or_default()),

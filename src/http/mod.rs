@@ -11,6 +11,7 @@ mod default;
 pub mod quota;
 pub mod scheduler;
 mod types;
+pub mod usage;
 
 pub use activity::Activity;
 pub use cache::{allow as allow_cache, bypass as bypass_cache};
@@ -362,8 +363,11 @@ impl HttpClientConfig {
             with_db
         };
 
-        // Activity tracking (outermost): a request counts as running work
-        // everywhere in the stack except while parked in the coalescer.
-        Ok(Activity::global().layer(with_memory))
+        // Activity tracking: a request counts as running work everywhere in
+        // the stack except while parked in the coalescer.
+        let with_activity = Activity::global().layer(with_memory);
+
+        // Per-job accounting (outermost): see `usage`.
+        Ok(usage::layer(with_activity))
     }
 }

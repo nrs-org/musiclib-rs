@@ -35,7 +35,7 @@ use tokio::sync::oneshot;
 
 use crate::http::{
     BodyExtractor, BodyExtractorCow, Error, HeaderName, HeaderValue, HttpClient, RawResponse,
-    Request, Response, ResponseStatus, activity::Activity, bytes_body_extractor,
+    Request, Response, ResponseStatus, activity::Activity, bytes_body_extractor, usage,
 };
 
 /// Opaque grouping key. Two requests with equal [`CoalesceKey`] (under the same
@@ -318,7 +318,11 @@ impl HttpClient for Coalescer {
                 restored: Arc::clone(&parked.restored),
             };
             match group.index.get(&req.url) {
-                Some(&i) => group.entries[i].waiters.push(waiter),
+                Some(&i) => {
+                    let entry = &mut group.entries[i];
+                    usage::extend(&mut entry.req.usage, &req.usage);
+                    entry.waiters.push(waiter);
+                }
                 None => {
                     group.index.insert(req.url.clone(), group.entries.len());
                     group.entries.push(Entry {
@@ -376,7 +380,11 @@ async fn dispatch_batch(
     batch: Vec<Entry>,
 ) {
     let reqs: Vec<Request> = batch.iter().map(|e| e.req.clone()).collect();
-    let merged_req = rule.merge(&reqs);
+    let mut merged_req = rule.merge(&reqs);
+    merged_req.usage.clear();
+    for req in &reqs {
+        usage::extend(&mut merged_req.usage, &req.usage);
+    }
 
     let merged_res = match inner
         .make_request(
@@ -700,6 +708,51 @@ mod tests {
         let mut ids: Vec<&str> = id.split(',').collect();
         ids.sort();
         assert_eq!(ids, vec!["A", "B", "C", "D"]);
+    }
+
+    /// Each job sharing a batch is charged for it, including one whose
+    /// request joined another's queued entry.
+    #[tokio::test]
+    async fn a_shared_batch_is_charged_to_every_job_in_it() {
+        use crate::http::{QuotaCounter, usage};
+
+        let inner = CountingClient::new();
+        let total = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let rule = TestRule::new("/youtube/v3/videos", 3);
+        for id in ["A", "B", "C"] {
+            rule.set(id, "v");
+        }
+        let client = usage::layer(tracked(
+            QuotaCounter::new(inner.clone(), Arc::clone(&total)),
+            rule,
+        ));
+
+        let (first, second) = (usage::Usage::new(), usage::Usage::new());
+        let mut handles = Vec::new();
+        // `second` only joins `first`'s queued `A`.
+        for (job, id) in [(&first, "A"), (&second, "A"), (&first, "B"), (&first, "C")] {
+            let (c, job) = (Arc::clone(&client), Arc::clone(job));
+            let req = Request {
+                method: Method::GET,
+                url: format!("https://www.googleapis.com/youtube/v3/videos?id={id}"),
+                ..Default::default()
+            };
+            handles.push(tokio::spawn(usage::scope(job, async move {
+                c.get_bytes(req).await
+            })));
+        }
+        for h in handles {
+            h.await.unwrap().unwrap();
+        }
+
+        assert_eq!(inner.call_count(), 1);
+        assert_eq!(total.load(Ordering::SeqCst), 1);
+        for (job, requests) in [(&first, 3), (&second, 1)] {
+            assert_eq!(job.youtube_units(), 1);
+            let domains = job.domains();
+            assert_eq!(domains.len(), 1);
+            assert_eq!((domains[0].in_flight, domains[0].done), (0, requests));
+        }
     }
 
     #[tokio::test]

@@ -1,14 +1,11 @@
 #[cfg(feature = "nrs")]
 use std::sync::Mutex;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicU64},
-};
+use std::sync::{Arc, atomic::AtomicBool};
 
 use musiclib_rs::{
-    http::quota::QuotaLedger,
+    http::{HttpClient, quota::QuotaLedger},
     musicdb::MusicDb,
-    pipeline::{progress::HttpActivityClient, softmatch::SoftMatchConfig},
+    pipeline::softmatch::SoftMatchConfig,
     providers::{
         FetchProvider,
         registry::RegistryConfig,
@@ -30,7 +27,7 @@ pub struct AppState {
     /// Built over a listing store that serves snapshots (`ListingMode::Cached`):
     /// an ingest sees what the last update saw. A job that refreshes
     /// listings (an update, an ingest asking to) builds its own from
-    /// `registry` and `activity`, over a store in refresh mode.
+    /// `registry` and `http`, over a store in refresh mode.
     pub providers: Arc<Vec<Arc<dyn FetchProvider>>>,
     pub registry: Arc<RegistryConfig>,
     /// The HTTP cache DB: listing snapshots and the YouTube quota ledger.
@@ -50,16 +47,10 @@ pub struct AppState {
     /// `<config_dir>/match.rhai`), matching the `import` CLI's behavior.
     pub soft_cfg: Option<SoftMatchConfig>,
     pub jobs: Arc<JobManager>,
-    /// Process-wide HTTP request counts per domain, wrapped around the
-    /// shared client every provider was built with — see
-    /// `ingest_progress::JobProgressSink`, which embeds a snapshot of this
-    /// in each running `ingest` job's progress payload.
-    pub activity: Arc<HttpActivityClient>,
-    /// Cumulative YouTube Data API quota units spent since the process
-    /// started (every provider shares one counter, same as `activity`) —
-    /// mirrors the `import` CLI's end-of-run "quota used" line, but kept
-    /// running and surfaced live through `ingest_progress::JobProgressSink`.
-    pub youtube_quota: Arc<AtomicU64>,
+    /// The shared client every provider was built with. A job counts its
+    /// own requests over it with `http::usage` (see
+    /// `ingest_progress::JobProgressSink`).
+    pub http: Arc<dyn HttpClient>,
     /// The NRS app the player's extension talks to (see `nrs_pool`,
     /// `nrs_bridge`).
     #[cfg(feature = "nrs")]

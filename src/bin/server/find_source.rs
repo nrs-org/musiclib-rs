@@ -313,13 +313,13 @@ pub async fn attach(state: &Arc<AppState>, entry_id: i64, body: &[u8]) -> HyperR
                 Some(id) => id,
                 None => {
                     handle.progress("fetching", "importing the picked source");
+                    let usage = musiclib_rs::http::usage::Usage::new();
                     let sink = crate::ingest_progress::JobProgressSink::new(
                         handle.clone(),
-                        Arc::clone(&state.activity),
-                        Arc::clone(&state.youtube_quota),
+                        Arc::clone(&usage),
                     );
                     let (ingest_state, ingest_url) = (Arc::clone(&state), url.clone());
-                    match crate::offload::run(async move {
+                    match crate::offload::run(musiclib_rs::http::usage::scope(usage, async move {
                         let state = ingest_state;
                         ingest_entry(
                             &state.db,
@@ -331,7 +331,7 @@ pub async fn attach(state: &Arc<AppState>, entry_id: i64, body: &[u8]) -> HyperR
                             Some(sink),
                         )
                         .await
-                    })
+                    }))
                     .await
                     {
                         Ok(outcome) => match outcome.entry_id {

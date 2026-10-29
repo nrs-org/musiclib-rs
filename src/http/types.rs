@@ -295,6 +295,11 @@ pub struct Request {
     pub cache_key: Option<String>,
     pub force_refetch: bool,
     pub no_cache: bool,
+
+    /// Who the request is for: set by `usage::layer` from the caller's
+    /// scope; a coalesced batch carries every member's. Charged for the
+    /// upstream calls it causes (`QuotaCounter`).
+    pub usage: Vec<Arc<super::usage::Usage>>,
 }
 
 #[derive(Debug, Error)]

@@ -85,7 +85,7 @@ use musiclib_rs::{
     http::{HttpClientConfig, quota::QuotaLedger},
     httpcache,
     musicdb::MusicDb,
-    pipeline::{progress::HttpActivityClient, softmatch::default_soft_match_config},
+    pipeline::softmatch::default_soft_match_config,
     providers::{
         fetch_options_yaml::load_from_file,
         listing::{ListingMode, ListingStore},
@@ -291,10 +291,8 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let http = http_config.build().await?;
-    let activity = HttpActivityClient::new(http);
 
-    let providers =
-        build_providers_with_listings(&registry_config, activity.clone(), Some(listings))?;
+    let providers = build_providers_with_listings(&registry_config, http.clone(), Some(listings))?;
     // No providers still serves the library read-only (`resolve`, `lookup`,
     // the player API); only ingesting needs one.
     if providers.is_empty() {
@@ -360,8 +358,7 @@ async fn main() -> anyhow::Result<()> {
         root_id,
         soft_cfg,
         jobs,
-        activity,
-        youtube_quota,
+        http,
         #[cfg(feature = "nrs")]
         nrs_url,
         #[cfg(feature = "nrs")]

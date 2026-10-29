@@ -807,12 +807,9 @@ async fn ingest(state: &Arc<AppState>, body: Bytes) -> HyperResponse {
     };
     let job_id = state.jobs.spawn("ingest", meta, move |handle| async move {
         handle.progress("fetching", "running import pipeline");
-        let sink = crate::ingest_progress::JobProgressSink::new(
-            handle.clone(),
-            Arc::clone(&job_state.activity),
-            Arc::clone(&job_state.youtube_quota),
-        );
-        let result = crate::offload::run(async move {
+        let usage = musiclib_rs::http::usage::Usage::new();
+        let sink = crate::ingest_progress::JobProgressSink::new(handle.clone(), Arc::clone(&usage));
+        let result = crate::offload::run(musiclib_rs::http::usage::scope(usage, async move {
             ingest_entry(
                 &job_state.db,
                 &job_state.providers,
@@ -823,7 +820,7 @@ async fn ingest(state: &Arc<AppState>, body: Bytes) -> HyperResponse {
                 Some(sink),
             )
             .await
-        })
+        }))
         .await;
         match result {
             Ok(outcome) => match outcome.entry_id {

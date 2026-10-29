@@ -97,7 +97,8 @@ impl Activity {
 
     /// Run `fut` as its own task, tracked like [`track`](Self::track). It
     /// also counts as running from now until its first poll, so its wait in
-    /// the runtime's queue doesn't look like idleness. Dropping the handle
+    /// the runtime's queue doesn't look like idleness. It runs in the
+    /// caller's [`usage`](super::usage) scope. Dropping the handle
     /// aborts the task, which keeps a tree of these structured: cancelling
     /// the root cancels everything under it.
     pub fn spawn<F>(&self, fut: F) -> AbortOnDropHandle<F::Output>
@@ -105,7 +106,7 @@ impl Activity {
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        let mut tracked = self.track(fut);
+        let mut tracked = self.track(super::usage::inherit(fut));
         tracked.queued = Some(self.busy());
         AbortOnDropHandle::new(tokio::spawn(tracked))
     }
