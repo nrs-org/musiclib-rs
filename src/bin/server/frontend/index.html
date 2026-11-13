@@ -3502,7 +3502,9 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
-    max-width: 720px;
+    /* At least 80% of the screen, or as wide as a 16:9 video can be while
+       still fitting above the player bar, whichever is wider. */
+    max-width: max(80vw, calc((100dvh - var(--player-bar-h) - 64px) * 16 / 9));
     width: 100%;
     margin: 0 auto;
   }
@@ -11435,6 +11437,8 @@
     railToggle.title = label;
     railToggle.setAttribute("aria-label", label);
     try { localStorage.setItem(RAIL_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch {}
+    // Moves `#player-stage-mount` without a window resize.
+    Player.syncStagePosition();
   }
   try { if (localStorage.getItem(RAIL_COLLAPSED_KEY) === "1") setRailCollapsed(true); } catch {}
   railToggle.addEventListener("click", () => {
