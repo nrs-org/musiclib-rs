@@ -8902,6 +8902,12 @@
     let progress = { pos: 0, at: 0, playing: false, duration: 0 };
     let progressTimer = null;
     let seeking = false;
+    // After a seek, an embed's position that disagrees with the target by
+    // more than SEEK_TOLERANCE (seconds) is taken as pre-seek and ignored,
+    // for up to SEEK_SETTLE_MS.
+    const SEEK_TOLERANCE = 1;
+    const SEEK_SETTLE_MS = 2000;
+    let seekSettleUntil = 0;
     let lastSpotifyPlaying = false;
     let lastSpotifyPosition = 0;
 
@@ -8953,6 +8959,7 @@
     function engineProgress(position, duration) {
       PlayLog.progress(position);
       if (localPlaying === null) return;
+      if (performance.now() < seekSettleUntil && Math.abs(position - progressNow()) > SEEK_TOLERANCE) return;
       progress = { pos: position, at: performance.now(), playing: localPlaying, duration };
       renderProgress();
       syncMediaSession();
@@ -9045,13 +9052,17 @@
     });
 
     // A seek from this device (the bar, the OS media controls). Shown right
-    // away; the active device seeks once the server bumps `seek_seq` (see
-    // `reconcileEngine`), wherever the seek came from.
+    // away. The active device seeks its embed now too, rather than a round
+    // trip later when the server bumps `seek_seq` (`reconcileEngine` then
+    // finds it already there); other devices leave it to the active one.
     function seekToSeconds(seconds) {
       const d = progress.duration;
       const value = Math.max(0, d > 0 ? Math.min(seconds, d) : seconds);
-      progress = { ...progress, pos: value, at: performance.now() };
-      renderProgress();
+      if (isActive() && mountedKey !== null) engineSeek(value);
+      else {
+        progress = { ...progress, pos: value, at: performance.now() };
+        renderProgress();
+      }
       syncMediaSession(true);
       Remote.command({ type: "seek", position_ms: Math.round(value * 1000) }).catch(() => {});
     }
@@ -9063,6 +9074,7 @@
         else Spotify.seek(seconds * 1000).catch(() => {});
       } else if (provider === "soundcloud" && scWidget) scWidget.seekTo(seconds * 1000);
       else if (provider === "nicovideo") nicoPostMessage({ eventName: "seek", data: { time: seconds * 1000 } });
+      seekSettleUntil = performance.now() + SEEK_SETTLE_MS;
       progress = { ...progress, pos: seconds, at: performance.now() };
       renderProgress();
     }
@@ -9870,7 +9882,9 @@
       }
       if (s.seek_seq !== lastSeekSeq) {
         lastSeekSeq = s.seek_seq;
-        engineSeek(s.position_ms / 1000);
+        // A seek made here (`seekToSeconds`) has already landed.
+        const target = s.position_ms / 1000;
+        if (Math.abs(progressNow() - target) > SEEK_TOLERANCE) engineSeek(target);
       }
       if (s.playing !== lastSnapPlaying) {
         lastSnapPlaying = s.playing;
