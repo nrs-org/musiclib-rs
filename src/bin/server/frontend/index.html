@@ -7824,6 +7824,10 @@
         sessionStorage.setItem(DEVICE_KEY, deviceId);
       } catch {}
     });
+    // This page load: the same on every EventSource reconnect, so a
+    // dropped connection (a network change) resumes playing, while a
+    // reload, with a new one, picks the session back up paused.
+    const pageId = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
 
     function deviceName() {
       const ua = navigator.userAgent;
@@ -7859,7 +7863,7 @@
       // keeps literally. EventSource reconnects on its own (the server
       // sends `retry: 2000`), re-registering this device each time.
       const source = new EventSource(
-        `/api/playback/events?device_id=${encodeURIComponent(deviceId)}&name=${encodeURIComponent(deviceName())}`
+        `/api/playback/events?device_id=${encodeURIComponent(deviceId)}&name=${encodeURIComponent(deviceName())}&page=${pageId}`
       );
       source.onmessage = (e) => {
         let snap;

@@ -56,8 +56,10 @@ remote control.
   batch that arrives when it is no longer needed. A track that ends with
   nothing after it waits for that batch, then advances.
 - When the active device disconnects, playback stops (paused, position
-  kept). If the same device id reconnects (a reload), it becomes active
-  again in the paused state.
+  kept). If the same device id reconnects it becomes active again: playing,
+  if it's the same page load that dropped mid-play (a network change; the
+  EventSource sends a per-load `page` id) and no command came in between,
+  else paused (a reload).
 - The session (queue, position, volume, last active device) is persisted to
   `<data_dir>/playback.json`, debounced, and survives restarts paused.
 

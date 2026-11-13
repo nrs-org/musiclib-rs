@@ -346,6 +346,16 @@ fn default_true() -> bool {
 struct Device {
     name: String,
     connections: usize,
+    /// The page load behind the latest connection (`events`' `page`): an
+    /// EventSource reconnect keeps it, a reload mints a new one.
+    page: String,
+}
+
+/// The device that was playing when its connection dropped, picked back
+/// up playing if that same page reconnects (`PlaybackHub::connect`).
+struct Resume {
+    device: String,
+    page: String,
 }
 
 /// What survives a restart (always paused).
@@ -399,6 +409,9 @@ struct Session {
     advance_after_recommend: Option<u64>,
     /// The library's artist line for a track (`artist_loop`).
     credited: Option<Credited>,
+    /// Set while the active device's connection is down mid-play; cleared
+    /// by any command but volume.
+    resume: Option<Resume>,
 }
 
 /// `artists`, as credited for `entry_id` with `source` mounted.
@@ -745,21 +758,31 @@ impl PlaybackHub {
         self.publish(&mut s);
     }
 
-    fn connect(&self, device: &str, name: &str) {
+    fn connect(&self, device: &str, name: &str, page: &str) {
         let mut s = self.lock();
         let d = s.devices.entry(device.to_owned()).or_insert(Device {
             name: String::new(),
             connections: 0,
+            page: String::new(),
         });
         d.connections += 1;
         d.name = name.to_owned();
-        // A reload of the device that was playing picks the session back up
-        // (paused — playback died with the old page).
+        d.page = page.to_owned();
+        let resume = s.resume.take_if(|r| r.device == device);
         if s.active_device.is_none()
             && s.last_active_device.as_deref() == Some(device)
             && s.queue.current().is_some()
         {
             s.active_device = Some(device.to_owned());
+            // The same page back after a dropped connection (a network
+            // change) kept playing all along, so the session plays again.
+            // A reload picks the session back up paused: playback died with
+            // the old page.
+            if resume.is_some_and(|r| !page.is_empty() && r.page == page) {
+                s.set_playing(true);
+            } else {
+                s.mounted = None;
+            }
         }
         self.publish(&mut s);
     }
@@ -773,11 +796,19 @@ impl PlaybackHub {
         if d.connections > 0 {
             return;
         }
-        s.devices.remove(device);
+        let Some(d) = s.devices.remove(device) else {
+            return;
+        };
         if s.active_device.as_deref() == Some(device) {
+            // `mounted` stays for a resume; `connect` drops it otherwise.
+            if s.playing {
+                s.resume = Some(Resume {
+                    device: device.to_owned(),
+                    page: d.page,
+                });
+            }
             s.set_playing(false);
             s.active_device = None;
-            s.mounted = None;
         }
         self.publish(&mut s);
     }
@@ -983,9 +1014,10 @@ pub fn snapshot(state: &Arc<AppState>) -> HyperResponse {
     respond::json(StatusCode::OK, state.playback.lock().snapshot())
 }
 
-/// `GET /api/playback/events?device_id=…&name=…` — registers the caller as
-/// a device for as long as the stream stays open, and streams a full
-/// snapshot (`data:` line) on every change.
+/// `GET /api/playback/events?device_id=…&name=…&page=…` — registers the
+/// caller as a device for as long as the stream stays open, and streams a
+/// full snapshot (`data:` line) on every change. `page` is the caller's
+/// page load, which tells a reconnect from a reload.
 pub fn events(
     state: &Arc<AppState>,
     query: &std::collections::HashMap<String, String>,
@@ -1001,9 +1033,10 @@ pub fn events(
         .get("name")
         .filter(|n| !n.is_empty())
         .map_or("Unknown device", String::as_str);
+    let page = query.get("page").map_or("", String::as_str);
     let hub = Arc::clone(&state.playback);
     let rx = hub.tx.subscribe();
-    hub.connect(device, name);
+    hub.connect(device, name, page);
     let guard = ConnectionGuard {
         hub,
         device: device.clone(),
@@ -1171,6 +1204,9 @@ pub async fn command(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
 
 fn apply(s: &mut Session, device: &str, command: Command) -> Result<(), CommandError> {
     const NO_TRACK: CommandError = (StatusCode::CONFLICT, "nothing is playing");
+    if !matches!(command, Command::Volume { .. }) {
+        s.resume = None;
+    }
     match command {
         Command::Play => {
             if s.queue.current().is_none() {
@@ -1502,6 +1538,7 @@ mod tests {
             Device {
                 name: "x".into(),
                 connections: 1,
+                page: String::new(),
             },
         );
         s
@@ -1518,6 +1555,7 @@ mod tests {
             Device {
                 name: "b".into(),
                 connections: 1,
+                page: String::new(),
             },
         );
         apply(&mut s, "a", Command::Transfer { to: "b".into() }).unwrap();
@@ -1538,6 +1576,76 @@ mod tests {
         assert_ne!(restored.lock().play_key, key);
     }
 
+    /// A hub playing a two-track queue on `a` (page `p1`), mounted.
+    fn playing_hub() -> (tempfile::TempDir, Arc<PlaybackHub>) {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = PlaybackHub::load(dir.path().join("playback.json"));
+        hub.connect("a", "x", "p1");
+        {
+            let mut s = hub.lock();
+            s.queue.set(vec![item(1), item(2)], 0);
+            s.start_track(false);
+            s.active_device = Some("a".into());
+            s.last_active_device = Some("a".into());
+            s.mounted = Some(Mounted {
+                provider: "youtube".into(),
+                identifier: "v".into(),
+                artist: None,
+                controllable: true,
+            });
+        }
+        (dir, hub)
+    }
+
+    #[test]
+    fn dropped_connection_pauses_then_resumes_on_reconnect() {
+        let (_dir, hub) = playing_hub();
+        hub.disconnect("a");
+        {
+            let s = hub.lock();
+            assert!(!s.playing);
+            assert_eq!(s.active_device, None);
+        }
+        // Another device coming and going leaves the resume alone.
+        hub.connect("b", "y", "q1");
+        hub.connect("a", "x", "p1");
+        let s = hub.lock();
+        assert!(s.playing);
+        assert_eq!(s.active_device.as_deref(), Some("a"));
+        assert!(s.mounted.is_some());
+        assert_eq!(s.track_seq, 1);
+    }
+
+    #[test]
+    fn reload_after_dropped_connection_stays_paused() {
+        let (_dir, hub) = playing_hub();
+        hub.disconnect("a");
+        hub.connect("a", "x", "p2");
+        let s = hub.lock();
+        assert!(!s.playing);
+        assert_eq!(s.active_device.as_deref(), Some("a"));
+        assert!(s.mounted.is_none());
+    }
+
+    #[test]
+    fn command_while_disconnected_cancels_resume() {
+        let (_dir, hub) = playing_hub();
+        hub.connect("b", "y", "q1");
+        hub.disconnect("a");
+        apply(&mut hub.lock(), "b", Command::Pause).unwrap();
+        hub.connect("a", "x", "p1");
+        assert!(!hub.lock().playing);
+    }
+
+    #[test]
+    fn dropped_connection_while_paused_stays_paused() {
+        let (_dir, hub) = playing_hub();
+        hub.lock().set_playing(false);
+        hub.disconnect("a");
+        hub.connect("a", "x", "p1");
+        assert!(!hub.lock().playing);
+    }
+
     #[test]
     fn starting_playback_claims_idle_session() {
         let mut s = session_with_device("a");
@@ -1546,6 +1654,7 @@ mod tests {
             Device {
                 name: "y".into(),
                 connections: 1,
+                page: String::new(),
             },
         );
         apply(
