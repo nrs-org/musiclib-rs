@@ -21,7 +21,8 @@ use crate::http::{HeaderName, HeaderValue, HttpClient, Method, Request as HttpRe
 use crate::musicdb::{
     AliasRow, ChildRow, ContribRow, DIFFERENT_SONG, EDITION_KINDS, EditionProjection,
     IdentityJudgment, MusicDb, NewDedupFeedback, PROVIDER_ORIGIN, RelationRow,
-    SoftIdentityProjection, SourceRow, extra_derivations, merge_songs,
+    SoftIdentityProjection, SongGroups, SourceRow, extra_derivations, extra_derived_entry,
+    extra_objects, merge_songs,
 };
 use crate::pipeline::dedup::DedupConfig;
 use crate::pipeline::state::{ImportPhase, ImportProgress};
@@ -2587,9 +2588,15 @@ pub(crate) struct KnownRelations {
     /// The inverse: original → its derivatives.
     derivatives: HashMap<i64, BTreeSet<i64>>,
     /// Songs (edition groups) over `identity`, `different_song` blocks
-    /// included. `score_candidates` grows a copy (`song_groups`) as it
+    /// included. `score_candidates` grows a copy (`edition_parents`) as it
     /// writes.
     editions: EditionProjection,
+    /// Identity components that already derive from another (see
+    /// `EditionParents`).
+    parent_taken: HashSet<i64>,
+    /// Identity components a trusted row names as the source of a version
+    /// and none as derived.
+    known_originals: HashSet<i64>,
 }
 
 impl KnownRelations {
@@ -2611,6 +2618,8 @@ impl KnownRelations {
             identity,
             ..Self::default()
         };
+        let mut trusted_derived = HashSet::new();
+        let mut trusted_sources = HashSet::new();
         for row in rows {
             // A person said these are different songs: nothing to rescore.
             if !row.enabled || row.kind == DIFFERENT_SONG {
@@ -2624,13 +2633,31 @@ impl KnownRelations {
                 continue;
             }
             known.related.insert(candidate_pair(a, b));
-            if row.origin != PROVIDER_ORIGIN {
-                continue;
-            }
             let extra: Option<serde_json::Value> = row
                 .extra
                 .as_deref()
                 .and_then(|raw| serde_json::from_str(raw).ok());
+            let child = extra
+                .as_ref()
+                .and_then(|extra| {
+                    if is_trusted_origin(&row.origin) {
+                        extra_derived_entry(extra)
+                    } else {
+                        extra_slot_child(extra).or_else(|| extra_derived_entry(extra))
+                    }
+                })
+                .map(|id| known.canon(id))
+                .filter(|&id| id == a || id == b);
+            if let Some(child) = child {
+                known.parent_taken.insert(child);
+                if is_trusted_origin(&row.origin) {
+                    trusted_derived.insert(child);
+                    trusted_sources.insert(if child == a { b } else { a });
+                }
+            }
+            if row.origin != PROVIDER_ORIGIN {
+                continue;
+            }
             let derivations = extra.as_ref().map(extra_derivations).unwrap_or_default();
             for (derived, original) in derivations {
                 let (derived, original) = (known.canon(derived), known.canon(original));
@@ -2645,11 +2672,26 @@ impl KnownRelations {
                     .insert(derived);
             }
         }
+        known.known_originals = trusted_sources
+            .difference(&trusted_derived)
+            .copied()
+            .collect();
         known
     }
 
     fn canon(&self, entry_id: i64) -> i64 {
         self.identity.component_of(entry_id).unwrap_or(entry_id)
+    }
+
+    /// The parent slots and songs a run starts from; it grows them as it
+    /// writes.
+    fn edition_parents(&self) -> EditionParents {
+        EditionParents {
+            songs: self.editions.song_groups(),
+            merged: HashMap::new(),
+            taken: self.parent_taken.clone(),
+            originals: self.known_originals.clone(),
+        }
     }
 
     /// `entry_id` is the original of its song.
@@ -2688,6 +2730,274 @@ impl KnownRelations {
         out.insert("shared_derivatives".into(), list(&shared(&a_der, &b_der)));
         out
     }
+}
+
+/// Provider and manual edition rows: never refused by `EditionParents`.
+fn is_trusted_origin(origin: &str) -> bool {
+    matches!(origin, PROVIDER_ORIGIN | "manual" | "user" | "imported")
+}
+
+/// `extra.slot_child`: the side of a learned edition row whose parent slot
+/// the row fills, recorded when the script named no direction (see
+/// `EditionParents::child`). Unlike `derived_entry` it claims nothing about
+/// which version is the original.
+fn extra_slot_child(extra: &serde_json::Value) -> Option<i64> {
+    extra_objects(extra)
+        .into_iter()
+        .find_map(|object| object.get("slot_child")?.as_i64())
+}
+
+/// `extra` with `slot_child` set on each of its objects.
+pub fn with_slot_child(extra: Option<&str>, child: i64) -> String {
+    let mut value = extra
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    match &mut value {
+        serde_json::Value::Object(object) => {
+            object.insert("slot_child".into(), child.into());
+        }
+        serde_json::Value::Array(items) => {
+            for object in items.iter_mut().filter_map(|v| v.as_object_mut()) {
+                object.insert("slot_child".into(), child.into());
+            }
+        }
+        _ => value = serde_json::json!({ "slot_child": child }),
+    }
+    value.to_string()
+}
+
+/// The known part of a release date (`2020-03-15 XX:XX:XX` -> `2020-03-15`),
+/// or `None` without a real year.
+fn known_date(date: &str) -> Option<&str> {
+    let end = date.find('X').unwrap_or(date.len());
+    let known = date[..end].trim_end_matches(['-', ' ', ':']);
+    let year = known.get(..4)?;
+    (year.bytes().all(|b| b.is_ascii_digit()) && year != "0000").then_some(known)
+}
+
+/// The entry first released later, when both dates are known far enough to
+/// tell them apart.
+fn later_released(a: &EntryInfo, b: &EntryInfo) -> Option<i64> {
+    fn first(e: &EntryInfo) -> Option<&str> {
+        e.release_dates.iter().filter_map(|d| known_date(d)).min()
+    }
+    let (da, db) = (first(a)?, first(b)?);
+    let n = da.len().min(db.len());
+    match da[..n].cmp(&db[..n]) {
+        std::cmp::Ordering::Less => Some(b.entry_id),
+        std::cmp::Ordering::Greater => Some(a.entry_id),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+/// Why `EditionParents` refused a learned edition edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum EditionSkip {
+    /// The two sides are already one song.
+    SameSong,
+    /// A `different_song` row keeps their songs apart.
+    Blocked,
+    /// The derived side already has a parent.
+    SlotTaken,
+    /// The derived side is a known original.
+    Original,
+}
+
+/// The one-parent rule for learned edition edges
+/// (`docs/plan-two-pass-softmatch.md`). A song is a connected component, so
+/// a wrong edge between two songs fuses them, and wrong edges used to chain
+/// into groups of hundreds of unrelated songs. Under the rule each identity
+/// component derives from at most one other, and a known original from
+/// none: learned edges form a forest, and a wrong edge moves one subtree
+/// into the wrong song. Trusted (provider, manual) rows fill parent slots,
+/// may give a component several parents, and are never refused.
+///
+/// Ids are identity-canonical, as of when the slots were loaded; `merge`
+/// follows identity merges made since.
+pub(crate) struct EditionParents {
+    songs: SongGroups,
+    /// Component merged since loading -> the component that holds its slot.
+    merged: HashMap<i64, i64>,
+    taken: HashSet<i64>,
+    originals: HashSet<i64>,
+}
+
+impl EditionParents {
+    fn find(&self, mut id: i64) -> i64 {
+        while let Some(&next) = self.merged.get(&id) {
+            id = next;
+        }
+        id
+    }
+
+    fn is_original(&self, id: i64) -> bool {
+        self.originals.contains(&self.find(id))
+    }
+
+    fn is_free(&self, id: i64) -> bool {
+        let id = self.find(id);
+        !self.originals.contains(&id) && !self.taken.contains(&id)
+    }
+
+    /// The side of an edition edge between `a` and `b` that would take the
+    /// other as its parent, or why the edge is refused. The derived side is
+    /// the recorded one (`derived`), else the side that isn't a known
+    /// original, else the one released later (`later`), else the newer
+    /// entry whose slot is free.
+    fn child(
+        &mut self,
+        a: i64,
+        b: i64,
+        derived: Option<i64>,
+        later: Option<i64>,
+    ) -> Result<i64, EditionSkip> {
+        if self.songs.same(a, b) {
+            return Err(EditionSkip::SameSong);
+        }
+        if self.songs.blocker(a, b).is_some() {
+            return Err(EditionSkip::Blocked);
+        }
+        let original_side = match (self.is_original(a), self.is_original(b)) {
+            (true, false) => Some(b),
+            (false, true) => Some(a),
+            _ => None,
+        };
+        let child = derived
+            .or(original_side)
+            .or(later)
+            .or_else(|| {
+                [a.max(b), a.min(b)]
+                    .into_iter()
+                    .find(|&id| self.is_free(id))
+            })
+            .unwrap_or(a.max(b));
+        if self.is_original(child) {
+            Err(EditionSkip::Original)
+        } else if !self.is_free(child) {
+            Err(EditionSkip::SlotTaken)
+        } else {
+            Ok(child)
+        }
+    }
+
+    /// Records an edge `child` accepted: its slot is taken and the songs
+    /// are one.
+    fn add_edge(&mut self, a: i64, b: i64, child: i64) {
+        let child = self.find(child);
+        self.taken.insert(child);
+        let _ = self.songs.join(a, b);
+    }
+
+    /// Records an identity merge: the merged component keeps a slot taken
+    /// by either side (both parents stay, see the plan) and is an original
+    /// when either side was.
+    fn merge(&mut self, a: i64, b: i64) {
+        // A blocked merge is still a merge (identity wins).
+        let _ = self.songs.join(a, b);
+        let (a, b) = (self.find(a), self.find(b));
+        if a == b {
+            return;
+        }
+        let (root, other) = (a.min(b), a.max(b));
+        self.merged.insert(other, root);
+        if self.taken.remove(&other) {
+            self.taken.insert(root);
+        }
+        if self.originals.remove(&other) {
+            self.originals.insert(root);
+        }
+    }
+}
+
+/// What `edition_parent_repairs` decided for the stored learned edition
+/// rows.
+#[derive(Default)]
+pub struct EditionParentRepairs {
+    /// Rows kept, each with the endpoint to record as `slot_child` when the
+    /// row names no direction of its own.
+    pub kept: Vec<(RelationRow, Option<i64>)>,
+    /// Rows the one-parent rule refuses, to delete.
+    pub dropped: Vec<(RelationRow, EditionSkip)>,
+    /// Edition group sizes in identity components, largest first: before,
+    /// and with only the kept rows.
+    pub sizes_before: Vec<usize>,
+    pub sizes_after: Vec<usize>,
+}
+
+/// Replays the enabled learned edition rows through `EditionParents`, the
+/// way `score_candidates` would write them today: trusted rows, tombstones
+/// and `different_song` blocks first, then learned rows strongest first.
+/// For rows written before the rule existed.
+pub async fn edition_parent_repairs(db: &MusicDb) -> anyhow::Result<EditionParentRepairs> {
+    let identity = db.soft_identity_projection().await?;
+    let rows = db.song_relations().await?;
+    let is_learned = |row: &RelationRow| {
+        row.enabled && EDITION_KINDS.contains(&row.kind.as_str()) && !is_trusted_origin(&row.origin)
+    };
+    let (mut learned, base): (Vec<_>, Vec<_>) = rows.iter().cloned().partition(is_learned);
+    let group_sizes = |rows: &[RelationRow]| {
+        let editions = EditionProjection::build(&identity, rows.iter().cloned());
+        let mut sizes: Vec<usize> = editions.members_by_group.values().map(Vec::len).collect();
+        sizes.sort_unstable_by(|a, b| b.cmp(a));
+        sizes
+    };
+    let sizes_before = group_sizes(&rows);
+
+    let known = KnownRelations::build(identity.clone(), base.clone());
+    let mut parents = known.edition_parents();
+    let entries = build_entry_infos(db).await?;
+    learned.sort_by_cached_key(|row| {
+        let original = parents.is_original(known.canon(row.entry_a))
+            || parents.is_original(known.canon(row.entry_b));
+        (
+            !original,
+            std::cmp::Reverse((row.confidence * 1e6) as i64),
+            candidate_pair(row.entry_a, row.entry_b),
+            row.kind.clone(),
+        )
+    });
+
+    let mut repairs = EditionParentRepairs {
+        sizes_before,
+        ..Default::default()
+    };
+    for row in learned {
+        let (a, b) = (known.canon(row.entry_a), known.canon(row.entry_b));
+        if a == b {
+            repairs.kept.push((row, None));
+            continue;
+        }
+        let extra: Option<serde_json::Value> = row
+            .extra
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok());
+        let derived = extra
+            .as_ref()
+            .and_then(|extra| extra_slot_child(extra).or_else(|| extra_derived_entry(extra)))
+            .map(|id| known.canon(id))
+            .filter(|&id| id == a || id == b);
+        let later = match (entries.get(&row.entry_a), entries.get(&row.entry_b)) {
+            (Some(ea), Some(eb)) => later_released(ea, eb).map(|id| known.canon(id)),
+            _ => None,
+        };
+        match parents.child(a, b, derived, later) {
+            Ok(child) => {
+                parents.add_edge(a, b, child);
+                let record =
+                    derived
+                        .is_none()
+                        .then_some(if child == a { row.entry_a } else { row.entry_b });
+                repairs.kept.push((row, record));
+            }
+            Err(skip) => repairs.dropped.push((row, skip)),
+        }
+    }
+    let after: Vec<RelationRow> = base
+        .into_iter()
+        .chain(repairs.kept.iter().map(|(row, _)| row.clone()))
+        .collect();
+    repairs.sizes_after = group_sizes(&after);
+    Ok(repairs)
 }
 
 /// Score candidate pairs with cascade: after each merge, update the winner's
@@ -2875,8 +3185,8 @@ async fn score_candidates(
         };
         (rank, std::cmp::Reverse((confidence * 1e6) as i64))
     });
-    let mut songs = known.editions.song_groups();
-    let (mut repeated, mut blocked) = (0usize, 0usize);
+    let mut parents = known.edition_parents();
+    let mut skipped: BTreeMap<EditionSkip, usize> = BTreeMap::new();
     for (i, ((ea, eb, channels), scored)) in decided.into_iter().enumerate() {
         if i % APPLY_REPORT_EVERY == 0 {
             report(
@@ -2889,24 +3199,43 @@ async fn score_candidates(
         }
         let scored = scored?;
         let (a, b) = (known.canon(ea.entry_id), known.canon(eb.entry_id));
-        let edition = matches!(&scored.verdict,
-            Verdict::Relate { kind, .. } if EDITION_KINDS.contains(&kind.as_str()));
-        if edition && songs.same(a, b) {
-            repeated += 1;
-            continue;
-        }
-        if edition && songs.blocker(a, b).is_some() {
-            blocked += 1;
-            continue;
-        }
-        let verdict = apply_candidate(db, ea, eb, channels.as_ref(), scored, config).await?;
-        if matches!(&verdict, Verdict::Merge { .. })
-            || matches!(&verdict,
-                Verdict::Relate { kind, .. } if EDITION_KINDS.contains(&kind.as_str()))
+        let mut child = None;
+        let mut slot_child = None;
+        if let Verdict::Relate { kind, metadata, .. } = &scored.verdict
+            && EDITION_KINDS.contains(&kind.as_str())
         {
-            // A merge joins the two songs too; a blocked one is still a
-            // merge (identity wins), so the error is moot.
-            let _ = songs.join(a, b);
+            let derived = match metadata
+                .as_ref()
+                .and_then(|m| m.get("derived_side")?.as_str())
+            {
+                Some("a") => Some(a),
+                Some("b") => Some(b),
+                _ => None,
+            };
+            let later = later_released(ea, eb).map(|id| known.canon(id));
+            match parents.child(a, b, derived, later) {
+                Ok(c) => {
+                    child = Some(c);
+                    if derived.is_none() {
+                        slot_child = Some(if c == a { ea.entry_id } else { eb.entry_id });
+                    }
+                }
+                Err(skip) => {
+                    *skipped.entry(skip).or_default() += 1;
+                    continue;
+                }
+            }
+        }
+        let verdict =
+            apply_candidate(db, ea, eb, channels.as_ref(), scored, slot_child, config).await?;
+        match (&verdict, child) {
+            (Verdict::Merge { .. }, _) => parents.merge(a, b),
+            (Verdict::Relate { kind, .. }, Some(child))
+                if EDITION_KINDS.contains(&kind.as_str()) =>
+            {
+                parents.add_edge(a, b, child)
+            }
+            _ => {}
         }
 
         let counters = stats.entry(ea.entry_type.clone()).or_insert([0; 4]);
@@ -2918,9 +3247,15 @@ async fn score_candidates(
         }
     }
 
+    let skip = |reason| skipped.get(&reason).copied().unwrap_or(0);
     info!(
-        "Scored {total_scored} candidate pair(s); skipped {repeated} edition edge(s) inside \
-         one song and {blocked} across a different-song block"
+        "Scored {total_scored} candidate pair(s); skipped edition edge(s): {} inside one song, \
+         {} across a different-song block, {} to a version that already has a parent, \
+         {} deriving an original",
+        skip(EditionSkip::SameSong),
+        skip(EditionSkip::Blocked),
+        skip(EditionSkip::SlotTaken),
+        skip(EditionSkip::Original),
     );
     Ok(stats)
 }
@@ -2997,14 +3332,16 @@ pub async fn edition_guard_violations(db: &MusicDb) -> anyhow::Result<Vec<(Relat
 }
 
 /// Emit one candidate pair's console log and apply its verdict's DB write
-/// when `apply_relates` is set. Returns the verdict so the caller can write
-/// its CSV row and bump per-type stats.
+/// when `apply_relates` is set. `slot_child` is recorded on a relation (see
+/// `extra_slot_child`). Returns the verdict so the caller can write its CSV
+/// row and bump per-type stats.
 async fn apply_candidate(
     db: &MusicDb,
     ea: &Arc<EntryInfo>,
     eb: &Arc<EntryInfo>,
     channels: Option<&ChannelMask>,
     scored: Scored,
+    slot_child: Option<i64>,
     config: &SoftMatchConfig,
 ) -> anyhow::Result<Verdict> {
     let Scored {
@@ -3116,6 +3453,9 @@ async fn apply_candidate(
                 // resolve it into absolute entry ids now, while `ea`/`eb` (the
                 // script's actual a/b) are still in scope.
                 resolve_derived_side(&mut extra, ea.entry_id, eb.entry_id);
+                if let (Some(obj), Some(child)) = (extra.as_object_mut(), slot_child) {
+                    obj.insert("slot_child".to_string(), child.into());
+                }
                 let extra_json = serde_json::to_string(&extra)?;
 
                 db.upsert_relation(
@@ -3976,6 +4316,88 @@ mod tests {
             "blocked by different_song"
         );
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Stored learned rows replayed under the one-parent rule: a version
+    /// takes one parent, a known original none, and the two songs stay
+    /// apart.
+    #[tokio::test]
+    async fn repairs_keep_one_parent_per_version() {
+        use crate::musicdb::DERIVED_FROM;
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let original_1 = insert_track(&db, "musicbrainz", "o1", "Song", 200_000).await;
+        let cover_1 = insert_track(&db, "musicbrainz", "c1", "Song", 210_000).await;
+        let original_2 = insert_track(&db, "musicbrainz", "o2", "Song", 190_000).await;
+        let cover_2 = insert_track(&db, "musicbrainz", "c2", "Song", 195_000).await;
+        let new = insert_track(&db, "youtube", "n", "Song", 205_000).await;
+        for (original, cover) in [(original_1, cover_1), (original_2, cover_2)] {
+            let extra = format!(r#"{{"derived_entry":{cover},"source_entry":{original}}}"#);
+            db.upsert_relation(original, cover, "cover", 1.0, PROVIDER_ORIGIN, Some(&extra))
+                .await
+                .unwrap();
+        }
+        db.upsert_relation(new, cover_1, DERIVED_FROM, 0.9, "heuristic", None)
+            .await
+            .unwrap();
+        db.upsert_relation(new, original_2, DERIVED_FROM, 0.8, "heuristic", None)
+            .await
+            .unwrap();
+        let backwards = format!(r#"{{"derived_entry":{original_1},"source_entry":{new}}}"#);
+        db.upsert_relation(
+            new,
+            original_1,
+            DERIVED_FROM,
+            0.7,
+            "heuristic",
+            Some(&backwards),
+        )
+        .await
+        .unwrap();
+
+        let repairs = edition_parent_repairs(&db).await.unwrap();
+        let kept: Vec<_> = repairs
+            .kept
+            .iter()
+            .map(|(row, child)| (row.entry_a, row.entry_b, *child))
+            .collect();
+        assert_eq!(
+            kept,
+            vec![(original_2, new, Some(new))],
+            "through the original"
+        );
+        let mut dropped: Vec<_> = repairs
+            .dropped
+            .iter()
+            .map(|(row, skip)| (row.entry_a, row.entry_b, *skip))
+            .collect();
+        dropped.sort();
+        assert_eq!(
+            dropped,
+            vec![
+                (original_1, new, EditionSkip::Original),
+                (cover_1, new, EditionSkip::SlotTaken),
+            ]
+        );
+        assert_eq!(repairs.sizes_before[0], 5);
+        assert_eq!(repairs.sizes_after[..2], [3, 2]);
+    }
+
+    #[test]
+    fn later_released_compares_known_precision() {
+        let dated = |id, date: &str| EntryInfo {
+            release_dates: vec![date.to_string()],
+            ..titled_entry(id, "Song", "youtube", vec![])
+        };
+        let later = |a: &str, b: &str| later_released(&dated(1, a), &dated(2, b));
+        assert_eq!(later("2008-08-31 XX:XX:XX", "2021-02-01 10:00:00"), Some(2));
+        assert_eq!(later("2021-XX-XX XX:XX:XX", "2008-08-31"), Some(1));
+        assert_eq!(
+            later("2021-XX-XX XX:XX:XX", "2021-03-04"),
+            None,
+            "same year"
+        );
+        assert_eq!(later("0-XX-XX XX:XX:XX", "2021-03-04"), None, "no year");
     }
 
     /// Online soft-dedup checks new entries, skips them once checked, and
