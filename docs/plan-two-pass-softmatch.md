@@ -1,12 +1,48 @@
 # Plan: two-pass softmatch (identity first, then editions)
 
-Status: the one-parent rule is implemented (2026-11-15): `EditionParents`
-in `src/pipeline/softmatch.rs` enforces it in `score_candidates`, and
-`repair_edition_parents` replays the stored learned rows through it (see
-"Migration of the live DB"). The direction tiers stop at the release date;
-the version-marker tier is not implemented. Merged cluster views and
-cluster-pair rescoring (pass 2's cost savings) are not implemented either:
-pass 2 still scores entry pairs, and the rule bounds the result.
+Status: implemented (2026-11-16), all in `score_candidates`
+(`src/pipeline/softmatch.rs`).
+- The one-parent rule (`EditionParents`, 2026-11-15) and its migration
+  (`repair_edition_parents`, see "Migration of the live DB").
+- Jev per identity cluster pair (2026-11-15): `refine_verdicts` applies the
+  run's merges first, then sends DEFER pairs strongest first, a chunk at a
+  time, skipping a pair already inside one identity (merges from earlier
+  chunks included) or between two clusters already asked about. It asks a
+  member pair, not a merged view.
+- Pass 1 applies only MERGE verdicts. A RELATE or DEFER on an entry pair
+  nominates its two clusters; pass 2 rescores each nominated cluster pair
+  once on merged views (`merged_view`), under `ctx.phase = "edition"`, and
+  never calls `refine`, so Jev is not asked twice. Pairs inside one
+  identity, already related, rejected, or already one song (or blocked) are
+  not rescored.
+- A RELATE that `refine` gave a member pair (origin other than
+  `heuristic`: Jev's) stands for its cluster pair when the merged views give
+  none.
+- A merged view's RELATE takes its direction and kind from the cluster
+  pair's strongest member pair, rescored in the edition phase; without a
+  member RELATE it keeps no direction. On merged views the direction head
+  called the larger cluster (usually the original) derived, and the
+  one-parent rule then refused the edge: in the first replay (1a's input,
+  Jev off) 526 of the 951 song joins one pass made and two passes lost were
+  RELATE on the view refused this way. The loss grew with cluster size (4%
+  for single entries, 45% at 11–40 members). The member-pair direction
+  recovered only 41 of them: most refusals hit a parent slot an earlier,
+  stronger edge of the same run had taken.
+- A cluster pair gets one attempt, so a taken slot loses the join, where
+  one pass retried through other member pairs. Letting the free side take
+  the slot instead was tried and dropped (2026-11-16 replay of 1a's input,
+  Jev off): relations 3,843 → 4,551, but the joins it added shared a title
+  less often than average, and songs fused again (Ado's 唱 + いばら + 金木犀
+  + 阿修羅ちゃん into one 88-cluster group; generic "Opening" tracks into
+  51). Strict two-pass writes about 14% fewer relations than one pass, with
+  largest groups 48, 44, 42 against one pass's 50, 46, 46.
+- The version-marker tier: `marked_side` (title words after the matcher's
+  `MARKER_PATTERNS`, minus MV/full/remaster/"ver.") between the
+  known-original tier and the release date. `repair_edition_parents` uses it
+  too.
+- Merged views: the embedding vector isn't needed (pass 2 retrieves no
+  candidates). `relation_facts` sees the cluster's canonical id, so for a
+  cluster this run merged it reports the facts of that one stored component.
 
 ## Problem
 
@@ -152,8 +188,8 @@ verdicts.
    - the script's `derived_side`, when set;
    - else, if one side is a known original (`EditionProjection::original_of`,
      provider edges), the other side;
-   - else the side carrying a version marker (`DEGENERATE_MARKERS`, the
-     transformation tokens), then the later release date;
+   - else the only side whose names carry a version marker (`marked_side`),
+     then the later release date;
    - else whichever side still has a free parent slot.
 3. Strongest first. For each proposal:
    - child already has a parent (trusted or learned) → skip, count as

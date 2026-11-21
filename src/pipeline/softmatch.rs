@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 use anyhow::Context as _;
 use rhai::{AST, Dynamic, Engine, ImmutableString, Map as RhaiMap, Scope};
@@ -69,6 +69,10 @@ pub struct EntryInfo {
     /// sources before video sources, then by `(source, name)`. `pick_main_title`
     /// and `pick_markers` prefer authoritative names by reading this in order.
     pub sourced_aliases: Vec<(String, String, bool)>,
+    /// For a merged identity-cluster view (`merged_view`, the edition pass):
+    /// its member entry ids, sorted. Empty for a single entry.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<i64>,
 }
 
 /// The verdict the Rhai script returns for a pair.
@@ -93,6 +97,18 @@ pub enum Verdict {
         reason: String,
     },
     Distinct,
+}
+
+impl Verdict {
+    /// The verdict's confidence; 0 for DISTINCT.
+    fn confidence(&self) -> f64 {
+        match self {
+            Verdict::Merge { confidence, .. }
+            | Verdict::Relate { confidence, .. }
+            | Verdict::Defer { confidence, .. } => *confidence,
+            Verdict::Distinct => 0.0,
+        }
+    }
 }
 
 /// A verdict plus who decided it, as recorded on the DB rows it writes
@@ -977,7 +993,7 @@ fn register_entry_type(engine: &mut Engine) {
 
 fn script_entry(ctx: &ScriptCtx, e: &Arc<EntryInfo>) -> Dynamic {
     let prepared = ctx
-        .prepared
+        .prepared_for(e)
         .read()
         .unwrap()
         .get(&e.entry_id)
@@ -1001,12 +1017,17 @@ fn prepare_entries(
     progress: Option<&dyn ImportProgress>,
 ) {
     let todo: Vec<&Arc<EntryInfo>> = {
-        let done = ctx.prepared.read().unwrap();
         let mut seen = HashSet::new();
         entries
             .iter()
             .copied()
-            .filter(|e| !done.contains_key(&e.entry_id) && seen.insert(e.entry_id))
+            .filter(|e| {
+                !ctx.prepared_for(e)
+                    .read()
+                    .unwrap()
+                    .contains_key(&e.entry_id)
+                    && seen.insert((e.entry_id, e.members.is_empty()))
+            })
             .collect()
     };
     if todo.is_empty() {
@@ -1032,7 +1053,7 @@ fn prepare_entries(
                 &mut ctx.base_scope.clone(),
                 &ctx.ast,
                 "prepare",
-                (ctx.user_ctx.clone(), batch),
+                (ctx.call_ctx(), batch),
             )
         });
         match result {
@@ -1040,9 +1061,8 @@ fn prepare_entries(
             Err(e) => warn!("prepare() error for {} entries: {e}", chunk.len()),
             Ok(v) => match v.try_cast::<rhai::Array>() {
                 Some(values) if values.len() == chunk.len() => {
-                    let mut done = ctx.prepared.write().unwrap();
                     for (e, v) in chunk.iter().zip(values) {
-                        done.insert(e.entry_id, v);
+                        ctx.prepared_for(e).write().unwrap().insert(e.entry_id, v);
                     }
                     prepared += chunk.len();
                 }
@@ -1166,7 +1186,7 @@ fn call_script(ctx: &ScriptCtx, a: &Arc<EntryInfo>, b: &Arc<EntryInfo>) -> anyho
             &mut scope,
             &ctx.ast,
             "decide",
-            (ctx.user_ctx.clone(), a_dyn, b_dyn),
+            (ctx.call_ctx(), a_dyn, b_dyn),
         )
         .unwrap_or_else(|e| {
             warn!("Rhai decide() error: {e}");
@@ -1228,110 +1248,235 @@ fn scored_from_dynamic(result: Dynamic) -> Scored {
 /// chunk at once.
 const REFINE_CHUNK: usize = 256;
 
+/// Identity clusters as one run grows them: the stored soft identity
+/// (`canon`) plus the merges this run's verdicts have made so far.
+struct RunIdentity<'a> {
+    canon: &'a dyn Fn(i64) -> i64,
+    merged: HashMap<i64, i64>,
+}
+
+impl RunIdentity<'_> {
+    fn find(&self, id: i64) -> i64 {
+        let mut id = (self.canon)(id);
+        while let Some(&next) = self.merged.get(&id) {
+            id = next;
+        }
+        id
+    }
+
+    fn union(&mut self, a: i64, b: i64) {
+        let (a, b) = (self.find(a), self.find(b));
+        if a != b {
+            self.merged.insert(a.max(b), a.min(b));
+        }
+    }
+
+    fn key(&self, a: i64, b: i64) -> (i64, i64) {
+        candidate_pair(self.find(a), self.find(b))
+    }
+}
+
 /// Run the script's optional `refine(ctx, items) -> array` hook over every
 /// non-DISTINCT verdict, in chunks. Each item is `#{a, b, verdict}`; the
 /// script returns one verdict map per item (`item.verdict`, or `()`, keeps
 /// it). This is where slow work belongs (network calls), since `decide` runs
 /// on every core at once. A chunk that errors or returns the wrong number of
 /// values keeps its verdicts.
+///
+/// DEFER pairs are the ones a script pays to settle (Jev), so they're asked
+/// about identity clusters, not entries (`docs/plan-two-pass-softmatch.md`):
+/// after the run's MERGE verdicts, strongest first, a chunk at a time. A pair
+/// whose sides a merge has made one identity is not asked, and neither is a
+/// pair between two clusters already asked about; both stay DEFER and get no
+/// CSV row. `canon` maps an entry to its stored identity component.
 fn refine_verdicts<T>(
     ctx: &ScriptCtx,
     pairs: &[(Arc<EntryInfo>, Arc<EntryInfo>, T)],
     verdicts: &mut [anyhow::Result<Scored>],
+    canon: &dyn Fn(i64) -> i64,
     progress: Option<&dyn ImportProgress>,
+) {
+    refine_verdicts_in(ctx, pairs, verdicts, canon, progress, REFINE_CHUNK);
+}
+
+fn refine_verdicts_in<T>(
+    ctx: &ScriptCtx,
+    pairs: &[(Arc<EntryInfo>, Arc<EntryInfo>, T)],
+    verdicts: &mut [anyhow::Result<Scored>],
+    canon: &dyn Fn(i64) -> i64,
+    progress: Option<&dyn ImportProgress>,
+    chunk_size: usize,
 ) {
     if !ctx.ast.iter_functions().any(|f| f.name == "refine") {
         return;
     }
-    let todo: Vec<usize> = verdicts
-        .iter()
-        .enumerate()
-        .filter(|(_, v)| matches!(v, Ok(s) if !matches!(s.verdict, Verdict::Distinct)))
-        .map(|(i, _)| i)
-        .collect();
-    if todo.is_empty() {
+    let ids = |i: usize| (pairs[i].0.entry_id, pairs[i].1.entry_id);
+    let mut identity = RunIdentity {
+        canon,
+        merged: HashMap::new(),
+    };
+    let mut settled = Vec::new();
+    let mut deferred = Vec::new();
+    for (i, verdict) in verdicts.iter().enumerate() {
+        match verdict.as_ref().map(|s| &s.verdict) {
+            Ok(Verdict::Distinct) | Err(_) => {}
+            Ok(Verdict::Defer { confidence, .. }) => deferred.push((i, *confidence)),
+            Ok(Verdict::Merge { .. }) => {
+                let (a, b) = ids(i);
+                identity.union(a, b);
+                settled.push(i);
+            }
+            Ok(Verdict::Relate { .. }) => settled.push(i),
+        }
+    }
+    let total = settled.len() + deferred.len();
+    if total == 0 {
         return;
     }
+    deferred.sort_by(|x, y| y.1.total_cmp(&x.1));
+
     let started = Instant::now();
     let mut changed: BTreeMap<(String, &'static str), usize> = BTreeMap::new();
-    for (n, chunk) in todo.chunks(REFINE_CHUNK).enumerate() {
+    let mut done = 0;
+    for chunk in settled.chunks(chunk_size) {
+        report(progress, ImportPhase::Refining { done, total });
+        refine_chunk(ctx, pairs, verdicts, chunk, &mut changed);
+        done += chunk.len();
+    }
+
+    let mut asked: Vec<usize> = Vec::new();
+    let (mut same_identity, mut repeated) = (0usize, 0usize);
+    let mut rest = deferred.into_iter().map(|(i, _)| i);
+    loop {
+        let asked_keys: HashSet<(i64, i64)> = asked
+            .iter()
+            .map(|&i| {
+                let (a, b) = ids(i);
+                identity.key(a, b)
+            })
+            .collect();
+        let before = done;
+        let mut chunk = Vec::new();
+        let mut chunk_keys = HashSet::new();
+        while chunk.len() < chunk_size
+            && let Some(i) = rest.next()
+        {
+            done += 1;
+            let (a, b) = ids(i);
+            let key = identity.key(a, b);
+            if key.0 == key.1 {
+                same_identity += 1;
+            } else if asked_keys.contains(&key) || !chunk_keys.insert(key) {
+                repeated += 1;
+            } else {
+                chunk.push(i);
+            }
+        }
+        if chunk.is_empty() {
+            break;
+        }
         report(
             progress,
             ImportPhase::Refining {
-                done: n * REFINE_CHUNK,
-                total: todo.len(),
+                done: before,
+                total,
             },
         );
-        let items: rhai::Array = chunk
-            .iter()
-            .map(|&i| {
-                let (a, b, _) = &pairs[i];
-                let Ok(scored) = &verdicts[i] else {
-                    unreachable!("only Ok verdicts are refined")
-                };
-                let mut item = RhaiMap::new();
-                item.insert("a".into(), script_entry(ctx, a));
-                item.insert("b".into(), script_entry(ctx, b));
-                item.insert("verdict".into(), Dynamic::from_map(scored.map.clone()));
-                Dynamic::from_map(item)
-            })
-            .collect();
-        let result = run_blocking(|| {
-            ctx.engine.call_fn_with_options::<Dynamic>(
-                rhai::CallFnOptions::new().eval_ast(false),
-                &mut ctx.base_scope.clone(),
-                &ctx.ast,
-                "refine",
-                (ctx.user_ctx.clone(), items),
-            )
-        });
-        let values = match result.map(|v| v.try_cast::<rhai::Array>()) {
-            Ok(Some(values)) if values.len() == chunk.len() => values,
-            Ok(_) => {
-                warn!(
-                    "refine() must return one verdict per item ({} given); keeping them",
-                    chunk.len()
-                );
-                continue;
-            }
-            Err(e) => {
-                warn!(
-                    "refine() error for {} pair(s), keeping them: {e}",
-                    chunk.len()
-                );
-                continue;
-            }
-        };
-        for (&i, value) in chunk.iter().zip(values) {
-            if value.is_unit() {
-                continue;
-            }
-            let refined = scored_from_dynamic(value);
-            let Ok(before) = &verdicts[i] else { continue };
-            if verdict_name(&refined.verdict) != verdict_name(&before.verdict)
-                || refined.origin != before.origin
+        refine_chunk(ctx, pairs, verdicts, &chunk, &mut changed);
+        for &i in &chunk {
+            if let Ok(Scored {
+                verdict: Verdict::Merge { .. },
+                ..
+            }) = &verdicts[i]
             {
-                *changed
-                    .entry((refined.origin.clone(), verdict_name(&refined.verdict)))
-                    .or_default() += 1;
+                let (a, b) = ids(i);
+                identity.union(a, b);
             }
-            verdicts[i] = Ok(refined);
         }
+        asked.extend(chunk);
     }
+
     let summary: Vec<String> = changed
         .iter()
         .map(|((origin, verdict), n)| format!("{n} {verdict} [{origin}]"))
         .collect();
     info!(
-        "Refined {} pair(s) in {:.2?}; changed: {}",
-        todo.len(),
+        "Refined {} pair(s) in {:.2?}; deferred pair(s): {} asked, {same_identity} already one \
+         identity, {repeated} between clusters already asked; changed: {}",
+        settled.len() + asked.len(),
         started.elapsed(),
+        asked.len(),
         if summary.is_empty() {
             "none".to_owned()
         } else {
             summary.join(", ")
         }
     );
+}
+
+/// One `refine(ctx, items)` call over the verdicts at `chunk`.
+fn refine_chunk<T>(
+    ctx: &ScriptCtx,
+    pairs: &[(Arc<EntryInfo>, Arc<EntryInfo>, T)],
+    verdicts: &mut [anyhow::Result<Scored>],
+    chunk: &[usize],
+    changed: &mut BTreeMap<(String, &'static str), usize>,
+) {
+    let items: rhai::Array = chunk
+        .iter()
+        .map(|&i| {
+            let (a, b, _) = &pairs[i];
+            let Ok(scored) = &verdicts[i] else {
+                unreachable!("only Ok verdicts are refined")
+            };
+            let mut item = RhaiMap::new();
+            item.insert("a".into(), script_entry(ctx, a));
+            item.insert("b".into(), script_entry(ctx, b));
+            item.insert("verdict".into(), Dynamic::from_map(scored.map.clone()));
+            Dynamic::from_map(item)
+        })
+        .collect();
+    let result = run_blocking(|| {
+        ctx.engine.call_fn_with_options::<Dynamic>(
+            rhai::CallFnOptions::new().eval_ast(false),
+            &mut ctx.base_scope.clone(),
+            &ctx.ast,
+            "refine",
+            (ctx.call_ctx(), items),
+        )
+    });
+    let values = match result.map(|v| v.try_cast::<rhai::Array>()) {
+        Ok(Some(values)) if values.len() == chunk.len() => values,
+        Ok(_) => {
+            warn!(
+                "refine() must return one verdict per item ({} given); keeping them",
+                chunk.len()
+            );
+            return;
+        }
+        Err(e) => {
+            warn!(
+                "refine() error for {} pair(s), keeping them: {e}",
+                chunk.len()
+            );
+            return;
+        }
+    };
+    for (&i, value) in chunk.iter().zip(values) {
+        if value.is_unit() {
+            continue;
+        }
+        let refined = scored_from_dynamic(value);
+        let Ok(before) = &verdicts[i] else { continue };
+        if verdict_name(&refined.verdict) != verdict_name(&before.verdict)
+            || refined.origin != before.origin
+        {
+            *changed
+                .entry((refined.origin.clone(), verdict_name(&refined.verdict)))
+                .or_default() += 1;
+        }
+        verdicts[i] = Ok(refined);
+    }
 }
 
 fn verdict_name(v: &Verdict) -> &'static str {
@@ -1861,6 +2006,7 @@ async fn build_entry_infos(db: &MusicDb) -> anyhow::Result<HashMap<i64, EntryInf
             track_positions,
             child_entry_ids,
             sourced_aliases,
+            members: Vec::new(),
         });
     }
 
@@ -2083,6 +2229,7 @@ pub async fn entry_infos_by_ids(
                 track_positions,
                 child_entry_ids,
                 sourced_aliases,
+                members: Vec::new(),
             },
         );
     }
@@ -2491,6 +2638,40 @@ struct ScriptCtx<'a> {
     user_ctx: Dynamic,
     /// What the script's `prepare` hook returned per entry id (`a.prepared`).
     prepared: RwLock<HashMap<i64, Dynamic>>,
+    /// The same for merged cluster views, by their canonical entry id.
+    view_prepared: RwLock<HashMap<i64, Dynamic>>,
+    /// The softmatch pass the host is in, set on the script's context as
+    /// `ctx.phase` (see `call_ctx`).
+    phase: RwLock<Option<&'static str>>,
+}
+
+impl ScriptCtx<'_> {
+    fn prepared_for(&self, e: &EntryInfo) -> &RwLock<HashMap<i64, Dynamic>> {
+        if e.members.is_empty() {
+            &self.prepared
+        } else {
+            &self.view_prepared
+        }
+    }
+
+    /// Sets `ctx.phase` for later calls: `"identity"` (pass 1: only MERGE
+    /// verdicts are applied) or `"edition"` (pass 2, over merged cluster
+    /// views: only RELATE verdicts are).
+    fn set_phase(&self, phase: &'static str) {
+        *self.phase.write().unwrap() = Some(phase);
+    }
+
+    /// The script's context object as passed to its entry points: with
+    /// `phase` set when it is a map and a phase is.
+    fn call_ctx(&self) -> Dynamic {
+        let mut ctx = self.user_ctx.clone();
+        if let Some(phase) = *self.phase.read().unwrap()
+            && let Some(mut map) = ctx.write_lock::<RhaiMap>()
+        {
+            map.insert("phase".into(), phase.into());
+        }
+        ctx
+    }
 }
 
 impl Drop for ScriptCtx<'_> {
@@ -2554,6 +2735,8 @@ async fn load_script(
         base_scope,
         user_ctx,
         prepared: RwLock::new(HashMap::new()),
+        view_prepared: RwLock::new(HashMap::new()),
+        phase: RwLock::new(None),
     })
 }
 
@@ -2790,6 +2973,70 @@ fn later_released(a: &EntryInfo, b: &EntryInfo) -> Option<i64> {
     }
 }
 
+/// Title words that mark a derived version: the learned matcher's title
+/// markers (`MARKER_PATTERNS` in `../learned-matcher`) minus the ones an
+/// original carries too (MV, full version, remaster, "ver.").
+static VERSION_MARKER: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(
+        r"(?i)\blive\b|ライブ|生歌|remix|リミックス|\bmix\)|bootleg|instrumental|\binst\b|inst\.|インスト|off ?vocal|karaoke|カラオケ|backing track|acoustic|アコースティック|unplugged|\bcover\b|カバー|歌ってみた|歌わせていただきました|tv ?size|short ?ver|cut ?ver|one chorus|ショート|arrange|アレンジ|\bedit\b|a ?cappella|アカペラ|\bdemo\b",
+    )
+    .expect("version marker pattern")
+});
+
+/// The side of a pair whose names carry a version marker, when only one
+/// does.
+fn marked_side(a: &EntryInfo, b: &EntryInfo) -> Option<i64> {
+    let marked = |e: &EntryInfo| e.aliases.iter().any(|name| VERSION_MARKER.is_match(name));
+    match (marked(a), marked(b)) {
+        (true, false) => Some(a.entry_id),
+        (false, true) => Some(b.entry_id),
+        _ => None,
+    }
+}
+
+/// An identity cluster as one entry, for the edition pass
+/// (`docs/plan-two-pass-softmatch.md`, "Merged cluster views"): the union of
+/// its members' attribute sets, under the cluster's id `id`.
+fn merged_view(id: i64, members: &[&EntryInfo]) -> EntryInfo {
+    fn union<T: Ord + Clone>(members: &[&EntryInfo], field: impl Fn(&EntryInfo) -> &[T]) -> Vec<T> {
+        dedup_sorted(
+            members
+                .iter()
+                .flat_map(|e| field(e).iter().cloned())
+                .collect(),
+        )
+    }
+    let sourced_aliases = canon_sourced_aliases(
+        members
+            .iter()
+            .flat_map(|e| e.sourced_aliases.iter().cloned())
+            .collect(),
+    );
+    let entry_type = members
+        .iter()
+        .find(|e| e.entry_id == id)
+        .or(members.first())
+        .map(|e| e.entry_type.clone())
+        .unwrap_or_default();
+    EntryInfo {
+        entry_id: id,
+        entry_type,
+        pairs: union(members, |e| &e.pairs),
+        aliases: derive_aliases(&sourced_aliases),
+        best_title: pick_best_title(&sourced_aliases),
+        durations: union(members, |e| &e.durations),
+        release_dates: union(members, |e| &e.release_dates),
+        release_types: union(members, |e| &e.release_types),
+        primary_types: union(members, |e| &e.primary_types),
+        songs: union(members, |e| &e.songs),
+        peer_entry_ids: union(members, |e| &e.peer_entry_ids),
+        track_positions: union(members, |e| &e.track_positions),
+        child_entry_ids: union(members, |e| &e.child_entry_ids),
+        sourced_aliases,
+        members: dedup_sorted(members.iter().map(|e| e.entry_id).collect()),
+    }
+}
+
 /// Why `EditionParents` refused a learned edition edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum EditionSkip {
@@ -2842,13 +3089,19 @@ impl EditionParents {
     /// The side of an edition edge between `a` and `b` that would take the
     /// other as its parent, or why the edge is refused. The derived side is
     /// the recorded one (`derived`), else the side that isn't a known
-    /// original, else the one released later (`later`), else the newer
-    /// entry whose slot is free.
+    /// original, else the only side with a version marker in its names
+    /// (`marked`), else the one released later (`later`), else the newer
+    /// entry whose slot is free. The edge is refused when that side already
+    /// has a parent, even when the other side's slot is free: letting the
+    /// free side take it (as one-pass scoring did through another member
+    /// pair) recovers joins but fused songs again in the 2026-11-16 replay
+    /// (see `docs/plan-two-pass-softmatch.md`).
     fn child(
         &mut self,
         a: i64,
         b: i64,
         derived: Option<i64>,
+        marked: Option<i64>,
         later: Option<i64>,
     ) -> Result<i64, EditionSkip> {
         if self.songs.same(a, b) {
@@ -2864,6 +3117,7 @@ impl EditionParents {
         };
         let child = derived
             .or(original_side)
+            .or(marked)
             .or(later)
             .or_else(|| {
                 [a.max(b), a.min(b)]
@@ -2976,11 +3230,14 @@ pub async fn edition_parent_repairs(db: &MusicDb) -> anyhow::Result<EditionParen
             .and_then(|extra| extra_slot_child(extra).or_else(|| extra_derived_entry(extra)))
             .map(|id| known.canon(id))
             .filter(|&id| id == a || id == b);
-        let later = match (entries.get(&row.entry_a), entries.get(&row.entry_b)) {
-            (Some(ea), Some(eb)) => later_released(ea, eb).map(|id| known.canon(id)),
-            _ => None,
+        let (marked, later) = match (entries.get(&row.entry_a), entries.get(&row.entry_b)) {
+            (Some(ea), Some(eb)) => (
+                marked_side(ea, eb).map(|id| known.canon(id)),
+                later_released(ea, eb).map(|id| known.canon(id)),
+            ),
+            _ => (None, None),
         };
-        match parents.child(a, b, derived, later) {
+        match parents.child(a, b, derived, marked, later) {
             Ok(child) => {
                 parents.add_edge(a, b, child);
                 let record =
@@ -3156,7 +3413,12 @@ async fn score_candidates(
         to_score.iter().flat_map(|(a, b, _)| [a, b]).collect();
     let progress = config.progress.as_deref();
     prepare_entries(ctx, &scored_entries, progress);
-    // The script's verdicts, then its optional `refine` pass.
+
+    // Pass 1, identity (docs/plan-two-pass-softmatch.md): the script's
+    // verdicts on entry pairs, then its `refine` pass. Only MERGE verdicts
+    // are applied here; a RELATE or DEFER nominates the pair's two identity
+    // clusters for the edition pass.
+    ctx.set_phase("identity");
     report(
         progress,
         ImportPhase::Scoring {
@@ -3164,41 +3426,319 @@ async fn score_candidates(
         },
     );
     let mut verdicts = script_verdicts(ctx, &to_score);
-    refine_verdicts(ctx, &to_score, &mut verdicts, progress);
+    refine_verdicts(
+        ctx,
+        &to_score,
+        &mut verdicts,
+        &|id| known.canon(id),
+        progress,
+    );
+    let verdicts = verdicts
+        .into_iter()
+        .collect::<anyhow::Result<Vec<Scored>>>()?;
 
-    // Apply identity merges first, then edition verdicts that involve a
-    // song's original, strongest first: a new version then joins its song
-    // through the original, and a later verdict pairing it with another
-    // version of the same song only repeats that connection and is skipped
-    // (a song needs one edge per version, not one per pair of versions).
-    let mut decided: Vec<_> = to_score.iter().zip(verdicts).collect();
-    decided.sort_by_cached_key(|((ea, eb, _), scored)| {
-        let (rank, confidence) = match scored.as_ref().map(|s| &s.verdict) {
-            Ok(Verdict::Merge { confidence, .. }) => (0, *confidence),
-            Ok(Verdict::Relate {
-                kind, confidence, ..
-            }) if EDITION_KINDS.contains(&kind.as_str()) => {
-                let original = known.is_original(ea.entry_id) || known.is_original(eb.entry_id);
-                (if original { 1 } else { 2 }, *confidence)
-            }
-            _ => (3, 0.0),
-        };
-        (rank, std::cmp::Reverse((confidence * 1e6) as i64))
-    });
+    fn count(stats: &mut HashMap<String, [usize; 4]>, entry_type: &str, verdict: &Verdict) {
+        let counters = stats.entry(entry_type.to_owned()).or_insert([0; 4]);
+        match verdict {
+            Verdict::Merge { .. } => counters[0] += 1,
+            Verdict::Relate { .. } => counters[1] += 1,
+            Verdict::Distinct => counters[2] += 1,
+            Verdict::Defer { .. } => counters[3] += 1,
+        }
+    }
+    let strength = |verdict: &Verdict| std::cmp::Reverse((verdict.confidence() * 1e6) as i64);
+
+    let canon = |id| known.canon(id);
+    let mut run = RunIdentity {
+        canon: &canon,
+        merged: HashMap::new(),
+    };
     let mut parents = known.edition_parents();
-    let mut skipped: BTreeMap<EditionSkip, usize> = BTreeMap::new();
-    for (i, ((ea, eb, channels), scored)) in decided.into_iter().enumerate() {
-        if i % APPLY_REPORT_EVERY == 0 {
+    let mut merges: Vec<usize> = (0..verdicts.len())
+        .filter(|&i| matches!(verdicts[i].verdict, Verdict::Merge { .. }))
+        .collect();
+    merges.sort_by_key(|&i| strength(&verdicts[i].verdict));
+    for (done, &i) in merges.iter().enumerate() {
+        if done % APPLY_REPORT_EVERY == 0 {
             report(
                 progress,
                 ImportPhase::Applying {
-                    done: i,
-                    total: total_scored,
+                    done,
+                    total: merges.len(),
                 },
             );
         }
-        let scored = scored?;
-        let (a, b) = (known.canon(ea.entry_id), known.canon(eb.entry_id));
+        let (ea, eb, channels) = &to_score[i];
+        let scored = verdicts[i].clone();
+        let verdict = apply_candidate(db, ea, eb, channels.as_ref(), scored, None, config).await?;
+        if let Verdict::Merge { .. } = verdict {
+            parents.merge(known.canon(ea.entry_id), known.canon(eb.entry_id));
+            run.union(ea.entry_id, eb.entry_id);
+        }
+        count(&mut stats, &ea.entry_type, &verdict);
+    }
+    for ((ea, _, _), scored) in to_score.iter().zip(&verdicts) {
+        if matches!(scored.verdict, Verdict::Distinct | Verdict::Defer { .. }) {
+            count(&mut stats, &ea.entry_type, &scored.verdict);
+        }
+    }
+
+    // Pass 2, editions: each nominated pair of clusters once, rescored as
+    // merged views. A cluster pair already one song (or kept apart by a
+    // `different_song` row) can't take an edition edge, so it isn't
+    // rescored.
+    let related: HashSet<(i64, i64)> = known.related.iter().map(|&(a, b)| run.key(a, b)).collect();
+    let rejected: HashSet<(i64, i64)> =
+        known.rejected.iter().map(|&(a, b)| run.key(a, b)).collect();
+    #[derive(Default)]
+    struct Nominee {
+        channels: Option<ChannelMask>,
+        /// The strongest member pair, RELATE before DEFER, by index into
+        /// `to_score`.
+        best: Option<usize>,
+        /// The strongest RELATE `refine` gave a member pair (Jev's), by
+        /// index into `to_score`.
+        carried: Option<usize>,
+    }
+    let rank = |i: usize| {
+        let verdict = &verdicts[i].verdict;
+        (
+            matches!(verdict, Verdict::Relate { .. }),
+            (verdict.confidence() * 1e6) as i64,
+        )
+    };
+    let mut nominees: BTreeMap<(i64, i64), Nominee> = BTreeMap::new();
+    let (mut nominated, mut inside, mut already, mut tombstoned, mut one_song) =
+        (0usize, 0usize, 0usize, 0usize, 0usize);
+    for (i, ((ea, eb, channels), scored)) in to_score.iter().zip(&verdicts).enumerate() {
+        if !matches!(
+            scored.verdict,
+            Verdict::Relate { .. } | Verdict::Defer { .. }
+        ) {
+            continue;
+        }
+        nominated += 1;
+        let key = run.key(ea.entry_id, eb.entry_id);
+        if key.0 == key.1 {
+            inside += 1;
+            continue;
+        }
+        if related.contains(&key) {
+            already += 1;
+            continue;
+        }
+        if rejected.contains(&key) {
+            tombstoned += 1;
+            continue;
+        }
+        if parents.songs.same(key.0, key.1) || parents.songs.blocker(key.0, key.1).is_some() {
+            one_song += 1;
+            continue;
+        }
+        let nominee = nominees.entry(key).or_default();
+        if let Some(c) = channels {
+            nominee.channels = Some(ChannelMask(nominee.channels.map_or(0, |m| m.0) | c.0));
+        }
+        if nominee.best.is_none_or(|j| rank(j) < rank(i)) {
+            nominee.best = Some(i);
+        }
+        // A RELATE from outside the script's own model stands for its
+        // clusters when the merged views find none.
+        if matches!(scored.verdict, Verdict::Relate { .. })
+            && scored.origin != "heuristic"
+            && nominee
+                .carried
+                .is_none_or(|j| verdicts[j].verdict.confidence() < scored.verdict.confidence())
+        {
+            nominee.carried = Some(i);
+        }
+    }
+
+    // Each nominated cluster's members: the stored components this run's
+    // merges joined, and their stored members.
+    let mut components: HashMap<i64, BTreeSet<i64>> = HashMap::new();
+    for (ea, eb, _) in &to_score {
+        for id in [ea.entry_id, eb.entry_id] {
+            components
+                .entry(run.find(id))
+                .or_default()
+                .insert(known.canon(id));
+        }
+    }
+    let mut members: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for &(x, y) in nominees.keys() {
+        for cluster in [x, y] {
+            members.entry(cluster).or_insert_with(|| {
+                components[&cluster]
+                    .iter()
+                    .flat_map(|c| {
+                        soft_identity
+                            .members_by_component
+                            .get(c)
+                            .cloned()
+                            .unwrap_or_else(|| vec![*c])
+                    })
+                    .collect()
+            });
+        }
+    }
+    let missing: Vec<i64> = members
+        .values()
+        .flatten()
+        .copied()
+        .filter(|id| !shared.contains_key(id) && !entries.contains_key(id))
+        .collect();
+    let loaded = entry_infos_by_ids(db, &missing).await?;
+    let info = |id: i64| {
+        shared
+            .get(&id)
+            .map(|e| &**e)
+            .or_else(|| entries.get(&id))
+            .or_else(|| loaded.get(&id))
+    };
+    let mut views: HashMap<i64, Arc<EntryInfo>> = HashMap::new();
+    for (&cluster, ids) in &members {
+        let infos: Vec<&EntryInfo> = ids.iter().filter_map(|&id| info(id)).collect();
+        let view = match infos.as_slice() {
+            [] => continue,
+            [one] if one.entry_id == cluster => shared
+                .get(&cluster)
+                .cloned()
+                .unwrap_or_else(|| Arc::new((*one).clone())),
+            _ => Arc::new(merged_view(cluster, &infos)),
+        };
+        views.insert(cluster, view);
+    }
+    /// Two views to score, and the cluster pair they stand for.
+    type ClusterPair = (Arc<EntryInfo>, Arc<EntryInfo>, (i64, i64));
+    let to_rescore: Vec<ClusterPair> = nominees
+        .keys()
+        .filter_map(|&(x, y)| Some((views.get(&x)?.clone(), views.get(&y)?.clone(), (x, y))))
+        .collect();
+    let merged_views = views.values().filter(|v| !v.members.is_empty()).count();
+
+    ctx.set_phase("edition");
+    let rescored_entries: Vec<&Arc<EntryInfo>> =
+        to_rescore.iter().flat_map(|(a, b, _)| [a, b]).collect();
+    prepare_entries(ctx, &rescored_entries, progress);
+    report(
+        progress,
+        ImportPhase::Scoring {
+            total: to_rescore.len(),
+        },
+    );
+    let rescored = script_verdicts(ctx, &to_rescore)
+        .into_iter()
+        .collect::<anyhow::Result<Vec<Scored>>>()?;
+    // The model reads direction badly off a merged view: its count features
+    // and unioned version markers make a large cluster (usually the
+    // original, with all its uploads) look derived. A merged view's RELATE
+    // takes its direction and kind from its strongest member pair instead,
+    // scored in the same phase on entry-sized views.
+    let by_member: Vec<ClusterPair> = to_rescore
+        .iter()
+        .zip(&rescored)
+        .filter(|((va, vb, _), scored)| {
+            matches!(scored.verdict, Verdict::Relate { .. })
+                && (!va.members.is_empty() || !vb.members.is_empty())
+        })
+        .filter_map(|((_, _, key), _)| {
+            let (ea, eb, _) = &to_score[nominees[key].best?];
+            Some((Arc::clone(ea), Arc::clone(eb), *key))
+        })
+        .collect();
+    let member_verdicts: HashMap<(i64, i64), (usize, Scored)> = by_member
+        .iter()
+        .zip(script_verdicts(ctx, &by_member))
+        .enumerate()
+        .map(|(i, ((_, _, key), scored))| Ok((*key, (i, scored?))))
+        .collect::<anyhow::Result<_>>()?;
+
+    let (mut missed_merges, mut carried, mut member_direction) = (0usize, 0usize, 0usize);
+    type Proposal<'a> = (
+        &'a Arc<EntryInfo>,
+        &'a Arc<EntryInfo>,
+        Option<ChannelMask>,
+        Scored,
+    );
+    let mut proposals: Vec<Proposal> = Vec::new();
+    for ((va, vb, key), mut scored) in to_rescore.iter().zip(rescored) {
+        let nominee = &nominees[key];
+        match &mut scored.verdict {
+            Verdict::Relate { metadata, .. } => {
+                let (mut va, mut vb) = (va, vb);
+                if let Some((i, member)) = member_verdicts.get(key) {
+                    if let Verdict::Relate {
+                        metadata: member_metadata,
+                        ..
+                    } = &member.verdict
+                    {
+                        // In the member pair's order: its `derived_side`
+                        // refers to it.
+                        if run.find(by_member[*i].0.entry_id) != key.0 {
+                            (va, vb) = (vb, va);
+                        }
+                        *metadata = member_metadata.clone();
+                        member_direction += 1;
+                    } else if let Some(serde_json::Value::Object(m)) = metadata {
+                        m.remove("derived_side");
+                    }
+                }
+                proposals.push((va, vb, nominee.channels, scored));
+                continue;
+            }
+            // Identity is pass 1's: a merge here means it missed one.
+            Verdict::Merge { .. } => missed_merges += 1,
+            _ => {}
+        }
+        if let Some(i) = nominee.carried {
+            // In the member pair's order: its `derived_side` refers to it.
+            let (va, vb) = if run.find(to_score[i].0.entry_id) == key.0 {
+                (va, vb)
+            } else {
+                (vb, va)
+            };
+            proposals.push((va, vb, nominee.channels, verdicts[i].clone()));
+            carried += 1;
+        }
+    }
+    info!(
+        "Edition pass: {} cluster pair(s) ({merged_views} merged view(s)) from {nominated} \
+         relate/defer entry pair(s); not rescored: {inside} inside one identity, \
+         {already} already related, {tombstoned} rejected, {one_song} already one song or \
+         blocked; {} relate(s), {carried} of them refine's, {member_direction} directed by a \
+         member pair; {missed_merges} merge verdict(s) on merged views not applied",
+        to_rescore.len(),
+        proposals.len(),
+    );
+
+    // Edition verdicts that involve a song's original first, strongest
+    // first: a new version then joins its song through the original, and a
+    // later verdict pairing it with another version of the same song only
+    // repeats that connection and is skipped.
+    proposals.sort_by_cached_key(|(va, vb, _, scored)| {
+        let rank = match &scored.verdict {
+            Verdict::Relate { kind, .. } if EDITION_KINDS.contains(&kind.as_str()) => {
+                let original = known.is_original(va.entry_id) || known.is_original(vb.entry_id);
+                if original { 0 } else { 1 }
+            }
+            _ => 2,
+        };
+        (rank, strength(&scored.verdict))
+    });
+    let mut skipped: BTreeMap<EditionSkip, usize> = BTreeMap::new();
+    let total_proposals = proposals.len();
+    for (done, (va, vb, channels, scored)) in proposals.into_iter().enumerate() {
+        if done % APPLY_REPORT_EVERY == 0 {
+            report(
+                progress,
+                ImportPhase::Applying {
+                    done,
+                    total: total_proposals,
+                },
+            );
+        }
+        let (a, b) = (va.entry_id, vb.entry_id);
         let mut child = None;
         let mut slot_child = None;
         if let Verdict::Relate { kind, metadata, .. } = &scored.verdict
@@ -3212,12 +3752,11 @@ async fn score_candidates(
                 Some("b") => Some(b),
                 _ => None,
             };
-            let later = later_released(ea, eb).map(|id| known.canon(id));
-            match parents.child(a, b, derived, later) {
+            match parents.child(a, b, derived, marked_side(va, vb), later_released(va, vb)) {
                 Ok(c) => {
                     child = Some(c);
                     if derived.is_none() {
-                        slot_child = Some(if c == a { ea.entry_id } else { eb.entry_id });
+                        slot_child = Some(c);
                     }
                 }
                 Err(skip) => {
@@ -3227,23 +3766,14 @@ async fn score_candidates(
             }
         }
         let verdict =
-            apply_candidate(db, ea, eb, channels.as_ref(), scored, slot_child, config).await?;
-        match (&verdict, child) {
-            (Verdict::Merge { .. }, _) => parents.merge(a, b),
-            (Verdict::Relate { kind, .. }, Some(child))
-                if EDITION_KINDS.contains(&kind.as_str()) =>
+            apply_candidate(db, va, vb, channels.as_ref(), scored, slot_child, config).await?;
+        if let Verdict::Relate { kind, .. } = &verdict {
+            if let Some(child) = child
+                && EDITION_KINDS.contains(&kind.as_str())
             {
-                parents.add_edge(a, b, child)
+                parents.add_edge(a, b, child);
             }
-            _ => {}
-        }
-
-        let counters = stats.entry(ea.entry_type.clone()).or_insert([0; 4]);
-        match &verdict {
-            Verdict::Distinct => counters[2] += 1,
-            Verdict::Defer { .. } => counters[3] += 1,
-            Verdict::Merge { .. } => counters[0] += 1,
-            Verdict::Relate { .. } => counters[1] += 1,
+            count(&mut stats, &va.entry_type, &verdict);
         }
     }
 
@@ -3856,6 +4386,7 @@ mod tests {
             track_positions: vec![],
             child_entry_ids: vec![],
             sourced_aliases,
+            members: vec![],
         }
     }
 
@@ -4318,6 +4849,169 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// Pass 1 merges two entries of one song; pass 2 then sees that
+    /// identity as one merged view and writes one edition row to it, not
+    /// one per member, directed by the strongest member pair.
+    #[tokio::test]
+    async fn edition_pass_scores_merged_clusters_once() {
+        use crate::musicdb::DERIVED_FROM;
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let song = insert_track(&db, "musicbrainz", "s", "Song", 200_000).await;
+        let upload = insert_track(&db, "youtube", "u", "Song", 201_000).await;
+        let cover = insert_track(&db, "youtube", "c", "Song (Cover)", 205_000).await;
+
+        let dir = std::env::temp_dir().join(format!("two-pass-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("match.rhai");
+        std::fs::write(
+            &path,
+            r#"
+            fn init() { #{} }
+            fn decide(ctx, a, b) {
+                if ctx.phase == "identity" {
+                    if a.title == b.title { return merge(0.99, "same"); }
+                    return defer(0.5, "nominate");
+                }
+                // The merged view carries both members' pairs; its
+                // direction points at the merged cluster (wrong).
+                if a.pairs.len() + b.pairs.len() == 3 {
+                    let side = if a.pairs.len() == 2 { "a" } else { "b" };
+                    return relate("derived_from", 0.9, "view", #{ derived_side: side });
+                }
+                // A member pair: the cover is derived.
+                let side = if a.title == "Song (Cover)" { "a" } else { "b" };
+                relate("derived_from", 0.8, "member", #{ derived_side: side })
+            }
+            "#,
+        )
+        .unwrap();
+        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+            .await
+            .unwrap();
+        let known = KnownRelations::load(&db).await.unwrap();
+        let ids = [song, upload, cover];
+        let entries = entry_infos_by_ids(&db, &ids).await.unwrap();
+        let channels: CandidateChannels = [(song, upload), (song, cover), (upload, cover)]
+            .into_iter()
+            .map(|pair| (pair, ChannelMask(1)))
+            .collect();
+        let config = SoftMatchConfig {
+            script_path: path.display().to_string(),
+            apply_relates: true,
+            embed_db_path: None,
+            embed_dim: 256,
+            embed_k: 20,
+            embed_sim_threshold: 0.45,
+            embed_max_pages: 1,
+            candidate_max_block: 50,
+            candidate_ngram_k: 30,
+            verbose_decisions: false,
+            http_client: None,
+            progress: None,
+        };
+        let stats = score_candidates(
+            &db,
+            entries,
+            None,
+            &ctx,
+            &known,
+            &HashMap::new(),
+            &[],
+            &config,
+            None,
+            Some(channels),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            stats["track"],
+            [1, 1, 0, 2],
+            "merge, relate, distinct, defer"
+        );
+
+        let identity = db.soft_identity_projection().await.unwrap();
+        assert!(identity.are_same(song, upload));
+        let rows: Vec<_> = db
+            .relations_around(cover)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.enabled && r.kind == DERIVED_FROM)
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].entry_a, rows[0].entry_b),
+            (song.min(upload), cover)
+        );
+        let extra: serde_json::Value =
+            serde_json::from_str(rows[0].extra.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            extra["derived_entry"],
+            serde_json::json!(cover),
+            "the member pair's direction"
+        );
+        assert_eq!(extra["reason"], "view");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A version whose slot is taken refuses the edge, even when the other
+    /// side's slot is free; without a direction the free side takes it.
+    #[test]
+    fn taken_slot_refuses_the_edge() {
+        let known = KnownRelations::build(SoftIdentityProjection::default(), vec![]);
+        let mut parents = known.edition_parents();
+        parents.taken.insert(2);
+        assert_eq!(
+            parents.child(1, 2, Some(2), None, None),
+            Err(EditionSkip::SlotTaken)
+        );
+        assert_eq!(parents.child(1, 2, None, None, None), Ok(1), "free slot");
+        parents.taken.insert(1);
+        assert_eq!(
+            parents.child(1, 2, None, None, None),
+            Err(EditionSkip::SlotTaken)
+        );
+        parents.originals.insert(4);
+        assert_eq!(
+            parents.child(3, 4, Some(4), None, None),
+            Err(EditionSkip::Original)
+        );
+        parents.taken.insert(3);
+        assert_eq!(
+            parents.child(3, 4, Some(3), None, None),
+            Err(EditionSkip::SlotTaken),
+            "an original takes no parent"
+        );
+    }
+
+    #[test]
+    fn merged_view_unions_member_sets() {
+        let mut a = track_entry(1, vec![200_000], 1);
+        let mut b = titled_entry(2, "Song (Live)", "youtube", vec![201_000, 200_000]);
+        a.release_dates = vec!["2020-01-01".into()];
+        b.entry_type = "track".into();
+        b.release_dates = vec!["2019-05-05".into()];
+        let view = merged_view(1, &[&a, &b]);
+        assert_eq!(view.entry_id, 1);
+        assert_eq!(view.members, vec![1, 2]);
+        assert_eq!(view.durations, vec![200_000, 201_000]);
+        assert_eq!(view.release_dates, vec!["2019-05-05", "2020-01-01"]);
+        assert_eq!(view.pairs.len(), 2);
+        assert_eq!(
+            view.best_title.as_deref(),
+            Some("Song"),
+            "clean sources first"
+        );
+
+        let plain = titled_entry(3, "Song", "musicbrainz", vec![]);
+        let live = titled_entry(4, "Song (Live at Budokan)", "musicbrainz", vec![]);
+        assert_eq!(marked_side(&plain, &live), Some(4));
+        assert_eq!(marked_side(&live, &view), None, "both marked");
+        let mv = titled_entry(5, "Song (Official MV)", "youtube", vec![]);
+        assert_eq!(marked_side(&plain, &mv), None, "an MV is no version");
+    }
+
     /// Stored learned rows replayed under the one-parent rule: a version
     /// takes one parent, a known original none, and the two songs stay
     /// apart.
@@ -4500,14 +5194,14 @@ mod tests {
         let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
             .await
             .unwrap();
-        let pair = |t: &str| {
+        let pair = |n: i64, t: &str| {
             (
-                Arc::new(titled_entry(1, t, "youtube", vec![])),
-                Arc::new(titled_entry(2, t, "spotify", vec![])),
+                Arc::new(titled_entry(2 * n, t, "youtube", vec![])),
+                Arc::new(titled_entry(2 * n + 1, t, "spotify", vec![])),
                 (),
             )
         };
-        let pairs = vec![pair("x"), pair("m"), pair("d1"), pair("d2")];
+        let pairs = vec![pair(0, "x"), pair(1, "m"), pair(2, "d1"), pair(3, "d2")];
         #[derive(Default)]
         struct Phases(Mutex<Vec<ImportPhase>>);
         impl ImportProgress for Phases {
@@ -4517,11 +5211,14 @@ mod tests {
         }
         let phases = Phases::default();
         let mut verdicts = script_verdicts(&ctx, &pairs);
-        refine_verdicts(&ctx, &pairs, &mut verdicts, Some(&phases));
-        // The three non-DISTINCT pairs, in one chunk.
+        refine_verdicts(&ctx, &pairs, &mut verdicts, &|id| id, Some(&phases));
+        // The three non-DISTINCT pairs: the MERGE, then the two DEFERs.
         assert_eq!(
             *phases.0.lock().unwrap(),
-            [ImportPhase::Refining { done: 0, total: 3 }]
+            [
+                ImportPhase::Refining { done: 0, total: 3 },
+                ImportPhase::Refining { done: 1, total: 3 },
+            ]
         );
         let got: Vec<(&str, String, Option<String>)> = verdicts
             .iter()
@@ -4542,6 +5239,72 @@ mod tests {
                 ("MERGE", heuristic(), None),
                 ("MERGE", "jev".to_owned(), Some("typesafe-jev/2".to_owned())),
                 ("DEFER", heuristic(), None),
+            ]
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// DEFER pairs are asked about once per pair of identity clusters,
+    /// strongest first, after the run's merges, including merges `refine`
+    /// itself returned for an earlier chunk.
+    #[tokio::test]
+    async fn refine_asks_each_cluster_pair_once() {
+        let dir = std::env::temp_dir().join(format!("refine-cluster-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("match.rhai");
+        std::fs::write(
+            &path,
+            r#"
+            fn decide(ctx, a, b) {
+                if a.title == "m" { return merge(0.9, "script"); }
+                defer(parse_float(b.title), "unsure")
+            }
+            fn refine(ctx, items) {
+                items.map(|it| {
+                    if it.verdict.verdict != "defer" { return (); }
+                    if it.a.title == "jm" { return merge(0.8, "asked"); }
+                    defer(0.1, "asked")
+                })
+            }
+            "#,
+        )
+        .unwrap();
+        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+            .await
+            .unwrap();
+        let entry = |id: i64, title: &str| Arc::new(titled_entry(id, title, "youtube", vec![]));
+        let pair = |a: i64, label: &str, b: i64, conf: &str| (entry(a, label), entry(b, conf), ());
+        let pairs = vec![
+            pair(1, "m", 2, "0"),        // model merge: 1 ~ 2
+            pair(1, "same", 2, "0.9"),   // already one identity
+            pair(1, "weaker", 3, "0.5"), // one identity once "jm" merges
+            pair(2, "jm", 3, "0.6"),     // asked first; refine merges 3 in
+            pair(3, "later", 5, "0.3"),  // asked
+            pair(1, "after", 5, "0.2"),  // same cluster pair as "later"
+        ];
+        let mut verdicts = script_verdicts(&ctx, &pairs);
+        refine_verdicts_in(&ctx, &pairs, &mut verdicts, &|id| id, None, 1);
+        let got: Vec<(&str, String)> = verdicts
+            .iter()
+            .map(|v| {
+                let v = v.as_ref().unwrap();
+                let reason = match &v.verdict {
+                    Verdict::Merge { reason, .. } | Verdict::Defer { reason, .. } => reason.clone(),
+                    _ => String::new(),
+                };
+                (verdict_name(&v.verdict), reason)
+            })
+            .collect();
+        let row = |v: &'static str, r: &str| (v, r.to_owned());
+        assert_eq!(
+            got,
+            vec![
+                row("MERGE", "script"),
+                row("DEFER", "unsure"),
+                row("DEFER", "unsure"),
+                row("MERGE", "asked"),
+                row("DEFER", "asked"),
+                row("DEFER", "unsure"),
             ]
         );
         std::fs::remove_dir_all(dir).ok();
