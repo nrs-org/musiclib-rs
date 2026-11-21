@@ -2259,44 +2259,11 @@
   /* ---------- splitting an entry's sources apart (`mountUnmerge`) ---------- */
   .unmerge { margin-bottom: 20px; }
 
-  .unmerge-list {
-    list-style: none;
-    margin: 0 0 10px;
-    padding: 0;
-  }
-
-  .unmerge-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 8px;
-    align-items: baseline;
-    padding: 5px 0;
-    border-bottom: 1px solid var(--rail);
-    font-size: 13px;
-    cursor: pointer;
-  }
-
-  .unmerge-row input { flex: none; margin: 0; }
-
-  .unmerge-name { color: var(--ink-soft); overflow-wrap: anywhere; }
-
   .unmerge-flag {
     font-family: var(--mono);
     font-size: 11px;
     color: var(--ink-faint);
   }
-
-  .unmerge-cut {
-    list-style: none;
-    margin: 0 0 10px;
-    padding: 0;
-    font-size: 12px;
-    color: var(--ink-soft);
-  }
-
-  .unmerge-cut li { padding: 2px 0; overflow-wrap: anywhere; }
-
-  .unmerge-cut li::before { content: "✂ "; color: var(--brass-ink); }
 
   .unmerge-barrier {
     display: flex;
@@ -2309,6 +2276,75 @@
   }
 
   .unmerge-barrier-name { overflow-wrap: anywhere; }
+
+  /* The identity graph (`identityGraph`): a part's tint is its hull. */
+  .unmerge-graph {
+    height: 380px;
+    border: 1px solid var(--rail);
+    background: var(--paper);
+    margin-bottom: 8px;
+    touch-action: none;
+    cursor: crosshair;
+  }
+  .unmerge-graph .node circle {
+    fill: var(--node-color);
+    stroke: var(--paper);
+    stroke-width: 1.5px;
+  }
+  .unmerge-graph .node.only-linked circle {
+    fill: var(--paper);
+    stroke: var(--node-color);
+    stroke-width: 2px;
+  }
+  .unmerge-graph .node.selected circle {
+    stroke: var(--ink);
+    stroke-width: 3px;
+  }
+  .unmerge-graph .node-label { stroke: var(--paper); }
+  .unmerge-edge:hover .edge { stroke: var(--ink-soft); stroke-width: 3px; }
+  .unmerge-edge.cut .edge {
+    stroke: var(--danger);
+    stroke-dasharray: 3 4;
+    opacity: 0.6;
+  }
+  .unmerge-hull {
+    fill: var(--group-color);
+    stroke: var(--group-color);
+    stroke-width: 36px;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    opacity: 0.16;
+    pointer-events: none;
+  }
+  .unmerge-info { min-height: 1.5em; overflow-wrap: anywhere; }
+  .unmerge-selected {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    align-items: baseline;
+  }
+  .unmerge-parts {
+    list-style: none;
+    margin: 0 0 10px;
+    padding: 0;
+    font-size: 13px;
+  }
+  .unmerge-parts li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    align-items: baseline;
+    padding: 3px 0;
+  }
+  .unmerge-swatch {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border: 1px solid var(--ink-faint);
+    border-radius: 50%;
+  }
+  .unmerge-actions { display: flex; gap: 8px; }
+  .unmerge-parts .unmerge-keep { padding: 1px 6px; font-size: 11px; }
 
   /* ---------- play call-to-action (on an entry's own page) ---------- */
 
@@ -4369,6 +4405,26 @@
   function setProviderPreference(list) {
     try {
       localStorage.setItem(PROVIDER_PREFERENCE_KEY, JSON.stringify(list));
+    } catch {}
+  }
+
+  // Smart transitions: tracks that follow each other on an album (the
+  // server's `run_ahead`) play from Spotify together when they all can,
+  // and Spotify moves from one to the next itself, with no gap. Per
+  // browser, like the provider order it overrides.
+  const SMART_TRANSITIONS_KEY = "smart_transitions";
+
+  function getSmartTransitions() {
+    try {
+      return localStorage.getItem(SMART_TRANSITIONS_KEY) !== "off";
+    } catch {
+      return true;
+    }
+  }
+
+  function setSmartTransitions(on) {
+    try {
+      localStorage.setItem(SMART_TRANSITIONS_KEY, on ? "on" : "off");
     } catch {}
   }
 
@@ -6766,8 +6822,24 @@
             }),
             list,
           ]),
+          el("div", { className: "settings-section" }, [
+            el("h2", { text: "Transitions" }),
+            el("p", {
+              className: "sub",
+              text:
+                "Smart transitions play an album's consecutive tracks from Spotify, whatever the order above, and let Spotify go from one to the next without a gap. A source picked for a track still wins, and ends the run there.",
+            }),
+            smartTransitionsCheck(),
+          ]),
         ])
       );
+    }
+
+    function smartTransitionsCheck() {
+      const box = el("input", { type: "checkbox" });
+      box.checked = getSmartTransitions();
+      box.onchange = () => setSmartTransitions(box.checked);
+      return el("label", { className: "mix-check" }, [box, el("span", { text: "Smart transitions" })]);
     }
 
     return { render };
@@ -7696,15 +7768,16 @@
       return deviceId;
     }
 
-    /// Play `spotifyId` (a bare track id) on this app's Spotify Connect
-    /// device, creating the device (and prompting the SDK's own connection
+    /// Play `spotifyIds` (bare track ids, the first one now and the rest
+    /// after it, back to back) on this app's Spotify Connect device,
+    /// creating the device (and prompting the SDK's own connection
     /// handshake) on first use. Returns once playback has been requested —
     /// UI state (playing/paused) comes from `player_state_changed` events.
     /// `positionMs` resumes mid-track (a transfer from another device).
     /// `isCurrent` says whether the caller still wants this track: the
     /// device can take seconds to come online, and a request sent after the
     /// user has moved on would start it underneath the next source.
-    async function play(spotifyId, positionMs = 0, isCurrent = () => true) {
+    async function play(spotifyIds, positionMs = 0, isCurrent = () => true) {
       await ensurePlayer();
       const device = await waitForDevice(8000);
       if (!device) throw new Error("Spotify player didn't come online in time.");
@@ -7714,7 +7787,7 @@
       const res = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${device}`, {
         method: "PUT",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ uris: [`spotify:track:${spotifyId}`], position_ms: Math.round(positionMs) }),
+        body: JSON.stringify({ uris: spotifyIds.map((id) => `spotify:track:${id}`), position_ms: Math.round(positionMs) }),
       });
       if (!res.ok && res.status !== 204) {
         throw new Error(`Spotify refused to play (${res.status}).`);
@@ -8933,8 +9006,16 @@
     let nicoPlayerId = 0;
     let nicoPlaying = false;
     // A Spotify track mounted paused (a transfer of a paused session) isn't
-    // sent to the Connect device until the first play — `{ id, positionMs }`.
+    // sent to the Connect device until the first play — `{ ids, positionMs }`.
     let spotifyPending = null;
+    // Smart transitions: the album run handed to Spotify in one play
+    // request. `items[i]` (`{ entry_id, source }`) plays as `ids[i]`, and
+    // `idx` is the one playing now (see `spotifyRunFor`).
+    let spotifyRun = null;
+    // The run item Spotify moved on to by itself, reported as the end of
+    // the one before (`reportAdvanced`): once the server's snapshot names
+    // it, the engine adopts what's already playing instead of remounting.
+    let adoptPending = null;
     let expanded = true;
     // Whether the dock is currently overlaid on Player mode's big stage
     // (see `setStageMode`) instead of floating over Library/Graph. Affects
@@ -8983,6 +9064,15 @@
       report({ ended: true });
     }
 
+    // Spotify went on to the run's next track by itself: the server
+    // advances to it, and `reconcileEngine` adopts it as already playing.
+    function reportAdvanced(token, next) {
+      if (token !== mountToken || endedReported) return;
+      endedReported = true;
+      adoptPending = next;
+      report({ ended: true, next });
+    }
+
     // ---- uniform progress: elapsed/duration + seek ----
     //
     // `progress` is the position (seconds) as of `at` (performance.now()),
@@ -9007,6 +9097,7 @@
     let seekSettleUntil = 0;
     let lastSpotifyPlaying = false;
     let lastSpotifyPosition = 0;
+    let lastSpotifyDuration = 0;
 
     // The OS media controls' state (see `syncMediaSession`).
     const mediaSession = "mediaSession" in navigator ? navigator.mediaSession : null;
@@ -9155,27 +9246,41 @@
       }, 500);
     }
 
-    function startSpotifyProgressPolling(token) {
+    function startSpotifyProgressPolling(token, spotifyId) {
       stopProgressPolling();
       lastSpotifyPlaying = false;
       lastSpotifyPosition = 0;
+      lastSpotifyDuration = 0;
       progressTimer = setInterval(async () => {
-        if (spotifyPending) return;
+        if (spotifyPending || adoptPending) return;
         const state = await Spotify.getCurrentState();
-        if (!state || token !== mountToken) return;
+        if (!state || token !== mountToken || adoptPending) return;
         const position = state.position / 1000;
         const duration = state.duration / 1000;
-        engineProgress(position, duration);
+        // Another track's position (the one before, until the play request
+        // lands) isn't this one's.
+        const ours = isSpotifyTrack(state.track_window?.current_track, spotifyId);
+        if (ours) engineProgress(position, duration);
         // The SDK has no distinct "ended" event — a track that finished on
         // its own reports paused at position 0 right after having been
         // playing near the end, which a user pause/seek back to 0 wouldn't.
-        const wasNearEnd = duration > 0 && lastSpotifyPosition >= duration - 1.2;
+        // At the end of a run that can be the run's first track, so the
+        // check doesn't need it to be ours.
+        const wasNearEnd = lastSpotifyDuration > 0 && lastSpotifyPosition >= lastSpotifyDuration - 1.2;
         if (lastSpotifyPlaying && state.paused && state.position === 0 && wasNearEnd) {
           reportEnded(token);
         }
+        if (!ours) return;
         lastSpotifyPlaying = !state.paused;
         lastSpotifyPosition = position;
+        lastSpotifyDuration = duration;
       }, 500);
+    }
+
+    // `track` (an SDK track object) is `spotifyId`, also when Spotify
+    // relinked it to another market's copy.
+    function isSpotifyTrack(track, spotifyId) {
+      return !!track && (track.id === spotifyId || track.linked_from?.id === spotifyId);
     }
 
     // SoundCloud's Widget API is callback-, not promise-based, and has no
@@ -9236,9 +9341,9 @@
       if (provider === "youtube" && ytPlayer?.playVideo) ytPlayer.playVideo();
       else if (provider === "spotify") {
         if (spotifyPending) {
-          const { id, positionMs, token } = spotifyPending;
+          const { ids, positionMs, token } = spotifyPending;
           spotifyPending = null;
-          startSpotify(id, positionMs, token);
+          startSpotify(ids, positionMs, token);
         } else Spotify.resume().catch(() => {});
       } else if (provider === "soundcloud" && scWidget) scWidget.play();
       else if (provider === "nicovideo") nicoPostMessage({ eventName: "play" });
@@ -9637,9 +9742,9 @@
       return wrapper;
     }
 
-    function startSpotify(spotifyId, positionMs, token) {
+    function startSpotify(spotifyIds, positionMs, token) {
       const status = surfaceEl.querySelector(".player-dock-spotify-sub");
-      Spotify.play(spotifyId, positionMs, () => token === mountToken)
+      Spotify.play(spotifyIds, positionMs, () => token === mountToken)
         .then(() => {
           // The user may have moved on while this request was in flight —
           // the device would otherwise start playing this track anyway,
@@ -9665,8 +9770,21 @@
     // DOM: the dock shows the cover (the library's, else the album art
     // Spotify reports) over a blurred copy of itself, the title, and the
     // artist and album once Spotify's player state names them.
-    function mountSpotify(spotifyId, title, entryId, { startAt, autoplay }) {
+    //
+    // `run` is the album run to hand Spotify after this track
+    // (`spotifyRunFor`); `adopt` says Spotify is already playing this track
+    // as the next of the current run, so nothing is sent at all.
+    function mountSpotify(spotifyId, title, entryId, { startAt, autoplay, run = [], adopt = false }) {
       const token = mountToken;
+      if (adopt && spotifyRun) spotifyRun.idx += 1;
+      else if (run.length) {
+        spotifyRun = {
+          ids: [spotifyId, ...run.map((it) => it.source.slice(SPOTIFY_TRACK_PREFIX.length))],
+          items: [{ entry_id: entryId, source: SPOTIFY_TRACK_PREFIX + spotifyId }, ...run],
+          idx: 0,
+        };
+      }
+      const ids = spotifyRun ? spotifyRun.ids : [spotifyId];
       const status = el("p", {
         className: "player-dock-spotify-sub",
         text: autoplay ? "Connecting to Spotify…" : "Paused",
@@ -9705,10 +9823,16 @@
           ]),
         ])
       );
-      Spotify.setStateListener((state) => {
+      const onState = (state) => {
         if (!state || token !== mountToken) return;
         const track = state.track_window?.current_track;
-        if (track?.id !== spotifyId) return;
+        if (!isSpotifyTrack(track, spotifyId)) {
+          const nextIdx = spotifyRun ? spotifyRun.idx + 1 : -1;
+          if (nextIdx > 0 && nextIdx < spotifyRun.ids.length && isSpotifyTrack(track, spotifyRun.ids[nextIdx])) {
+            reportAdvanced(token, spotifyRun.items[nextIdx]);
+          }
+          return;
+        }
         const artists = (track.artists || []).map((a) => a.name).join(", ");
         setEngineArtist(artists);
         byline.textContent = [snap?.artist || artists, track.album?.name].filter(Boolean).join(" · ");
@@ -9717,11 +9841,15 @@
         engineState(!state.paused, true);
         status.textContent = state.paused ? "Paused" : "Playing via your Spotify account";
         status.classList.remove("failed");
-      });
-      if (autoplay) {
-        startSpotify(spotifyId, startAt * 1000, token);
+      };
+      Spotify.setStateListener(onState);
+      if (adopt) {
+        // Spotify's state changed before this mount was listening.
+        Spotify.getCurrentState().then(onState).catch(() => {});
+      } else if (autoplay) {
+        startSpotify(ids, startAt * 1000, token);
       } else {
-        spotifyPending = { id: spotifyId, positionMs: startAt * 1000, token };
+        spotifyPending = { ids, positionMs: startAt * 1000, token };
         engineState(false, true);
       }
     }
@@ -9870,9 +9998,14 @@
     // Tears down whatever the engine has mounted. Spotify plays via a
     // Connect device, not the DOM — clearing the surface doesn't stop it
     // like it would an iframe, so it has to be released explicitly (which
-    // also covers a play request still in flight).
-    function clearSurface() {
-      if (provider === "spotify") Spotify.release();
+    // also covers a play request still in flight) unless `keepSpotify`:
+    // a run's next track it's already playing, being adopted.
+    function clearSurface(keepSpotify = false) {
+      if (!keepSpotify) {
+        if (provider === "spotify") Spotify.release();
+        spotifyRun = null;
+        adoptPending = null;
+      }
       mountToken++;
       surfaceEl.innerHTML = "";
       ytPlayer = null;
@@ -9899,7 +10032,7 @@
       PlayLog.sourceChanged();
       const isSpotify =
         source.provider === "spotify" && Spotify.isConnected() && source.identifier.startsWith(SPOTIFY_TRACK_PREFIX);
-      clearSurface();
+      clearSurface(isSpotify && !!opts.adopt);
       const token = mountToken;
       // The source's own provider (a Spotify track without a Spotify
       // connection is still "Spotify" to a remote, just as a bare preview
@@ -9918,7 +10051,7 @@
         const spotifyId = source.identifier.slice(SPOTIFY_TRACK_PREFIX.length);
         mountSpotify(spotifyId, currentTitle, snap?.current?.entry_id, opts);
         mounted();
-        startSpotifyProgressPolling(token);
+        startSpotifyProgressPolling(token, spotifyId);
       } else if (source.provider === "youtube") {
         provider = "youtube";
         const videoId = source.embed_url.split("/").pop();
@@ -9975,11 +10108,32 @@
       });
     }
 
+    // The album run after the current track (`s.run_ahead`), as far as
+    // each one plays from Spotify: its picked source if that's a Spotify
+    // track, else its first Spotify track. Empty unless smart transitions
+    // are on and this device plays Spotify.
+    async function spotifyRunFor(s) {
+      const ahead = s.run_ahead || [];
+      if (!ahead.length || !getSmartTransitions()) return [];
+      await Spotify.ready;
+      if (!Spotify.isConnected()) return [];
+      const isTrack = (identifier) => !!identifier?.startsWith(SPOTIFY_TRACK_PREFIX);
+      const lists = await Promise.all(ahead.map((it) => (it.source ? null : loadSources(it.entry_id))));
+      const run = [];
+      for (const [i, it] of ahead.entries()) {
+        const source = it.source ?? lists[i].find((x) => x.provider === "spotify" && isTrack(x.identifier))?.identifier;
+        if (!isTrack(source)) break;
+        run.push({ entry_id: it.entry_id, source });
+      }
+      return run;
+    }
+
     // Mounts what the snapshot says is current, picking up where the
     // session is (a transfer, or a reload resuming): from its position, and
-    // playing only if the session is.
-    function mountEngine(s, key) {
-      clearSurface();
+    // playing only if the session is. `adopt`: Spotify is already playing
+    // it, as the next track of a run (`reportAdvanced`).
+    function mountEngine(s, key, adopt = false) {
+      clearSurface(adopt);
       if (s.track_seq !== mountedTrackSeq) PlayLog.start(s.current.entry_id, s.play_key);
       mountedKey = key;
       mountedTrackSeq = s.track_seq;
@@ -9990,18 +10144,27 @@
       endedReported = false;
       remoteCardKey = null;
       const startAt = s.position_ms > 1500 ? s.position_ms / 1000 : 0;
-      const opts = { startAt, autoplay: s.playing };
+      const opts = { startAt, autoplay: s.playing, adopt };
       progress = { pos: startAt, at: performance.now(), playing: false, duration: (s.duration_ms || 0) / 1000 };
       renderPlayPause();
       // `Spotify.ready`: a reload resuming a Spotify track must know the
       // server's login before `mountSource` checks `isConnected()`.
-      Promise.all([loadSourcesWith(s.current.entry_id, s.source), Spotify.ready]).then(([list]) => {
+      Promise.all([
+        loadSourcesWith(s.current.entry_id, s.source),
+        Spotify.ready,
+        adopt ? [] : spotifyRunFor(s),
+      ]).then(([list, , run]) => {
         if (mountedKey !== key) return;
         // Ordered by this device's Settings-mode source preference, not
         // playable-sources' own (DB-row) order — see
         // `sortByProviderPreference` — starting from an explicit pick if
-        // there is one. `sourceFailed` walks on down the list.
+        // there is one. `sourceFailed` walks on down the list. A track
+        // with a Spotify run after it plays from Spotify first.
         const ordered = sortByProviderPreference(list);
+        const spotifyIdx = run.length
+          ? ordered.findIndex((x) => x.provider === "spotify" && x.identifier.startsWith(SPOTIFY_TRACK_PREFIX))
+          : -1;
+        if (spotifyIdx > 0) ordered.unshift(...ordered.splice(spotifyIdx, 1));
         if (!ordered.length) {
           // Nothing this device can play: offer the finder, then skip,
           // same as when every source fails.
@@ -10012,7 +10175,7 @@
         }
         currentSources = ordered;
         const picked = s.source ? ordered.findIndex((x) => x.identifier === s.source) : -1;
-        mountSourceAt(Math.max(picked, 0), opts);
+        mountSourceAt(Math.max(picked, 0), { ...opts, run });
       });
     }
 
@@ -10036,7 +10199,14 @@
       }
       const key = `${s.track_seq}|${s.source || ""}`;
       if (key !== mountedKey) {
-        mountEngine(s, key);
+        // What Spotify already went on to (`reportAdvanced`) is adopted;
+        // anything else the server says is mounted afresh.
+        const adopt =
+          provider === "spotify" &&
+          adoptPending?.entry_id === s.current.entry_id &&
+          adoptPending.source === s.source;
+        adoptPending = null;
+        mountEngine(s, key, adopt);
         return;
       }
       if (s.seek_seq !== lastSeekSeq) {
@@ -11056,9 +11226,15 @@
 
   // What the server's queue stores of a track (`playback::QueueItem`);
   // `release_id` is the album a tracklist was played from, for the
-  // now-playing drawer.
+  // now-playing drawer, and `release_pos` its place in that tracklist (for
+  // smart transitions).
   function queueItem(t) {
-    return { entry_id: t.entry_id, title: t.title ?? null, release_id: t.release_id ?? null };
+    return {
+      entry_id: t.entry_id,
+      title: t.title ?? null,
+      release_id: t.release_id ?? null,
+      release_pos: t.release_pos ?? null,
+    };
   }
 
   function startQueue(items, index) {
@@ -11964,7 +12140,7 @@
       panel.appendChild(
         el("p", {
           className: "merge-picker-hint",
-          text: "Tick the sources that belong to something else. They become their own entry and stay apart from the rest, re-imports included.",
+          text: "Cut the lines that shouldn't be there: click one, or drag across several. Each part left becomes its own entry and stays apart, re-imports included.",
         })
       );
       if (!data.links_complete) {
@@ -11975,71 +12151,27 @@
           })
         );
       }
-      const picked = new Set();
-      const degree = new Map();
-      for (const l of data.links) {
-        for (const end of [l.a, l.b]) degree.set(key(end), (degree.get(key(end)) || 0) + 1);
-      }
-      const list = el("ul", { className: "unmerge-list" });
-      const cutLabel = el("p", { className: "merge-picker-hint", hidden: true });
-      const cutList = el("ul", { className: "unmerge-cut" });
-      const submit = el("button", { className: "ghost-btn", type: "button", text: "Split off", disabled: true });
-      const update = () => {
-        const crossing = data.links.filter((l) => picked.has(key(l.a)) !== picked.has(key(l.b)));
-        cutList.replaceChildren(
-          ...crossing.map((l) => {
-            const by = l.stated_by.map((s) => `${pairLabel(s)}${s.via === "listing" ? " (listing)" : ""}`).join(", ");
-            return el("li", { text: `${pairLabel(l.a)} ↔ ${pairLabel(l.b)} — stated by ${by}` });
-          })
-        );
-        cutLabel.hidden = !picked.size;
-        cutLabel.textContent = crossing.length
-          ? `Links this cuts (${crossing.length}):`
-          : "No recorded link joins these to the rest.";
-        const n = picked.size;
-        submit.disabled = n === 0 || n === data.pairs.length;
-        submit.textContent = n ? `Split off ${n} source${n === 1 ? "" : "s"}` : "Split off";
-      };
-      for (const p of data.pairs) {
-        const box = el("input", { type: "checkbox" });
-        box.onchange = () => {
-          if (box.checked) picked.add(key(p));
-          else picked.delete(key(p));
-          update();
-        };
-        const flags = [];
-        if (!p.fetched) flags.push("only linked");
-        const links = degree.get(key(p)) || 0;
-        flags.push(`${links} link${links === 1 ? "" : "s"}`);
-        list.appendChild(
-          el("li", {}, [
-            el("label", { className: "unmerge-row" }, [
-              box,
-              sourceStamp(p, tagOf(p)),
-              p.name ? el("span", { className: "unmerge-name", text: p.name }) : null,
-              el("span", { className: "unmerge-flag", text: flags.join(" · ") }),
-            ]),
-          ])
-        );
-      }
-      submit.onclick = async () => {
-        submit.disabled = true;
-        errorEl.hidden = true;
-        const move = data.pairs
-          .filter((p) => picked.has(key(p)))
-          .map(({ source, identifier }) => ({ source, identifier }));
-        try {
-          const res = await postJson(`/api/entries/${entryId}/split`, { move });
-          setStatus(`Split ${move.length} source${move.length === 1 ? "" : "s"} off into ${catalogNo(res.split_entry_id)}`);
-          await refreshAfterEdit(entryId);
-          await loadUnmerge(panel, entryId);
-        } catch (err) {
-          errorEl.textContent = err.message;
-          errorEl.hidden = false;
-          update();
-        }
-      };
-      panel.append(list, cutLabel, cutList, submit);
+      panel.appendChild(
+        identityGraph(data, {
+          key,
+          pairLabel,
+          tagOf,
+          onSplit: async (groups) => {
+            errorEl.hidden = true;
+            try {
+              const res = await postJson(`/api/entries/${entryId}/split`, { groups });
+              const others = res.entry_ids.filter((id) => id != null && id !== entryId);
+              setStatus(`Split into ${res.entry_ids.length} entries: ${others.map(catalogNo).join(", ")} split off`);
+              await refreshAfterEdit(entryId);
+              await loadUnmerge(panel, entryId);
+            } catch (err) {
+              errorEl.textContent = err.message;
+              errorEl.hidden = false;
+              throw err;
+            }
+          },
+        })
+      );
     }
 
     if (data.barriers.length) {
@@ -12079,6 +12211,386 @@
       }
     }
     panel.appendChild(errorEl);
+  }
+
+  // The entry's sources as a graph: a node per source, a line per recorded
+  // identity link. Cutting lines (click one, or drag a stroke across
+  // several; click a cut line to restore it) breaks the graph into parts,
+  // each tinted, and Split stores one barrier with an anchor per part. A
+  // part of nothing but bare web links isn't pinned anywhere: it follows
+  // whatever links it has left. Wheel zooms, the middle button pans,
+  // nodes drag.
+  const UNMERGE_W = 640;
+  const UNMERGE_H = 380;
+  const UNMERGE_GROUP_COLORS = [
+    "var(--verdigris)",
+    "var(--type-artist)",
+    "var(--brass)",
+    "var(--type-track)",
+    "var(--type-release-group)",
+    "var(--type-release)",
+    "var(--danger)",
+  ];
+  function unmergeNodeColor(source) {
+    if (PLATFORM_COLOR[source]) return PLATFORM_COLOR[source];
+    if (CATALOG_ORDER.includes(source)) return "var(--brass-ink)";
+    if (CODE_SOURCES.includes(source)) return "var(--type-track)";
+    if (LINK_SOURCES.includes(source)) return "var(--ink-faint)";
+    return "var(--verdigris)";
+  }
+
+  function identityGraph(data, { key, pairLabel, tagOf, onSplit }) {
+    const nodes = data.pairs.map((p) => ({ id: key(p), pair: p, bare: LINK_SOURCES.includes(p.source) }));
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const links = data.links
+      .filter((l) => byId.has(key(l.a)) && byId.has(key(l.b)))
+      .map((l) => ({ source: key(l.a), target: key(l.b), link: l, cut: false }));
+    const nameOf = (n) => n.pair.name || tagOf(n.pair);
+
+    // The parts the uncut lines leave: the one keeping the entry's id (and
+    // so its plays and playlist spots) first, then biggest first. `loose`
+    // marks a part of only bare links.
+    function parts() {
+      const parent = new Map(nodes.map((n) => [n.id, n.id]));
+      const find = (x) => {
+        while (parent.get(x) !== x) x = parent.get(x);
+        return x;
+      };
+      for (const l of links) {
+        if (!l.cut) parent.set(find(l.source.id), find(l.target.id));
+      }
+      const byRoot = new Map();
+      for (const n of nodes) {
+        const root = find(n.id);
+        if (!byRoot.has(root)) byRoot.set(root, []);
+        byRoot.get(root).push(n);
+      }
+      const rank = (n) => (n.bare ? 2 : 0) + (n.pair.fetched ? 0 : 1);
+      return [...byRoot.values()]
+        .map((members) => ({
+          members: members.sort((x, y) => rank(x) - rank(y)),
+          loose: members.every((n) => n.bare),
+        }))
+        .sort(
+          (x, y) =>
+            x.loose - y.loose ||
+            y.members.includes(keeper) - x.members.includes(keeper) ||
+            y.members.length - x.members.length
+        );
+    }
+
+    const wrap = el("div", { className: "unmerge-graph" });
+    const svg = svgEl("svg", { class: "graph-svg", viewBox: `0 0 ${UNMERGE_W} ${UNMERGE_H}` });
+    const viewport = svgEl("g");
+    const hullLayer = svgEl("g");
+    const edgeLayer = svgEl("g");
+    const nodeLayer = svgEl("g", { class: "nodes" });
+    const labelLayer = svgEl("g");
+    const cutPath = svgEl("polyline", { class: "cut-path" });
+    viewport.append(hullLayer, edgeLayer, nodeLayer, labelLayer, cutPath);
+    svg.appendChild(viewport);
+    wrap.appendChild(svg);
+    const info = el("p", { className: "merge-picker-hint unmerge-info" });
+    const partsEl = el("ul", { className: "unmerge-parts" });
+    const submit = el("button", { className: "ghost-btn", type: "button", text: "Split" });
+    const reset = el("button", { className: "ghost-btn", type: "button", text: "Restore all lines" });
+    const box = el("div", {}, [
+      wrap,
+      info,
+      partsEl,
+      el("div", { className: "unmerge-actions" }, [submit, reset]),
+    ]);
+
+    let selected = null;
+    let keeper = null;
+    let pressedAt = null;
+    let current = [];
+    let baseline = 0;
+    const partOf = new Map();
+
+    const sim = d3
+      .forceSimulation(nodes)
+      .force(
+        "link",
+        d3
+          .forceLink(links)
+          .id((n) => n.id)
+          .distance((l) => (l.source.bare || l.target.bare ? 34 : 60))
+      )
+      .force("charge", d3.forceManyBody().strength(-110).distanceMax(260))
+      .force("x", d3.forceX(UNMERGE_W / 2).strength(0.05))
+      .force("y", d3.forceY(UNMERGE_H / 2).strength(0.05))
+      .force("collide", d3.forceCollide(12))
+      .stop();
+    sim.tick(300);
+    sim.on("tick", render);
+
+    const zoom = d3
+      .zoom()
+      .scaleExtent([0.2, 4])
+      .filter((event) => event.type === "wheel" || event.button === 1)
+      .on("zoom", (event) => viewport.setAttribute("transform", event.transform.toString()));
+    d3.select(svg).call(zoom).on("dblclick.zoom", null);
+    svg.addEventListener("mousedown", (event) => event.button === 1 && event.preventDefault(), true);
+    function fit() {
+      const xs = nodes.map((n) => n.x);
+      const ys = nodes.map((n) => n.y);
+      const pad = 40;
+      const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      const k = Math.min(1, (UNMERGE_W - 2 * pad) / Math.max(1, x1 - x0), (UNMERGE_H - 2 * pad) / Math.max(1, y1 - y0));
+      const t = d3.zoomIdentity
+        .translate(UNMERGE_W / 2 - (k * (x0 + x1)) / 2, UNMERGE_H / 2 - (k * (y0 + y1)) / 2)
+        .scale(k);
+      d3.select(svg).call(zoom.transform, t);
+    }
+
+    const edgeSel = d3
+      .select(edgeLayer)
+      .selectAll("g")
+      .data(links)
+      .join("g")
+      .attr("class", "unmerge-edge")
+      .on("click", (event, l) => {
+        l.cut = !l.cut;
+        regroup();
+      })
+      .on("mouseenter", (event, l) => showLink(l))
+      .on("mouseleave", () => showSelected());
+    edgeSel.append("line").attr("class", "edge");
+    edgeSel.append("line").attr("class", "edge-hit");
+
+    const nodeSel = d3
+      .select(nodeLayer)
+      .selectAll("g")
+      .data(nodes)
+      .join("g")
+      .attr("class", (n) => `node${n.pair.fetched ? "" : " only-linked"}`)
+      .on("mouseenter", (event, n) => showNode(n))
+      .on("mouseleave", () => showSelected())
+      .call(
+        d3
+          .drag()
+          .filter((event) => event.button === 0)
+          .on("start", (event, n) => {
+            if (!event.active) sim.alphaTarget(0.2).restart();
+            pressedAt = [event.x, event.y];
+            n.fx = n.x;
+            n.fy = n.y;
+          })
+          .on("drag", (event, n) => {
+            n.fx = event.x;
+            n.fy = event.y;
+          })
+          .on("end", (event, n) => {
+            if (!event.active) sim.alphaTarget(0);
+            n.fx = null;
+            n.fy = null;
+            // A press that didn't move is a click: select the node.
+            if (Math.hypot(event.x - pressedAt[0], event.y - pressedAt[1]) < 3) select(n);
+          })
+      );
+    nodeSel
+      .append("circle")
+      .attr("r", (n) => (n.bare ? 4.5 : 8))
+      .style("--node-color", (n) => unmergeNodeColor(n.pair.source));
+    nodeSel.append("title").text((n) => `${pairLabel(n.pair)}\n${n.pair.identifier}`);
+    const labelSel = d3
+      .select(labelLayer)
+      .selectAll("text")
+      .data(nodes.filter((n) => !n.bare))
+      .join("text")
+      .attr("class", "node-label")
+      .attr("dy", -12)
+      .attr("text-anchor", "middle")
+      .text((n) => truncateLabel(nameOf(n), 24));
+
+    function render() {
+      edgeSel
+        .selectAll("line")
+        .attr("x1", (l) => l.source.x)
+        .attr("y1", (l) => l.source.y)
+        .attr("x2", (l) => l.target.x)
+        .attr("y2", (l) => l.target.y);
+      nodeSel.attr("transform", (n) => `translate(${n.x},${n.y})`);
+      labelSel.attr("x", (n) => n.x).attr("y", (n) => n.y);
+      const hulls = current
+        .map((part, i) => ({ i, points: part.members.map((n) => [n.x, n.y]) }))
+        .filter((h, i) => !current[i].loose && current.length > 1);
+      d3.select(hullLayer)
+        .selectAll("path")
+        .data(hulls)
+        .join("path")
+        .attr("class", "unmerge-hull")
+        .style("--group-color", (h) => UNMERGE_GROUP_COLORS[h.i % UNMERGE_GROUP_COLORS.length])
+        .attr("d", (h) => {
+          const ring = (h.points.length > 2 && d3.polygonHull(h.points)) || h.points;
+          return `M${ring.map((point) => point.join(",")).join("L")}Z`;
+        });
+    }
+
+    function regroup() {
+      current = parts();
+      partOf.clear();
+      current.forEach((part, i) => part.members.forEach((n) => partOf.set(n, i)));
+      edgeSel.classed("cut", (l) => l.cut);
+      const groups = current.filter((part) => !part.loose);
+      const splitting = groups.length >= 2 && groups.length > baseline;
+      submit.disabled = !splitting;
+      submit.textContent = splitting ? `Split into ${groups.length} entries` : "Split";
+      reset.disabled = !links.some((l) => l.cut);
+      partsEl.replaceChildren(
+        ...(current.length > 1
+          ? current.map((part, i) => {
+              const named = part.members.find((n) => n.pair.name) || part.members[0];
+              const n = part.members.length;
+              const swatch = el("span", { className: "unmerge-swatch" });
+              swatch.style.background = part.loose ? "transparent" : UNMERGE_GROUP_COLORS[i % UNMERGE_GROUP_COLORS.length];
+              const keep =
+                part.loose || i === 0
+                  ? null
+                  : el("button", {
+                      className: "ghost-btn unmerge-keep",
+                      type: "button",
+                      text: "keep the entry here",
+                      onclick: () => {
+                        keeper = part.members[0];
+                        regroup();
+                      },
+                    });
+              return el("li", {}, [
+                swatch,
+                el("span", { text: part.loose ? `${n} bare link${n === 1 ? "" : "s"}` : nameOf(named) }),
+                el("span", {
+                  className: "unmerge-flag",
+                  text: part.loose
+                    ? "not pinned; follows its other links"
+                    : `${n} source${n === 1 ? "" : "s"}${i === 0 ? " · keeps this entry" : ""}`,
+                }),
+                keep,
+              ]);
+            })
+          : [])
+      );
+      render();
+      showSelected();
+    }
+
+    function statedBy(l) {
+      return l.link.stated_by
+        .map((s) => `${pairLabel(s)}${s.via === "listing" ? " (listing)" : ""}`)
+        .join(", ");
+    }
+    function showLink(l) {
+      info.replaceChildren(
+        `${pairLabel(l.source.pair)} ↔ ${pairLabel(l.target.pair)}, stated by ${statedBy(l)}${l.cut ? " (cut; click to restore)" : " (click to cut)"}`
+      );
+    }
+    function showNode(n) {
+      const own = links.filter((l) => l.source === n || l.target === n);
+      info.replaceChildren(
+        `${pairLabel(n.pair)}${n.pair.fetched ? "" : " (only linked)"}: ${own.length} line${own.length === 1 ? "" : "s"}, ${own.filter((l) => l.cut).length} cut`
+      );
+    }
+    // The selected node's actions: cut every line it stated (what a bad
+    // source like a band page listing its members' links needs), or every
+    // line touching it.
+    function showSelected() {
+      nodeSel.classed("selected", (n) => n === selected);
+      if (!selected) {
+        info.replaceChildren(
+          links.length
+            ? "Hover a line to see what stated it. Click a source for more."
+            : "No recorded links join these sources."
+        );
+        return;
+      }
+      const n = selected;
+      const own = links.filter((l) => l.source === n || l.target === n);
+      const stated = links.filter((l) => l.link.stated_by.some((s) => key(s) === n.id));
+      const action = (text, lines, cut) =>
+        lines.length && lines.some((l) => l.cut !== cut)
+          ? el("button", {
+              className: "ghost-btn",
+              type: "button",
+              text,
+              onclick: () => {
+                for (const l of lines) l.cut = cut;
+                regroup();
+              },
+            })
+          : null;
+      const href = n.pair.identifier.startsWith("http") ? n.pair.identifier : null;
+      info.replaceChildren(
+        el("span", { className: "unmerge-selected" }, [
+          href
+            ? el("a", { href, target: "_blank", rel: "noopener noreferrer", text: pairLabel(n.pair) })
+            : el("span", { text: pairLabel(n.pair) }),
+          n.pair.fetched ? null : el("span", { className: "unmerge-flag", text: "only linked" }),
+          action(`Cut the ${stated.length} line${stated.length === 1 ? "" : "s"} it stated`, stated, true),
+          action(`Cut all ${own.length} of its lines`, own, true),
+          action("Restore its lines", own, false),
+        ])
+      );
+    }
+    function select(n) {
+      selected = selected === n ? null : n;
+      showSelected();
+    }
+
+    // ---- drag a stroke across lines to cut them ----
+    let cutting = null;
+    function drawCut() {
+      cutPath.setAttribute("points", (cutting || []).map((p) => p.join(",")).join(" "));
+      cutPath.classList.toggle("visible", Boolean(cutting));
+    }
+    svg.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || event.target.closest(".node, .unmerge-edge")) return;
+      cutting = [d3.pointer(event, viewport)];
+      svg.setPointerCapture(event.pointerId);
+      drawCut();
+    });
+    svg.addEventListener("pointermove", (event) => {
+      if (!cutting) return;
+      cutting.push(d3.pointer(event, viewport));
+      drawCut();
+    });
+    svg.addEventListener("pointerup", () => {
+      if (!cutting) return;
+      const stroke = cutting;
+      cutting = null;
+      drawCut();
+      if (stroke.length < 2) {
+        // A click on the background clears the selection.
+        if (selected) select(selected);
+        return;
+      }
+      const crossed = links.filter((l) => strokeCrosses(stroke, l));
+      for (const l of crossed) l.cut = true;
+      if (crossed.length) regroup();
+    });
+
+    reset.onclick = () => {
+      for (const l of links) l.cut = false;
+      regroup();
+    };
+    submit.onclick = async () => {
+      submit.disabled = true;
+      const groups = current
+        .filter((part) => !part.loose)
+        .map((part) => part.members.map((n) => ({ source: n.pair.source, identifier: n.pair.identifier })));
+      try {
+        await onSplit(groups);
+      } catch {
+        regroup();
+      }
+    };
+
+    baseline = parts().filter((part) => !part.loose).length;
+    regroup();
+    // Fit once the panel is in the page; the viewBox keeps it fitted as
+    // the panel resizes.
+    requestAnimationFrame(fit);
+    return box;
   }
 
   // Who can see a YouTube source, as the server decides what it may share
@@ -12390,6 +12902,25 @@
     if (!text) return text;
     const chars = Array.from(text);
     return chars.length > max ? chars.slice(0, max - 1).join("") + "…" : text;
+  }
+
+  // Proper segment intersection (orientation test); touching endpoints
+  // don't count, so a stroke ending on a node doesn't cut its edges.
+  function segmentsCross([ax, ay], [bx, by], [cx, cy], [dx, dy]) {
+    const orient = (px, py, qx, qy, rx, ry) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
+    return (
+      orient(ax, ay, bx, by, cx, cy) * orient(ax, ay, bx, by, dx, dy) < 0 &&
+      orient(cx, cy, dx, dy, ax, ay) * orient(cx, cy, dx, dy, bx, by) < 0
+    );
+  }
+  // Whether a Cut stroke (a polyline of points) crosses force link `l`.
+  function strokeCrosses(stroke, l) {
+    const from = [l.source.x, l.source.y];
+    const to = [l.target.x, l.target.y];
+    for (let i = 1; i < stroke.length; i++) {
+      if (segmentsCross(stroke[i - 1], stroke[i], from, to)) return true;
+    }
+    return false;
   }
 
   // Fixed simulation-space dimensions — the `viewBox` set on the SVG once
@@ -14658,24 +15189,8 @@
       drawCut();
       if (stroke.length > 1) cutEdges(edgesCrossing(stroke));
     });
-    // Proper segment intersection (orientation test); touching endpoints
-    // don't count, so a stroke ending on a node doesn't cut its edges.
-    function segmentsCross([ax, ay], [bx, by], [cx, cy], [dx, dy]) {
-      const orient = (px, py, qx, qy, rx, ry) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
-      return (
-        orient(ax, ay, bx, by, cx, cy) * orient(ax, ay, bx, by, dx, dy) < 0 &&
-        orient(cx, cy, dx, dy, ax, ay) * orient(cx, cy, dx, dy, bx, by) < 0
-      );
-    }
     function edgesCrossing(stroke) {
-      return currentLinks.filter((l) => {
-        const from = [l.source.x, l.source.y];
-        const to = [l.target.x, l.target.y];
-        for (let i = 1; i < stroke.length; i++) {
-          if (segmentsCross(stroke[i - 1], stroke[i], from, to)) return true;
-        }
-        return false;
-      });
+      return currentLinks.filter((l) => strokeCrosses(stroke, l));
     }
     function cutEdges(edges) {
       if (!edges.length) {
@@ -15926,10 +16441,12 @@
         // button is disabled, per their own `playable` flag from the
         // server. The row itself always navigates to the track's page.
         // `release_id` tells the now-playing drawer which album a track
-        // is being played from.
+        // is being played from; `release_pos` is its place in the full
+        // tracklist, so an unplayable track between two ends a run.
         const playableTracks = tracks.tracks
-          .filter((t) => t.playable)
-          .map((t) => ({ entry_id: t.entry_id, title: t.title, release_id: entryId }));
+          .map((t, i) => ({ t, i }))
+          .filter(({ t }) => t.playable)
+          .map(({ t, i }) => ({ entry_id: t.entry_id, title: t.title, release_id: entryId, release_pos: i }));
 
         detail.appendChild(
           el("p", { className: "manifest-label has-action" }, [

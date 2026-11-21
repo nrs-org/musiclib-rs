@@ -52,6 +52,8 @@ const DRIFT_TOLERANCE_MS: u64 = 500;
 /// FIN) gets noticed, since that only surfaces as a failed write.
 const KEEPALIVE: Duration = Duration::from_secs(15);
 const PERSIST_INTERVAL: Duration = Duration::from_secs(5);
+/// How far `Queue::run_ahead` looks.
+const RUN_LOOKAHEAD: usize = 20;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct QueueItem {
@@ -62,6 +64,10 @@ pub struct QueueItem {
     /// it alongside the track).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_id: Option<i64>,
+    /// Its place in that album's tracklist: consecutive positions of one
+    /// release play as a run (`Queue::run_ahead`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_pos: Option<u32>,
     /// The source to play it from, drawn from its preferred sources when it
     /// was queued (`preferences::resolve`); `None` lets the active device
     /// pick by its own provider preference.
@@ -118,6 +124,31 @@ impl Queue {
 
     fn upcoming_len(&self) -> usize {
         self.order.len().saturating_sub(self.pos + 1)
+    }
+
+    /// The upcoming items that carry on the current one's album, each the
+    /// next track after the one before: what smart transitions hand to
+    /// Spotify in one go. Never wraps, and empty under repeat-one.
+    fn run_ahead(&self) -> Vec<&QueueItem> {
+        let mut run = Vec::new();
+        if self.repeat == Repeat::One {
+            return run;
+        }
+        let Some(mut prev) = self.current() else {
+            return run;
+        };
+        for &i in self.order.iter().skip(self.pos + 1).take(RUN_LOOKAHEAD) {
+            let item = &self.items[i];
+            let continues = prev.release_id.is_some()
+                && item.release_id == prev.release_id
+                && matches!((prev.release_pos, item.release_pos), (Some(a), Some(b)) if b == a + 1);
+            if !continues {
+                break;
+            }
+            run.push(item);
+            prev = item;
+        }
+        run
     }
 
     /// Everything except `anchor`, shuffled, with `anchor` pinned first.
@@ -518,6 +549,7 @@ impl Session {
             "has_prev": self.queue.has_prev(),
             "has_next": self.queue.has_next(),
             "queue": self.queue.rows(),
+            "run_ahead": self.queue.run_ahead(),
             "context": self.queue.context,
             "wants_recommend": self.needs_recommend(),
             "volume": self.volume,
@@ -1382,6 +1414,16 @@ struct Report {
     /// The track finished on its own (or failed and should be skipped).
     #[serde(default)]
     ended: bool,
+    /// With `ended`: the device already moved on to this item, from this
+    /// source (Spotify playing an album run itself, `Queue::run_ahead`).
+    #[serde(default)]
+    next: Option<Advanced>,
+}
+
+#[derive(Deserialize)]
+struct Advanced {
+    entry_id: i64,
+    source: String,
 }
 
 /// `POST /api/playback/report` — the active device saying what its embed
@@ -1414,6 +1456,13 @@ fn apply_report(s: &mut Session, r: Report) -> bool {
             s.start_track(true);
         } else if s.queue.next() {
             s.start_track(false);
+            // Only if the queue still says so: otherwise the device sees a
+            // different track and remounts.
+            if let Some(next) = r.next
+                && s.queue.current().map(|c| c.entry_id) == Some(next.entry_id)
+            {
+                s.source = Some(next.source);
+            }
         } else {
             s.set_playing(false);
             if let Some(d) = s.duration_ms {
@@ -1459,7 +1508,16 @@ mod tests {
             entry_id: id,
             title: None,
             release_id: None,
+            release_pos: None,
             source: None,
+        }
+    }
+
+    fn album_track(id: i64, release_id: i64, pos: u32) -> QueueItem {
+        QueueItem {
+            release_id: Some(release_id),
+            release_pos: Some(pos),
+            ..item(id)
         }
     }
 
@@ -2008,6 +2066,7 @@ mod tests {
             duration_ms: None,
             mounted: None,
             ended: true,
+            next: None,
         };
         let seq = s.track_seq;
         apply_report(&mut s, ended(seq));
@@ -2044,6 +2103,80 @@ mod tests {
     }
 
     #[test]
+    fn run_ahead_follows_consecutive_album_tracks() {
+        let mut q = Queue::default();
+        q.set(
+            vec![
+                album_track(1, 9, 0),
+                album_track(2, 9, 1),
+                album_track(3, 9, 2),
+                album_track(4, 9, 4),
+                item(5),
+            ],
+            0,
+        );
+        let run = |q: &Queue| {
+            q.run_ahead()
+                .iter()
+                .map(|it| it.entry_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run(&q), vec![2, 3]);
+        q.next();
+        q.next();
+        assert!(run(&q).is_empty(), "a gap in the tracklist ends the run");
+        q.pos = 0;
+        q.cycle_repeat();
+        q.cycle_repeat(); // one
+        assert!(run(&q).is_empty());
+    }
+
+    #[test]
+    fn ended_report_adopts_the_track_the_device_moved_on_to() {
+        let mut s = session_with_device("a");
+        apply(
+            &mut s,
+            "a",
+            Command::SetQueue {
+                items: vec![
+                    album_track(1, 9, 0),
+                    album_track(2, 9, 1),
+                    album_track(3, 9, 2),
+                ],
+                start_index: 0,
+                shuffle: None,
+                context: None,
+            },
+        )
+        .unwrap();
+        let advanced = |seq, entry_id| Report {
+            device_id: "a".into(),
+            track_seq: seq,
+            playing: None,
+            position_ms: None,
+            duration_ms: None,
+            mounted: None,
+            ended: true,
+            next: Some(Advanced {
+                entry_id,
+                source: format!("https://open.spotify.com/track/{entry_id}"),
+            }),
+        };
+        let seq = s.track_seq;
+        apply_report(&mut s, advanced(seq, 2));
+        assert_eq!(s.queue.current().unwrap().entry_id, 2);
+        assert_eq!(
+            s.source.as_deref(),
+            Some("https://open.spotify.com/track/2")
+        );
+        // The queue moved on to something else: the device's guess is dropped.
+        let seq = s.track_seq;
+        apply_report(&mut s, advanced(seq, 7));
+        assert_eq!(s.queue.current().unwrap().entry_id, 3);
+        assert_eq!(s.source, None);
+    }
+
+    #[test]
     fn recommend_resumes_a_stalled_queue_and_drops_unneeded_batches() {
         let mut s = session_with_device("a");
         apply(
@@ -2069,6 +2202,7 @@ mod tests {
                 duration_ms: None,
                 mounted: None,
                 ended: true,
+                next: None,
             },
         );
         assert_eq!(s.advance_after_recommend, Some(seq));
@@ -2128,6 +2262,7 @@ mod tests {
             duration_ms: None,
             mounted: None,
             ended: false,
+            next: None,
         };
         assert!(!apply_report(&mut s, progress(200)));
         assert!(apply_report(&mut s, progress(60_000)));

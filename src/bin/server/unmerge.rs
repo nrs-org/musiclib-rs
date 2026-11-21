@@ -5,9 +5,11 @@
 //! - `GET /api/entries/{id}/identity` — the entry's pairs, the identity
 //!   links between them (`pair_link`) with what stated each, and the
 //!   barriers holding any of its pairs.
-//! - `POST /api/entries/{id}/split` `{ "move": [{source, identifier}] }` —
-//!   store a barrier with the moved pairs under one anchor and the rest
-//!   under another, then regroup: the moved pairs become their own entry.
+//! - `POST /api/entries/{id}/split` `{ "groups": [[{source, identifier}]] }`
+//!   — store a barrier with one anchor per group, then regroup: each group
+//!   becomes its own entry, the first keeping the entry's id. Pairs in no
+//!   group are left to their links (the player's identity graph sends the
+//!   bare web links it cut loose that way).
 //! - `DELETE /api/barriers/{id}` — undo a barrier: delete it and regroup
 //!   the entries its pairs are in, which merges back whatever links still
 //!   join them.
@@ -41,8 +43,7 @@ struct PairRef {
 
 #[derive(Deserialize)]
 struct SplitRequest {
-    #[serde(rename = "move")]
-    move_pairs: Vec<PairRef>,
+    groups: Vec<Vec<PairRef>>,
 }
 
 fn internal(e: impl std::fmt::Display) -> HyperResponse {
@@ -162,38 +163,25 @@ pub async fn split(state: &Arc<AppState>, entry_id: i64, body: &[u8]) -> HyperRe
         Err(e) => return respond::error(StatusCode::BAD_REQUEST, "invalid_input", &e.to_string()),
     };
     let db = &state.db;
-    let pairs: Vec<Pair> = match db.pairs_by_entry_ids(&[entry_id]).await {
-        Ok(pairs) if !pairs.is_empty() => pairs,
+    let pairs: HashSet<Pair> = match db.pairs_by_entry_ids(&[entry_id]).await {
+        Ok(pairs) if !pairs.is_empty() => pairs.into_iter().collect(),
         Ok(_) => return respond::not_found(),
         Err(e) => return internal(e),
     };
-    let moved: HashSet<Pair> = req
-        .move_pairs
+    let groups: Vec<Vec<Pair>> = req
+        .groups
         .into_iter()
-        .map(|p| (p.source, p.identifier))
+        .map(|g| {
+            g.into_iter()
+                .map(|p| (p.source, p.identifier))
+                .collect::<Vec<_>>()
+        })
+        .filter(|g| !g.is_empty())
         .collect();
-    if let Some(stray) = moved.iter().find(|p| !pairs.contains(p)) {
-        return respond::error(
-            StatusCode::BAD_REQUEST,
-            "invalid_input",
-            &format!("{}:{} is not in entry {entry_id}", stray.0, stray.1),
-        );
+    if let Err(msg) = check_groups(entry_id, &pairs, &groups) {
+        return respond::error(StatusCode::BAD_REQUEST, "invalid_input", &msg);
     }
-    let kept: Vec<Pair> = pairs
-        .iter()
-        .filter(|p| !moved.contains(*p))
-        .cloned()
-        .collect();
-    if moved.is_empty() || kept.is_empty() {
-        return respond::error(
-            StatusCode::BAD_REQUEST,
-            "invalid_input",
-            "move some of the entry's sources, not none or all",
-        );
-    }
-    let mut moved: Vec<Pair> = moved.into_iter().collect();
-    moved.sort();
-    match split_entry(state, entry_id, kept, moved).await {
+    match split_entry(state, entry_id, groups).await {
         Ok(body) => {
             state.playback.recredit();
             respond::json(StatusCode::OK, body)
@@ -202,33 +190,50 @@ pub async fn split(state: &Arc<AppState>, entry_id: i64, body: &[u8]) -> HyperRe
     }
 }
 
+/// At least two groups, of the entry's own pairs, none in two groups.
+fn check_groups(entry_id: i64, pairs: &HashSet<Pair>, groups: &[Vec<Pair>]) -> Result<(), String> {
+    if groups.len() < 2 {
+        return Err("split the entry's sources into two groups or more".into());
+    }
+    let mut seen = HashSet::new();
+    for pair in groups.iter().flatten() {
+        if !pairs.contains(pair) {
+            return Err(format!("{}:{} is not in entry {entry_id}", pair.0, pair.1));
+        }
+        if !seen.insert(pair) {
+            return Err(format!("{}:{} is in two groups", pair.0, pair.1));
+        }
+    }
+    Ok(())
+}
+
 async fn split_entry(
     state: &Arc<AppState>,
     entry_id: i64,
-    kept: Vec<Pair>,
-    moved: Vec<Pair>,
+    groups: Vec<Vec<Pair>>,
 ) -> anyhow::Result<Value> {
     let db = &state.db;
-    let all: Vec<Pair> = kept.iter().chain(&moved).cloned().collect();
+    let all: Vec<Pair> = groups.iter().flatten().cloned().collect();
     let names = names_of(db, &all).await?;
     let label = |side: &[Pair]| {
         side.iter()
             .find_map(|p| names.get(p).cloned())
             .unwrap_or_else(|| format!("{}:{}", side[0].0, side[0].1))
     };
-    let name = format!("{} / {} (entry {entry_id})", label(&kept), label(&moved));
-    let anchors = BTreeMap::from([
-        ("kept".to_string(), kept.clone()),
-        ("split".to_string(), moved.clone()),
-    ]);
+    let labels: Vec<String> = groups.iter().map(|g| label(g)).collect();
+    let name = format!("{} (entry {entry_id})", labels.join(" / "));
+    let anchors: BTreeMap<String, Vec<Pair>> = groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (format!("group-{}", i + 1), g.clone()))
+        .collect();
     let barrier_id = db.insert_barrier_group(&name, "ui", &anchors).await?;
-    regroup_entries(&state.providers, db, &[entry_id], &kept).await?;
-    let entry_of = |pair: Pair| async move { db.find_entry_id_by_pair(&pair.0, &pair.1).await };
-    Ok(json!({
-        "barrier_id": barrier_id,
-        "kept_entry_id": entry_of(kept[0].clone()).await?,
-        "split_entry_id": entry_of(moved[0].clone()).await?,
-    }))
+    regroup_entries(&state.providers, db, &[entry_id], &groups[0]).await?;
+    let mut entry_ids = Vec::new();
+    for g in &groups {
+        entry_ids.push(db.find_entry_id_by_pair(&g[0].0, &g[0].1).await?);
+    }
+    Ok(json!({ "barrier_id": barrier_id, "entry_ids": entry_ids }))
 }
 
 /// `DELETE /api/barriers/{id}`.
@@ -273,4 +278,22 @@ async fn remove(state: &Arc<AppState>, id: i64) -> anyhow::Result<Option<Value>>
     now.sort_unstable();
     now.dedup();
     Ok(Some(json!({ "removed": id, "entries": now })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pair(id: &str) -> Pair {
+        ("musicbrainz".into(), id.into())
+    }
+
+    #[test]
+    fn check_groups_wants_two_disjoint_groups_of_own_pairs() {
+        let pairs: HashSet<Pair> = ["a", "b", "c"].into_iter().map(pair).collect();
+        assert!(check_groups(1, &pairs, &[vec![pair("a")], vec![pair("b")]]).is_ok());
+        assert!(check_groups(1, &pairs, &[vec![pair("a"), pair("b"), pair("c")]]).is_err());
+        assert!(check_groups(1, &pairs, &[vec![pair("a")], vec![pair("z")]]).is_err());
+        assert!(check_groups(1, &pairs, &[vec![pair("a")], vec![pair("a"), pair("b")]]).is_err());
+    }
 }

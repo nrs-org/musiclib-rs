@@ -391,6 +391,7 @@ mod tests {
             entry_id,
             title: Some("queued".into()),
             release_id,
+            release_pos: None,
             source: None,
         }
     }

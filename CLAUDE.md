@@ -142,7 +142,7 @@ Shared by the `import` and `dedup` binaries. Modules:
 
 #### Dedup barriers (`pipeline/dedup.rs`)
 
-A barrier declares that two (or more) entities must never be merged into one DB entry even if the importer would normally unify them (e.g. two tracks sharing an ISRC). Barriers are stored in the DB (`barrier_group`/`barrier_member`, loaded per run by `DedupConfig::load`) and made from the player: an entry's **Unmerge…** panel splits sources off into a barrier and applies it at once, and lists the barriers touching the entry with an undo (`src/bin/server/unmerge.rs`). The old YAML files (below) are only read by `dedup --import-yaml`.
+A barrier declares that two (or more) entities must never be merged into one DB entry even if the importer would normally unify them (e.g. two tracks sharing an ISRC). Barriers are stored in the DB (`barrier_group`/`barrier_member`, loaded per run by `DedupConfig::load`) and made from the player: an entry's **Unmerge…** panel draws its sources and identity links as a graph, and cutting lines splits it into parts, stored as a barrier with an anchor per part and applied at once, and lists the barriers touching the entry with an undo (`src/bin/server/unmerge.rs`). The old YAML files (below) are only read by `dedup --import-yaml`.
 
 ```yaml
 groups:
