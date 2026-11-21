@@ -16,7 +16,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 use bytes::Bytes;
@@ -312,12 +312,17 @@ fn recredit_after(state: &Arc<AppState>, response: HyperResponse) -> HyperRespon
     response
 }
 
-/// Debug builds re-read `frontend/index.html` from the source tree on every
-/// request, so a frontend edit only needs a browser refresh, not a rebuild.
-/// Release builds (and a debug binary moved away from its checkout) serve the
-/// copy embedded at compile time.
+/// Debug builds, and release builds started with `MUSICLIB_LIVE_FRONTEND` set,
+/// re-read `frontend/index.html` from the source tree on every request, so a
+/// frontend edit only needs a browser refresh, not a rebuild. Other builds
+/// (and any binary moved away from its checkout) serve the copy embedded at
+/// compile time.
 fn frontend() -> HyperResponse {
-    let body = if cfg!(debug_assertions) {
+    static LIVE: OnceLock<bool> = OnceLock::new();
+    let live = *LIVE.get_or_init(|| {
+        cfg!(debug_assertions) || std::env::var_os("MUSICLIB_LIVE_FRONTEND").is_some()
+    });
+    let body = if live {
         std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/src/bin/server/frontend/index.html"
