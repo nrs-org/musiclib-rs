@@ -66,6 +66,7 @@ fn compiled_expr_cost(expr: &CompiledMatcherExpr) -> u32 {
                 CompiledEntryDataMatcher::ExternalType(_) => 2,
                 CompiledEntryDataMatcher::HasSource(_) => 2,
                 CompiledEntryDataMatcher::AppearsOn(_) => 1,
+                CompiledEntryDataMatcher::CreditRole(_) => 5,
                 CompiledEntryDataMatcher::NameRegex(_) => 5,
                 CompiledEntryDataMatcher::UrlRegex(_) => 5,
                 CompiledEntryDataMatcher::DurationRange { .. } => 20,
@@ -133,6 +134,9 @@ fn compile_entry_data(d: &EntryDataMatcher) -> Result<CompiledEntryDataMatcher, 
         },
         EntryDataMatcher::HasSource(s) => CompiledEntryDataMatcher::HasSource(s.clone()),
         EntryDataMatcher::AppearsOn(b) => CompiledEntryDataMatcher::AppearsOn(*b),
+        EntryDataMatcher::CreditRole(p) => CompiledEntryDataMatcher::CreditRole(Arc::new(
+            Regex::new(p).map_err(|e| Error::InvalidPattern(e.to_string()))?,
+        )),
         EntryDataMatcher::YouTube(yt) => CompiledEntryDataMatcher::YouTube(match yt {
             YouTubeDataMatcher::DescriptionRegex(p) => {
                 CompiledYouTubeDataMatcher::DescriptionRegex(Arc::new(
@@ -675,6 +679,11 @@ async fn evaluate_entry_data(
             .any(|id| regex.is_match(id))),
         CompiledEntryDataMatcher::HasSource(source) => Ok(ctx.child.sources.get(source).is_some()),
         CompiledEntryDataMatcher::AppearsOn(want) => Ok(ctx.child.appears_on == *want),
+        CompiledEntryDataMatcher::CreditRole(regex) => Ok(ctx
+            .child
+            .contributions
+            .iter()
+            .any(|c| regex.is_match(&c.role))),
         CompiledEntryDataMatcher::DurationRange { min, max } => {
             // The listing's own duration, when it has one, saves fetching the
             // child just to read it.
@@ -1878,6 +1887,44 @@ main:
         let result = run_filter(vec![own, compilation], pool, vec![rule]).await;
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].0.name.as_deref(), Some("compilation"));
+    }
+
+    #[tokio::test]
+    async fn credit_role_filter() {
+        let credited = |name: &str, roles: &[&str]| {
+            let mut c = make_child(EntryType::Artist, name, "musicbrainz");
+            c.contributions = roles
+                .iter()
+                .map(|r| Contribution {
+                    role: r.to_string(),
+                    ..Default::default()
+                })
+                .collect();
+            c
+        };
+        let children = vec![
+            credited("singer", &["listed_artist"]),
+            credited("engineer", &["mix", "recording"]),
+            credited("singing engineer", &["mix", "vocal"]),
+            credited("uncredited", &[]),
+        ];
+        let role = |p: &str| {
+            ChildMatcherExpr::Matcher(ChildMatcher::EntryData(EntryDataMatcher::CreditRole(
+                p.to_string(),
+            )))
+        };
+        let mut pool = EntryFetchOptionsPool::default();
+        let options_id = Some(pool.insert(EntryFetchOptions::default()));
+        let rule = ChildRule {
+            matcher: ChildMatcherExpr::All(vec![
+                role("."),
+                ChildMatcherExpr::Not(Box::new(role("^(listed_artist|vocal)$"))),
+            ]),
+            options_id,
+        };
+        let result = run_filter(children, pool, vec![rule]).await;
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].0.name.as_deref(), Some("engineer"));
     }
 
     /// Yields `items`, then a listing error, then `after` (if polled again).

@@ -420,7 +420,7 @@ Four ready-made files live in `config/fetch_options/`:
 
 | File | Purpose |
 |---|---|
-| `fetch_discography.yaml` | Fetch an artist's releases and their tracks; each track also fetches its album(s), credited artists and original as leaves (`track`) |
+| `fetch_discography.yaml` | Fetch an artist's releases and their tracks; each track also fetches its album(s), credited performers and writers, and original as leaves (`track`). Artists credited only for something else (instruments, engineering, production, artwork) are stubs |
 | `vtuber_fetch_discography.yaml` | Like above but skip YouTube videos at channel level; whitelist/blacklist playlists by title |
 | `utaite_fetch_discography.yaml` | Like `fetch_discography.yaml`, with a channel's uploads as the discography: skip playlists, and uploads that are clips, crossfades or over 8 minutes |
 | `no_fetch_discography.yaml` | Fetch the entry itself, follow nothing (its structural children become stubs) |
@@ -483,6 +483,7 @@ in order; the first match wins.
 | `{ url_regex: "pattern" }` | One of the child's URLs (source identifiers) matches the regex, e.g. `"[?&]list=OLAK5uy_"` for YouTube Music albums and singles. Never needs a fetch |
 | `{ has_source: spotify }` | Entry has at least one identifier in the `spotify` source namespace |
 | `{ appears_on: true }` | In an artist's discography: a release the artist only appears on (Spotify `appears_on`, Discogs `Appearance`/`TrackAppearance`), e.g. a various-artists compilation |
+| `{ credit_role: "pattern" }` | One of the child's credits on its parent has a role matching the regex (provider role strings: MusicBrainz `listed_artist`, `vocal`, `composer`, …; Discogs free text such as `Vocals, Producer`). False for a child with no credits. Never needs a fetch |
 | `{ duration_range: { min: 60000, max: 1200000 } }` | Duration in milliseconds; both `min` and `max` are optional |
 | `{ index_range: { min: 0, max: 50 } }` | Child's position in the parent's child list; both optional |
 

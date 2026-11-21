@@ -130,6 +130,7 @@ pub enum YamlMatcherExpr {
     UrlRegex(String),
     HasSource(String),
     AppearsOn(bool),
+    CreditRole(String),
     DurationRange { min: Option<u64>, max: Option<u64> },
     IndexRange { min: Option<u32>, max: Option<u32> },
     YouTube(YamlYouTubeMatcher),
@@ -187,6 +188,7 @@ impl Serialize for YamlMatcherExpr {
             Self::UrlRegex(p) => serialize_single_map(s, "url_regex", p),
             Self::HasSource(src) => serialize_single_map(s, "has_source", src),
             Self::AppearsOn(b) => serialize_single_map(s, "appears_on", b),
+            Self::CreditRole(p) => serialize_single_map(s, "credit_role", p),
             Self::DurationRange { min, max } => serialize_single_map(
                 s,
                 "duration_range",
@@ -243,6 +245,7 @@ impl<'de> Deserialize<'de> for YamlMatcherExpr {
                     "url_regex" => YamlMatcherExpr::UrlRegex(map.next_value()?),
                     "has_source" => YamlMatcherExpr::HasSource(map.next_value()?),
                     "appears_on" => YamlMatcherExpr::AppearsOn(map.next_value()?),
+                    "credit_role" => YamlMatcherExpr::CreditRole(map.next_value()?),
                     "duration_range" => {
                         let r: RangeU64 = map.next_value()?;
                         YamlMatcherExpr::DurationRange {
@@ -273,6 +276,7 @@ impl<'de> Deserialize<'de> for YamlMatcherExpr {
                                 "url_regex",
                                 "has_source",
                                 "appears_on",
+                                "credit_role",
                                 "duration_range",
                                 "index_range",
                                 "youtube",
@@ -648,6 +652,9 @@ fn convert_matcher_expr(expr: &YamlMatcherExpr) -> Result<ChildMatcherExpr, Yaml
         YamlMatcherExpr::AppearsOn(b) => {
             ChildMatcherExpr::Matcher(ChildMatcher::EntryData(EntryDataMatcher::AppearsOn(*b)))
         }
+        YamlMatcherExpr::CreditRole(p) => ChildMatcherExpr::Matcher(ChildMatcher::EntryData(
+            EntryDataMatcher::CreditRole(p.clone()),
+        )),
         YamlMatcherExpr::HasSource(s) => ChildMatcherExpr::Matcher(ChildMatcher::EntryData(
             EntryDataMatcher::HasSource(s.clone()),
         )),
@@ -861,6 +868,7 @@ fn emit_matcher_expr(expr: &ChildMatcherExpr) -> YamlMatcherExpr {
                 EntryDataMatcher::UrlRegex(p) => YamlMatcherExpr::UrlRegex(p.clone()),
                 EntryDataMatcher::HasSource(s) => YamlMatcherExpr::HasSource(s.clone()),
                 EntryDataMatcher::AppearsOn(b) => YamlMatcherExpr::AppearsOn(*b),
+                EntryDataMatcher::CreditRole(p) => YamlMatcherExpr::CreditRole(p.clone()),
                 EntryDataMatcher::DurationRange { min, max } => YamlMatcherExpr::DurationRange {
                     min: *min,
                     max: *max,
@@ -1571,9 +1579,59 @@ main:
                 .await
                 .unwrap();
             let rules = &pool.get(track).child_rules;
-            assert_eq!(rules.len(), 1, "{name}");
-            let leaf = rules[0].options_id.expect("track children are fetched");
+            let last = rules.last().expect("track has rules");
+            let leaf = last.options_id.expect("track children are fetched");
             assert!(pool.get(leaf).child_rules.is_empty(), "{name}: leaf");
+        }
+
+        // `fetch_discography` stubs a track's artists credited only for
+        // something other than performing or writing.
+        use crate::providers::types::{ChildRef, Contribution, Tribool};
+        let (pool, track, _) =
+            load_from_file_with_root(&dir.join("fetch_discography.yaml"), "track")
+                .await
+                .unwrap();
+        let credited = |roles: &[&str]| ChildRef {
+            entry_type: EntryType::Artist,
+            contributions: roles
+                .iter()
+                .map(|r| Contribution {
+                    role: r.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let fetched = |child: &ChildRef| {
+            pool.get(track)
+                .child_rules
+                .iter()
+                .find(|r| {
+                    let expr = crate::providers::matcher::compile_expr(&r.matcher).unwrap();
+                    crate::providers::types::eval_expr_on_child_ref(&expr, child, 0)
+                        == Tribool::True
+                })
+                .is_some_and(|r| r.options_id.is_some())
+        };
+        for roles in [
+            &["listed_artist"][..],
+            &["vocal", "mix"],
+            &["composer"],
+            &["Vocals, Producer"],
+            &["Producer, Arranged By"],
+            &["Written-By, Featuring"],
+            &[],
+        ] {
+            assert!(fetched(&credited(roles)), "{roles:?} is fetched");
+        }
+        for roles in [
+            &["instrument"][..],
+            &["mix", "recording"],
+            &["Mastered By"],
+            &["Backing Vocals"],
+            &["Recorded By [Vocals]"],
+        ] {
+            assert!(!fetched(&credited(roles)), "{roles:?} is a stub");
         }
 
         // `main` sends releases the artist only appears on to the leaf set.

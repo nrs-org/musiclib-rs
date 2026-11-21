@@ -353,6 +353,10 @@ pub enum EntryDataMatcher {
     },
     HasSource(String),
     AppearsOn(bool),
+    /// Matches when any of the child's credits on its parent
+    /// (`ChildRef::contributions`) has a role the regex matches, e.g. a
+    /// track's credited artists by role.
+    CreditRole(String),
 
     // Backend-specific
     YouTube(YouTubeDataMatcher),
@@ -476,6 +480,7 @@ pub enum CompiledEntryDataMatcher {
     DurationRange { min: Option<u64>, max: Option<u64> },
     HasSource(String),
     AppearsOn(bool),
+    CreditRole(Arc<Regex>),
     YouTube(CompiledYouTubeDataMatcher),
     MusicBrainz(CompiledMusicBrainzDataMatcher),
 }
@@ -1055,7 +1060,11 @@ fn cached_size_hint<T: Clone + Send + Sync + 'static>(
 
 /// Evaluate `expr` against a single `ChildRef` at a given index, without fetching the entity.
 /// Returns `Indeterminate` for matchers that require entity data (duration, YouTube metadata, etc.).
-fn eval_expr_on_child_ref(expr: &CompiledMatcherExpr, child: &ChildRef, index: usize) -> Tribool {
+pub(crate) fn eval_expr_on_child_ref(
+    expr: &CompiledMatcherExpr,
+    child: &ChildRef,
+    index: usize,
+) -> Tribool {
     static_eval_expr(expr, &|matcher| match matcher {
         CompiledChildMatcher::Always => Tribool::True,
         CompiledChildMatcher::Relation(RelationMatcher::IndexRange { min, max }) => {
@@ -1102,6 +1111,11 @@ fn eval_expr_on_child_ref(expr: &CompiledMatcherExpr, child: &ChildRef, index: u
                 }
             }
             CompiledEntryDataMatcher::AppearsOn(want) => (child.appears_on == *want).into(),
+            CompiledEntryDataMatcher::CreditRole(regex) => child
+                .contributions
+                .iter()
+                .any(|c| regex.is_match(&c.role))
+                .into(),
             CompiledEntryDataMatcher::ExternalType(t) => {
                 (child.external_type.as_ref() == t.as_str()).into()
             }
