@@ -2,8 +2,8 @@
 
 The user is importing ~68 favourite artists into the real library
 (`~/.local/share/musiclib-rs/musiclib.db`). Each artist becomes an update
-root in the player. The roots run in 7 waves. **Wave 1 is done. Waves 2–7
-are next.** The user switched to a perf task mid-way, so a new agent picks
+root in the player. The roots run in 7 waves. **Waves 1–2 are done. Waves
+3–7 are next.** The user switched to a perf task mid-way, so a new agent picks
 this up.
 
 ## Decisions already made (don't revisit)
@@ -47,6 +47,61 @@ this up.
   - Soft-dedup made 2,118 Jev calls, ≈ $0.15.
   - 279 YouTube quota units used.
   - Backup: `~/.local/share/musiclib-rs/musiclib.db.pre-artists-w1-20261027`.
+- **Wave 2:** roots 65–95, run 2026-11-04 on the debug player. Job
+  `6aeb3df3-1` succeeded in 15.5 min (4 of them catching up the MB mirror).
+  - 5,902 entries fetched; 55 failures, all dead links (34 YouTube, 7
+    Discogs, the rest Spotify/SoundCloud/two missing YT handles).
+  - Soft-dedup: 1,420 Jev calls, ≈ $0.08. 150 YouTube units.
+  - Credited tracks rose for every root (虹ヶ咲 27 → 498; members ~1–9 →
+    ~35–50). Re:STAGE! ALL IDOL stays at 1: MB has only one recording.
+  - Backup: `~/.local/share/musiclib-rs/musiclib.db.pre-artists-w2-20261104`.
+- **Wave 3:** root 96 (ななひら). Job `6aeb3df3-2` succeeded in 34 min.
+  - 5,517 entries fetched; 53 failures (dead links, plus the two cache/
+    lookup issues below). Soft-dedup: 1,994 Jev calls, ≈ $0.14. 144 YouTube
+    units. Credited tracks 76 → 2,090.
+  - Backup: `~/.local/share/musiclib-rs/musiclib.db.pre-artists-w3-20261104`.
+- **Wave 4:** roots 97–99 (HoneyWorks, Kotoha, Hanon). Job `6aeb3df3-3`
+  succeeded in 24 min. 9,259 entries fetched; 46 failures (23 the Spotify
+  artists below, still in the player's memory cache). Soft-dedup: 5,200 Jev
+  calls, ≈ $0.37. 328 YouTube units. Credited tracks: HoneyWorks 350 →
+  2,669, Kotoha 15 → 556, Hanon 15 → 428.
+  - Backup: `~/.local/share/musiclib-rs/musiclib.db.pre-artists-w4-20261105`.
+- **Wave 5:** roots 100–110 (producers). Job `6aeb3df3-4` succeeded in
+  60 min. 11,181 entries fetched; 82 failures: 24 Spotify artists (memory
+  cache), 19 transient SoundCloud 403s through yt-dlp (not cached; retried
+  next update), the rest dead links and `/c/` lookups. Soft-dedup: 8,402 Jev
+  calls, ≈ $0.61. 397 YouTube units. Credited tracks rose for all 11
+  (DECO*27 240 → 1,336, *Luna 50 → 764).
+  - Pre-existing merges, for the user to check: kemu's entry 4410 also holds
+    堀江晶太 (MB "is person"); Vivid Lila's entry 4613 also holds its founder
+    すずやみ / 鈴谷皆人.
+  - Backup: `~/.local/share/musiclib-rs/musiclib.db.pre-artists-w5-20261105`.
+- **Wave 6:** roots 111–124 (producers). Job `6aeb3df3-5` succeeded in
+  2 h 11 min on the debug player, swapping hard (server ~14 GB with swap).
+  20,513 entries fetched; 239 failures (mostly transient SoundCloud 403s
+  through yt-dlp, plus Spotify cache rows, dead links, `/c/` lookups).
+  Soft-dedup: 11,282 Jev calls, ≈ $0.80. 651 YouTube units. Credited tracks
+  rose for all 14 (kz/livetune 20 → 926, ryo 77 → 767).
+  - **New wrong merge:** ミツキヨ (Moon Kwangho) is now entry 30799 together
+    with KARUT (김제경, MB `d3d376e5-…`), a different person. Unmerge in the
+    player.
+  - kz and livetune already shared entry 33547 before the wave.
+  - Backup: `~/.local/share/musiclib-rs/musiclib.db.pre-artists-w6-20261105`.
+- The player was restarted on a release build on 2026-11-05 after wave 6.
+- **Wave 7:** roots 125–126 (まふまふ, 天月). Job `6aeb8137-1` succeeded in
+  27 min on the release player. 5,898 entries fetched; 40 failures.
+  Soft-dedup: 1,703 Jev calls, ≈ $0.12. 171 YouTube units. Credited tracks:
+  まふまふ 39 → 1,262, 天月 13 → 808. **All 7 waves are done.**
+- **Spotify "Not found" artists were stale cache rows.** Spotify merged
+  those artist pages; the live API now answers the old ID with the merged
+  artist (a different `id`), but the DB cache kept the old 404s forever. The
+  260 cached artist 404s were deleted on 2026-11-05 (dump:
+  `~/.cache/musiclib-rs/spotify-artist-404s-backup-20261105.sql`). The
+  player's memory cache keeps them until it restarts.
+- **`youtube.com/c/<name>` links fail.** `channel_endpoint_and_params` sends
+  custom names to `forUsername`, which only knows legacy usernames; most of
+  them resolve as `forHandle` (Kikuo_sound, BlackY_official, YukaFUJINO).
+  Not fixed yet.
 - **Known data issue, for the user to fix by hand:** ゆいこんぬ's entry
   14420 also contains the doujin circle **Primary**
   (`c7803db2-dbf0-4626-ae7c-8c8937789fcc`), merged with its member. The merge
