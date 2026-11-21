@@ -307,13 +307,14 @@ schedulers:
 |---|---|---|---|
 | `max_concurrent` | int? | `~` (unlimited) | Maximum in-flight requests for this domain |
 | `retry` | object? | see below | Retry-on-rate-limit config; set to `~` to disable retries |
+| `min_interval` | duration? | `~` (no pacing) | Minimum time between the starts of two requests to this domain, retries included. For hosts that count rejected requests against their limit (Discogs: `"1050ms"`) |
 | `channel_capacity` | int | `64` | Depth of the request queue for this domain |
 
 #### `RetryConfig`
 
 Retries use a two-phase strategy. Phase 1 honours the `Retry-After` response
 header; if no header is present, or phase 1 is exhausted, phase 2 uses
-exponential backoff.
+exponential backoff. Every phase-2 retry waits its backoff first.
 
 | Field | Type | Default | Notes |
 |---|---|---|---|

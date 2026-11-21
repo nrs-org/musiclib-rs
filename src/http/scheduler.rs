@@ -100,6 +100,11 @@ pub struct SchedulerConfig {
     /// Retry-on-429 behaviour. `None` disables retries (caller sees the 429).
     pub retry: Option<RetryConfig>,
 
+    /// Minimum time between the starts of two requests, retries included
+    /// (e.g. `"1050ms"`). `None` = no pacing.
+    #[serde(deserialize_with = "crate::duration::option::deserialize")]
+    pub min_interval: Option<Duration>,
+
     /// Capacity of the incoming request channel.
     #[serde(default = "default_channel_capacity")]
     pub channel_capacity: usize,
@@ -117,6 +122,7 @@ impl SchedulerConfig {
         Self {
             max_concurrent: None,
             retry: Some(RetryConfig::default_backoff()),
+            min_interval: None,
             channel_capacity: default_channel_capacity(),
         }
     }
@@ -126,6 +132,7 @@ impl SchedulerConfig {
         Self {
             max_concurrent: Some(max_concurrent),
             retry: Some(RetryConfig::default_backoff()),
+            min_interval: None,
             channel_capacity: default_channel_capacity(),
         }
     }
@@ -153,29 +160,59 @@ fn parse_retry_after(res: &Response) -> Option<Duration> {
     None
 }
 
+/// Spaces the starts of a host's requests, retries included, at least
+/// `interval` apart. A host that counts rejected requests against its limit
+/// (Discogs) otherwise spends half its budget on 429s.
+struct Pacer {
+    interval: Duration,
+    next: tokio::sync::Mutex<tokio::time::Instant>,
+}
+
+impl Pacer {
+    fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            next: tokio::sync::Mutex::new(tokio::time::Instant::now()),
+        }
+    }
+
+    /// Waits for this request's slot.
+    async fn wait(&self) {
+        let at = {
+            let mut next = self.next.lock().await;
+            let at = (*next).max(tokio::time::Instant::now());
+            *next = at + self.interval;
+            at
+        };
+        tokio::time::sleep_until(at).await;
+    }
+}
+
 async fn dispatch_with_retry(
     inner: &dyn HttpClient,
     req: Request,
     extractor: BodyExtractorCow<'static>,
     retry: Option<&RetryConfig>,
+    pacer: Option<&Pacer>,
 ) -> Result<Arc<Response>, Error> {
     let extractor = Arc::new(extractor);
-
-    let retry = match retry {
-        Some(r) => r,
-        None => {
-            return inner
-                .make_request(req, Arc::clone(&extractor).as_ref().clone_static())
-                .await;
+    let send = || async {
+        if let Some(pacer) = pacer {
+            pacer.wait().await;
         }
+        inner
+            .make_request(req.clone(), Arc::clone(&extractor).as_ref().clone_static())
+            .await
+    };
+
+    let Some(retry) = retry else {
+        return send().await;
     };
 
     // Phase 1: honour Retry-After header.
     let mut retry_after_remaining = retry.retry_after_attempts;
-    loop {
-        let res = inner
-            .make_request(req.clone(), Arc::clone(&extractor).as_ref().clone_static())
-            .await?;
+    let mut res = loop {
+        let res = send().await?;
 
         if !retry.is_rate_limited(res.status) {
             return Ok(res);
@@ -183,7 +220,7 @@ async fn dispatch_with_retry(
 
         let Some(delay) = parse_retry_after(&res) else {
             // No Retry-After header — skip straight to phase 2.
-            break;
+            break res;
         };
         // A server can send an arbitrarily large Retry-After (observed: Spotify
         // returning ~8.3 hours under heavy sustained traffic) — honoring that
@@ -196,7 +233,7 @@ async fn dispatch_with_retry(
         let delay = delay.min(retry.max_backoff);
 
         if retry_after_remaining == 0 {
-            break;
+            break res;
         }
         retry_after_remaining -= 1;
 
@@ -206,23 +243,12 @@ async fn dispatch_with_retry(
             "429 with Retry-After, waiting before retry (phase 1)",
         );
         tokio::time::sleep(delay).await;
-    }
+    };
 
-    // Phase 2: exponential backoff.
+    // Phase 2: exponential backoff. Every retry waits first: the response
+    // that got us here was already a rejection.
     let mut backoff = retry.initial_backoff;
     for remaining in (0..retry.backoff_attempts).rev() {
-        let res = inner
-            .make_request(req.clone(), Arc::clone(&extractor).as_ref().clone_static())
-            .await?;
-
-        if !retry.is_rate_limited(res.status) {
-            return Ok(res);
-        }
-
-        if remaining == 0 {
-            return Ok(res);
-        }
-
         tracing::debug!(
             remaining,
             backoff_ms = backoff.as_millis(),
@@ -231,12 +257,13 @@ async fn dispatch_with_retry(
         tokio::time::sleep(backoff).await;
         backoff = Duration::from_secs_f64(backoff.as_secs_f64() * retry.backoff_multiplier)
             .min(retry.max_backoff);
-    }
 
-    // backoff_attempts was 0 — make one final attempt and return whatever we get.
-    inner
-        .make_request(req, Arc::clone(&extractor).as_ref().clone_static())
-        .await
+        res = send().await?;
+        if !retry.is_rate_limited(res.status) {
+            break;
+        }
+    }
+    Ok(res)
 }
 
 /// Routes each request to a per-domain [`Scheduler`] worker, creating one
@@ -294,6 +321,7 @@ impl DomainScheduler {
                 let inner = Arc::clone(&self.inner);
                 let semaphore = config.max_concurrent.map(|n| Arc::new(Semaphore::new(n)));
                 let retry = config.retry.clone();
+                let pacer = config.min_interval.map(|d| Arc::new(Pacer::new(d)));
                 tokio::spawn(async move {
                     while let Some(envelope) = rx.recv().await {
                         let permit = match &semaphore {
@@ -307,6 +335,7 @@ impl DomainScheduler {
                         };
                         let inner = Arc::clone(&inner);
                         let retry = retry.clone();
+                        let pacer = pacer.clone();
                         tokio::spawn(async move {
                             let _permit: Option<OwnedSemaphorePermit> = permit;
                             let result = dispatch_with_retry(
@@ -314,6 +343,7 @@ impl DomainScheduler {
                                 envelope.req,
                                 envelope.extractor,
                                 retry.as_ref(),
+                                pacer.as_deref(),
                             )
                             .await;
                             let _ = envelope.reply.send(result);
@@ -577,6 +607,7 @@ mod tests {
                     max_backoff: Duration::from_millis(20), // the cap under test
                     rate_limit_statuses: Vec::new(),
                 }),
+                min_interval: None,
                 channel_capacity: 64,
             },
         );
@@ -636,6 +667,7 @@ mod tests {
                     max_backoff: Duration::from_millis(10),
                     rate_limit_statuses: Vec::new(),
                 }),
+                min_interval: None,
                 channel_capacity: 64,
             },
         );
@@ -647,6 +679,107 @@ mod tests {
         let res = client.get(req).await?;
         assert_eq!(res.status, ResponseStatus::OK);
         assert_eq!(call_count.load(Ordering::SeqCst), 3);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_first_backoff_retry_waits() -> anyhow::Result<()> {
+        init_test_logger();
+        // A 429 without Retry-After, then a 200: the retry waits
+        // `initial_backoff` first instead of going out at once.
+        let call_count = Arc::new(AtomicUsize::new(0));
+        let call_count_clone = call_count.clone();
+        let server = MockServer::new(move |_| {
+            let count = call_count_clone.clone();
+            async move {
+                if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Ok(HyperResponse::builder()
+                        .status(429)
+                        .body(Full::new(Bytes::from("slow down")))
+                        .unwrap())
+                } else {
+                    Ok(HyperResponse::new(Full::new(Bytes::from("ok"))))
+                }
+            }
+        })
+        .await?;
+
+        let client = DomainScheduler::new(
+            default_http_client(),
+            SchedulerConfig {
+                max_concurrent: None,
+                retry: Some(RetryConfig {
+                    retry_after_attempts: 0,
+                    backoff_attempts: 3,
+                    initial_backoff: Duration::from_millis(200),
+                    backoff_multiplier: 2.0,
+                    max_backoff: Duration::from_secs(1),
+                    rate_limit_statuses: Vec::new(),
+                }),
+                min_interval: None,
+                channel_capacity: 64,
+            },
+        );
+        let req = Request {
+            url: server.route("/"),
+            ..Default::default()
+        };
+
+        let started = std::time::Instant::now();
+        let res = client.get(req).await?;
+        assert_eq!(res.status, ResponseStatus::OK);
+        assert_eq!(call_count.load(Ordering::SeqCst), 2);
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_min_interval_spaces_requests() -> anyhow::Result<()> {
+        init_test_logger();
+        let starts = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let starts_clone = starts.clone();
+        let server = MockServer::new(move |_| {
+            let starts = starts_clone.clone();
+            async move {
+                starts.lock().unwrap().push(std::time::Instant::now());
+                Ok(HyperResponse::new(Full::new(Bytes::from("ok"))))
+            }
+        })
+        .await?;
+
+        let interval = Duration::from_millis(50);
+        let client = DomainScheduler::new(
+            default_http_client(),
+            SchedulerConfig {
+                max_concurrent: Some(4),
+                retry: None,
+                min_interval: Some(interval),
+                channel_capacity: 64,
+            },
+        );
+        let req = Request {
+            url: server.route("/"),
+            ..Default::default()
+        };
+
+        let handles: Vec<_> = (0..5)
+            .map(|_| {
+                let client = client.clone();
+                let req = req.clone();
+                tokio::spawn(async move { client.get(req).await })
+            })
+            .collect();
+        for handle in handles {
+            handle.await??;
+        }
+
+        let mut starts = starts.lock().unwrap().clone();
+        starts.sort();
+        assert_eq!(starts.len(), 5);
+        for w in starts.windows(2) {
+            // A little slack for the time between the slot and the server.
+            assert!(w[1] - w[0] >= interval - Duration::from_millis(10));
+        }
         Ok(())
     }
 }

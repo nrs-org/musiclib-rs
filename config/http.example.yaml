@@ -54,9 +54,11 @@ schedulers:
       max_backoff: "1m"
       rate_limit_statuses: [503]
 
-  # Discogs: 60 req/min unauthenticated, 240 req/min with token
+  # Discogs: 60 req/min with a token (25 without), counted over a moving
+  # minute, and 429s count too: pace below the limit instead of retrying.
   api.discogs.com:
-    max_concurrent: 1
+    max_concurrent: 2
+    min_interval: "1050ms"
     retry:
       retry_after_attempts: 0 # no retry-after
       backoff_attempts: 10
