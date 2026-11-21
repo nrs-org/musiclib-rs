@@ -85,10 +85,10 @@ main:
           - any:
               # JP: Botan, Towa (covers), La+ (solo/collaboration covers)
               - { name_regex: "^(歌/song|SONG|歌|コラボうた)$" }
-              # ReGLOSS / FLOW GLOW: Ao, Su, Chihaya
+              # ReGLOSS / FLOW GLOW: Ao, Su, Chihaya (originals: "original")
               - { name_regex: "^歌った動画／SingingMove$" }
               - { name_regex: "^(歌みた|コラボ 歌みた)$" }
-              - { name_regex: "^(official|1st single Flat out)$" }
+              - { name_regex: "^(official|original|1st single Flat out)$" }
               # ID: Moona, Ollie (solo/group songs), Kaela
               - { name_regex: "^Moona Music Playlist$" }
               - { name_regex: "^KUREIJI OLLIE - (SOLO|GROUP) SONGS$" }
@@ -103,6 +103,8 @@ main:
               - { name_regex: "^✿ Music ✿$" }
               - { name_regex: "^Music uploads$" }
               - { name_regex: "^(MY MUSIC|FUWAMOCO MUSIC)$" }
+              # Nerissa's 3D live song performances
+              - { name_regex: "^(RequiemforLove3D Songs|[0-9]{4} Birthday Live Song Performances)$" }
               # Elizabeth originals/covers; Gigi
               - { name_regex: "^(ORIGINAL MUSIC|MUSIC) - Elizabeth Rose Bloodflame$" }
               - { name_regex: "^🎵 Music$" }
