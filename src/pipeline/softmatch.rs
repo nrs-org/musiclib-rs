@@ -2777,6 +2777,9 @@ pub(crate) struct KnownRelations {
     /// Identity components that already derive from another (see
     /// `EditionParents`).
     parent_taken: HashSet<i64>,
+    /// Learned parent pointers (`child -> parent`) over identity components,
+    /// used by `EditionParents` to enforce the star-depth firewall.
+    learned_parent: HashMap<i64, i64>,
     /// Identity components a trusted row names as the source of a version
     /// and none as derived.
     known_originals: HashSet<i64>,
@@ -2832,10 +2835,13 @@ impl KnownRelations {
                 .map(|id| known.canon(id))
                 .filter(|&id| id == a || id == b);
             if let Some(child) = child {
+                let parent = if child == a { b } else { a };
                 known.parent_taken.insert(child);
                 if is_trusted_origin(&row.origin) {
                     trusted_derived.insert(child);
-                    trusted_sources.insert(if child == a { b } else { a });
+                    trusted_sources.insert(parent);
+                } else {
+                    known.learned_parent.insert(child, parent);
                 }
             }
             if row.origin != PROVIDER_ORIGIN {
@@ -2873,6 +2879,7 @@ impl KnownRelations {
             songs: self.editions.song_groups(),
             merged: HashMap::new(),
             taken: self.parent_taken.clone(),
+            learned_parent: self.learned_parent.clone(),
             originals: self.known_originals.clone(),
         }
     }
@@ -2958,19 +2965,58 @@ fn known_date(date: &str) -> Option<&str> {
     (year.bytes().all(|b| b.is_ascii_digit()) && year != "0000").then_some(known)
 }
 
-/// The entry first released later, when both dates are known far enough to
-/// tell them apart.
+/// The entry first released in a strictly later calendar year (requiring at
+/// least a 1-year gap so same-year upload vs streaming date jitter never
+/// fabricates a direction).
 fn later_released(a: &EntryInfo, b: &EntryInfo) -> Option<i64> {
-    fn first(e: &EntryInfo) -> Option<&str> {
-        e.release_dates.iter().filter_map(|d| known_date(d)).min()
+    fn first_year(e: &EntryInfo) -> Option<i32> {
+        e.release_dates
+            .iter()
+            .filter_map(|d| known_date(d)?.get(..4)?.parse::<i32>().ok())
+            .min()
     }
-    let (da, db) = (first(a)?, first(b)?);
-    let n = da.len().min(db.len());
-    match da[..n].cmp(&db[..n]) {
+    let (ya, yb) = (first_year(a)?, first_year(b)?);
+    match ya.cmp(&yb) {
         std::cmp::Ordering::Less => Some(b.entry_id),
         std::cmp::Ordering::Greater => Some(a.entry_id),
         std::cmp::Ordering::Equal => None,
     }
+}
+
+/// Whether a learned edition edge is allowed to attach at depth 2 (to a
+/// cluster that itself has a learned parent): permitted only for same-artist
+/// derivations (e.g. a remix's own instrumental) or an exact-title match with
+/// an explicit non-cover transformation marker.
+fn allow_depth2(a: &EntryInfo, b: &EntryInfo, transformation: Option<&str>) -> bool {
+    let same_artist = !a.peer_entry_ids.is_empty()
+        && a.peer_entry_ids
+            .iter()
+            .any(|id| b.peer_entry_ids.binary_search(id).is_ok());
+    if same_artist {
+        return true;
+    }
+    let explicit_xform = matches!(
+        transformation,
+        Some("instrumental" | "remix" | "edit" | "live" | "arrangement")
+    );
+    if !explicit_xform {
+        return false;
+    }
+    // Lightweight normalized-core check (strip brackets & version markers)
+    let core = |s: &str| {
+        let stripped = VERSION_MARKER.replace_all(s, " ");
+        normalize(&stripped)
+    };
+    let cores_a: HashSet<String> = a
+        .aliases
+        .iter()
+        .map(|n| core(n))
+        .filter(|c| !c.is_empty())
+        .collect();
+    b.aliases.iter().any(|n| {
+        let c = core(n);
+        !c.is_empty() && cores_a.contains(&c)
+    })
 }
 
 /// Title words that mark a derived version: the learned matcher's title
@@ -3048,16 +3094,19 @@ pub enum EditionSkip {
     SlotTaken,
     /// The derived side is a known original.
     Original,
+    /// Neither side carries a directional signal (no free-slot fallback).
+    Undirected,
+    /// Attaching here would exceed the learned star-depth firewall.
+    DepthCap,
 }
 
-/// The one-parent rule for learned edition edges
-/// (`docs/plan-two-pass-softmatch.md`). A song is a connected component, so
-/// a wrong edge between two songs fuses them, and wrong edges used to chain
-/// into groups of hundreds of unrelated songs. Under the rule each identity
-/// component derives from at most one other, and a known original from
-/// none: learned edges form a forest, and a wrong edge moves one subtree
-/// into the wrong song. Trusted (provider, manual) rows fill parent slots,
-/// may give a component several parents, and are never refused.
+/// The one-parent + star-depth firewall for learned edition edges
+/// (`docs/plan-two-pass-softmatch.md`, softmatch v20). Each identity component
+/// derives from at most one parent, known originals take none, undirected
+/// learned proposals are refused (no arbitrary free-slot fallback), and learned
+/// chains are capped at depth 1 (depth 2 only for same-artist or exact-core
+/// explicit transformations). Trusted (provider, manual) rows fill parent
+/// slots, may give a component several parents, and are never refused.
 ///
 /// Ids are identity-canonical, as of when the slots were loaded; `merge`
 /// follows identity merges made since.
@@ -3066,6 +3115,8 @@ pub(crate) struct EditionParents {
     /// Component merged since loading -> the component that holds its slot.
     merged: HashMap<i64, i64>,
     taken: HashSet<i64>,
+    /// Learned parent pointers (`child -> parent`) over canonical ids.
+    learned_parent: HashMap<i64, i64>,
     originals: HashSet<i64>,
 }
 
@@ -3086,16 +3137,28 @@ impl EditionParents {
         !self.originals.contains(&id) && !self.taken.contains(&id)
     }
 
+    /// Learned chain depth of `id` (0 = root or trusted-only node; 1 = child of
+    /// a root via a learned edge; 2+ = deeper). Bounded walk prevents cycles.
+    fn learned_depth(&self, id: i64) -> usize {
+        let mut cur = self.find(id);
+        let mut depth = 0usize;
+        while let Some(&parent) = self.learned_parent.get(&cur) {
+            let next = self.find(parent);
+            if next == cur || depth >= 4 {
+                return depth.max(2);
+            }
+            depth += 1;
+            cur = next;
+        }
+        depth
+    }
+
     /// The side of an edition edge between `a` and `b` that would take the
-    /// other as its parent, or why the edge is refused. The derived side is
-    /// the recorded one (`derived`), else the side that isn't a known
-    /// original, else the only side with a version marker in its names
-    /// (`marked`), else the one released later (`later`), else the newer
-    /// entry whose slot is free. The edge is refused when that side already
-    /// has a parent, even when the other side's slot is free: letting the
-    /// free side take it (as one-pass scoring did through another member
-    /// pair) recovers joins but fused songs again in the 2026-11-16 replay
-    /// (see `docs/plan-two-pass-softmatch.md`).
+    /// other as its parent, or why the edge is refused. The derived side must
+    /// come from an explicit signal: `derived`, a known original on the other
+    /// side, a single-side version marker (`marked`), or a ≥1-year release gap
+    /// (`later`). Undirected pairs are refused (`EditionSkip::Undirected`) and
+    /// chains deeper than the star firewall are refused (`EditionSkip::DepthCap`).
     fn child(
         &mut self,
         a: i64,
@@ -3103,6 +3166,7 @@ impl EditionParents {
         derived: Option<i64>,
         marked: Option<i64>,
         later: Option<i64>,
+        allow_depth2: bool,
     ) -> Result<i64, EditionSkip> {
         if self.songs.same(a, b) {
             return Err(EditionSkip::SameSong);
@@ -3115,30 +3179,32 @@ impl EditionParents {
             (false, true) => Some(a),
             _ => None,
         };
-        let child = derived
-            .or(original_side)
-            .or(marked)
-            .or(later)
-            .or_else(|| {
-                [a.max(b), a.min(b)]
-                    .into_iter()
-                    .find(|&id| self.is_free(id))
-            })
-            .unwrap_or(a.max(b));
+        let Some(child) = derived.or(original_side).or(marked).or(later) else {
+            return Err(EditionSkip::Undirected);
+        };
         if self.is_original(child) {
-            Err(EditionSkip::Original)
-        } else if !self.is_free(child) {
-            Err(EditionSkip::SlotTaken)
-        } else {
-            Ok(child)
+            return Err(EditionSkip::Original);
         }
+        if !self.is_free(child) {
+            return Err(EditionSkip::SlotTaken);
+        }
+        let parent = if child == a { b } else { a };
+        let parent_depth = self.learned_depth(parent);
+        if parent_depth >= 2 || (parent_depth == 1 && !allow_depth2) {
+            return Err(EditionSkip::DepthCap);
+        }
+        Ok(child)
     }
 
-    /// Records an edge `child` accepted: its slot is taken and the songs
-    /// are one.
+    /// Records an edge `child` accepted: its slot is taken, its learned parent
+    /// is tracked for the star-depth firewall, and the songs are joined.
     fn add_edge(&mut self, a: i64, b: i64, child: i64) {
-        let child = self.find(child);
-        self.taken.insert(child);
+        let parent = if child == a { b } else { a };
+        let (child_c, parent_c) = (self.find(child), self.find(parent));
+        self.taken.insert(child_c);
+        if child_c != parent_c {
+            self.learned_parent.insert(child_c, parent_c);
+        }
         let _ = self.songs.join(a, b);
     }
 
@@ -3156,6 +3222,9 @@ impl EditionParents {
         self.merged.insert(other, root);
         if self.taken.remove(&other) {
             self.taken.insert(root);
+        }
+        if let Some(p) = self.learned_parent.remove(&other) {
+            self.learned_parent.entry(root).or_insert(p);
         }
         if self.originals.remove(&other) {
             self.originals.insert(root);
@@ -3227,17 +3296,23 @@ pub async fn edition_parent_repairs(db: &MusicDb) -> anyhow::Result<EditionParen
             .and_then(|raw| serde_json::from_str(raw).ok());
         let derived = extra
             .as_ref()
-            .and_then(|extra| extra_slot_child(extra).or_else(|| extra_derived_entry(extra)))
+            .and_then(extra_derived_entry)
             .map(|id| known.canon(id))
             .filter(|&id| id == a || id == b);
-        let (marked, later) = match (entries.get(&row.entry_a), entries.get(&row.entry_b)) {
+        let xform = extra.as_ref().and_then(|e| {
+            extra_objects(e)
+                .into_iter()
+                .find_map(|o| o.get("transformation")?.as_str().map(str::to_owned))
+        });
+        let (marked, later, d2) = match (entries.get(&row.entry_a), entries.get(&row.entry_b)) {
             (Some(ea), Some(eb)) => (
                 marked_side(ea, eb).map(|id| known.canon(id)),
                 later_released(ea, eb).map(|id| known.canon(id)),
+                allow_depth2(ea, eb, xform.as_deref()),
             ),
-            _ => (None, None),
+            _ => (None, None, false),
         };
-        match parents.child(a, b, derived, marked, later) {
+        match parents.child(a, b, derived, marked, later, d2) {
             Ok(child) => {
                 parents.add_edge(a, b, child);
                 let record =
@@ -3752,7 +3827,18 @@ async fn score_candidates(
                 Some("b") => Some(b),
                 _ => None,
             };
-            match parents.child(a, b, derived, marked_side(va, vb), later_released(va, vb)) {
+            let xform = metadata
+                .as_ref()
+                .and_then(|m| m.get("transformation")?.as_str());
+            let d2 = allow_depth2(va, vb, xform);
+            match parents.child(
+                a,
+                b,
+                derived,
+                marked_side(va, vb),
+                later_released(va, vb),
+                d2,
+            ) {
                 Ok(c) => {
                     child = Some(c);
                     if derived.is_none() {
@@ -3781,11 +3867,13 @@ async fn score_candidates(
     info!(
         "Scored {total_scored} candidate pair(s); skipped edition edge(s): {} inside one song, \
          {} across a different-song block, {} to a version that already has a parent, \
-         {} deriving an original",
+         {} deriving an original, {} undirected, {} exceeding star depth",
         skip(EditionSkip::SameSong),
         skip(EditionSkip::Blocked),
         skip(EditionSkip::SlotTaken),
         skip(EditionSkip::Original),
+        skip(EditionSkip::Undirected),
+        skip(EditionSkip::DepthCap),
     );
     Ok(stats)
 }
@@ -4956,32 +5044,67 @@ mod tests {
     }
 
     /// A version whose slot is taken refuses the edge, even when the other
-    /// side's slot is free; without a direction the free side takes it.
+    /// side's slot is free; undirected pairs are refused (`Undirected`), and
+    /// chains exceeding the star-depth firewall are refused (`DepthCap`).
     #[test]
     fn taken_slot_refuses_the_edge() {
         let known = KnownRelations::build(SoftIdentityProjection::default(), vec![]);
         let mut parents = known.edition_parents();
         parents.taken.insert(2);
         assert_eq!(
-            parents.child(1, 2, Some(2), None, None),
+            parents.child(1, 2, Some(2), None, None, false),
             Err(EditionSkip::SlotTaken)
         );
-        assert_eq!(parents.child(1, 2, None, None, None), Ok(1), "free slot");
-        parents.taken.insert(1);
         assert_eq!(
-            parents.child(1, 2, None, None, None),
-            Err(EditionSkip::SlotTaken)
+            parents.child(1, 2, None, None, None, false),
+            Err(EditionSkip::Undirected),
+            "undirected pair has no free-slot fallback"
         );
         parents.originals.insert(4);
         assert_eq!(
-            parents.child(3, 4, Some(4), None, None),
+            parents.child(3, 4, Some(4), None, None, false),
             Err(EditionSkip::Original)
+        );
+        assert_eq!(
+            parents.child(3, 4, None, None, None, false),
+            Ok(3),
+            "known original directs the other side"
         );
         parents.taken.insert(3);
         assert_eq!(
-            parents.child(3, 4, Some(3), None, None),
+            parents.child(3, 4, Some(3), None, None, false),
             Err(EditionSkip::SlotTaken),
             "an original takes no parent"
+        );
+    }
+
+    /// Learned edition edges obey the star-depth firewall: depth 1 attaches to
+    /// roots; depth 2 requires `allow_depth2` (same artist or exact-core
+    /// explicit transformation); depth 3 is always refused.
+    #[test]
+    fn star_depth_firewall_blocks_chains() {
+        let known = KnownRelations::build(SoftIdentityProjection::default(), vec![]);
+        let mut parents = known.edition_parents();
+        // Root 1 <- Child 2 (depth 1)
+        assert_eq!(parents.child(1, 2, Some(2), None, None, false), Ok(2));
+        parents.add_edge(1, 2, 2);
+        assert_eq!(parents.learned_depth(1), 0);
+        assert_eq!(parents.learned_depth(2), 1);
+
+        // Chaining Child 3 off Child 2 without allow_depth2 is refused
+        assert_eq!(
+            parents.child(2, 3, Some(3), None, None, false),
+            Err(EditionSkip::DepthCap)
+        );
+        // Same-artist / explicit-xform depth 2 is permitted
+        assert_eq!(parents.child(2, 3, Some(3), None, None, true), Ok(3));
+        parents.add_edge(2, 3, 3);
+        assert_eq!(parents.learned_depth(3), 2);
+
+        // Depth 3 is always refused even with allow_depth2
+        assert_eq!(
+            parents.child(3, 4, Some(4), None, None, true),
+            Err(EditionSkip::DepthCap)
         );
     }
 
@@ -5070,7 +5193,7 @@ mod tests {
             dropped,
             vec![
                 (original_1, new, EditionSkip::Original),
-                (cover_1, new, EditionSkip::SlotTaken),
+                (cover_1, new, EditionSkip::Undirected),
             ]
         );
         assert_eq!(repairs.sizes_before[0], 5);
