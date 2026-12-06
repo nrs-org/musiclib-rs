@@ -39,7 +39,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    entries::entry_summaries,
+    entries::{EntrySummary, SourceRef, entry_summaries},
     fetch_options,
     player::fetch_options_dir,
     respond::{self, HyperResponse},
@@ -190,6 +190,25 @@ async fn list(state: &Arc<AppState>) -> HyperResponse {
         Ok(roots) => respond::json(StatusCode::OK, json!({ "roots": roots })),
         Err(response) => response,
     }
+}
+
+/// Imported sources that can be registered through the same URL-based
+/// path as the import form. The canonical pair must belong to this entry.
+pub fn entry_sources(entry: &EntrySummary) -> Vec<&SourceRef> {
+    entry
+        .members
+        .iter()
+        .find(|member| member.entry_id == entry.entry_id)
+        .into_iter()
+        .flat_map(|member| &member.sources)
+        .filter(|source| {
+            source.gone_at.is_none()
+                && canonicalize(&source.identifier).is_some_and(|pair| {
+                    pair.canonical_source_key == source.source
+                        && pair.canonical_identifier == source.identifier
+                })
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]

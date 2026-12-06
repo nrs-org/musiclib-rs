@@ -15,7 +15,7 @@
 //! `/releases/:id/tracks`).
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::{Arc, OnceLock},
 };
 
@@ -871,6 +871,7 @@ async fn entry_details(state: &Arc<AppState>, id: &str) -> HyperResponse {
     let mut body = json!(summary);
     body["aliases"] = json!(aliases);
     body["privacy"] = privacy;
+    body["root_sources"] = json!(crate::roots::entry_sources(&summary));
     respond::json(StatusCode::OK, body)
 }
 
@@ -1132,18 +1133,16 @@ async fn entry_relations(state: &Arc<AppState>, id: &str) -> HyperResponse {
             );
         }
     };
-    // What tells versions with one title apart: who performs them, when,
-    // and how long they run. Artists are per identity, so asked once each.
-    let track_identities: Vec<i64> = node_ids
+    // Each graph node shows its own credits so an incorrect link cannot
+    // obscure the differences the graph is used to inspect.
+    let track_ids: Vec<i64> = node_ids
         .iter()
+        .copied()
         .filter(|nid| summaries.get(nid).is_some_and(|s| s.entry_type == "track"))
-        .map(|&nid| identity.component_of(nid).unwrap_or(nid))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
         .collect();
     // Unlabelled versions are better than no graph.
     let artists: HashMap<i64, Vec<String>> =
-        match crate::playback::artist_lines(&state.db, &track_identities).await {
+        match playback::own_artist_lines(&state.db, &track_ids).await {
             Ok(lines) => lines
                 .into_iter()
                 .map(|(id, line)| (id, line.into_iter().map(|a| a.name).collect()))
@@ -1203,7 +1202,7 @@ async fn entry_relations(state: &Arc<AppState>, id: &str) -> HyperResponse {
                     .members_by_component
                     .get(&canonical)
                     .map_or(1, Vec::len),
-                "artists": artists.get(&canonical).cloned().unwrap_or_default(),
+                "artists": artists.get(&nid).cloned().unwrap_or_default(),
                 "release_date": summary.and_then(|s| s.release_date.clone()),
                 "duration_ms": durations.get(&nid),
                 "song_original": original,

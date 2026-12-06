@@ -24,7 +24,7 @@ use bytes::Bytes;
 use futures::StreamExt as _;
 use http_body_util::{BodyExt as _, StreamBody};
 use hyper::{Response, StatusCode, body::Frame};
-use musiclib_rs::musicdb::{MainCredit, MusicDb};
+use musiclib_rs::musicdb::{DisplayGroups, MainCredit, MusicDb};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::watch;
@@ -886,15 +886,37 @@ pub(crate) async fn artist_line(
 }
 
 /// `artist_line` of each of `ids`, with no mounted source, in one batch of
-/// queries rather than a batch per track: a song's hundreds of versions
-/// (the relations graph, an entry's editions) would otherwise each pay for
-/// their own lookups, a region walk apiece while `display_group` is stale.
+/// queries rather than a batch per track, for pages that show editions.
 pub(crate) async fn artist_lines(
     db: &MusicDb,
     ids: &[i64],
 ) -> anyhow::Result<HashMap<i64, Vec<CreditedArtist>>> {
     let groups = db.display_groups(ids).await?;
-    let members: HashMap<i64, Vec<i64>> = ids.iter().map(|&id| (id, groups.members(id))).collect();
+    artist_lines_with_groups(db, ids, Some(&groups)).await
+}
+
+/// Credits and artist names from each graph node's own sources.
+pub(crate) async fn own_artist_lines(
+    db: &MusicDb,
+    ids: &[i64],
+) -> anyhow::Result<HashMap<i64, Vec<CreditedArtist>>> {
+    artist_lines_with_groups(db, ids, None).await
+}
+
+async fn artist_lines_with_groups(
+    db: &MusicDb,
+    ids: &[i64],
+    groups: Option<&DisplayGroups>,
+) -> anyhow::Result<HashMap<i64, Vec<CreditedArtist>>> {
+    let members: HashMap<i64, Vec<i64>> = ids
+        .iter()
+        .map(|&id| {
+            (
+                id,
+                groups.map_or_else(|| vec![id], |groups| groups.members(id)),
+            )
+        })
+        .collect();
     let all_members: Vec<i64> = members
         .values()
         .flatten()
@@ -923,7 +945,11 @@ pub(crate) async fn artist_lines(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let summaries = crate::entries::entry_summaries(db, &artist_ids).await?;
+    let summaries = if groups.is_some() {
+        crate::entries::entry_summaries(db, &artist_ids).await?
+    } else {
+        crate::entries::own_entry_summaries(db, &artist_ids).await?
+    };
     let overrides = db.credit_display_names(&all_members).await?;
     Ok(credited
         .iter()
@@ -1841,6 +1867,73 @@ mod tests {
         apply(&mut s, "d", Command::Next).unwrap();
         assert_eq!((s.artist(), s.uncredited()), (None, Some((2, None))));
         assert!(s.artists().is_empty());
+    }
+
+    #[tokio::test]
+    async fn graph_credits_use_each_tracks_own_artists() {
+        use musiclib_rs::{
+            musicdb::{PROVIDER_ORIGIN, SAME_IDENTITY},
+            providers::types::{Alias, Contribution, EntryType},
+        };
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let mut tracks = Vec::new();
+        let mut artists = Vec::new();
+        for (source, track, artist, name) in [
+            ("musicbrainz", "studio", "studio-artist", "Studio artist"),
+            ("youtube", "cover", "cover-artist", "Cover artist"),
+        ] {
+            let track_id = db.insert_entry(Some(EntryType::Track)).await.unwrap();
+            let artist_id = db.insert_entry(Some(EntryType::Artist)).await.unwrap();
+            db.upsert_stub_pair(source, track, track_id, None, None)
+                .await
+                .unwrap();
+            db.upsert_stub_pair(source, artist, artist_id, None, None)
+                .await
+                .unwrap();
+            db.insert_aliases_for_pair(
+                source,
+                artist,
+                &[Alias {
+                    name: name.into(),
+                    source: source.into(),
+                    primary: true,
+                    ..Default::default()
+                }],
+                None,
+            )
+            .await
+            .unwrap();
+            db.insert_contribution(
+                source,
+                track,
+                source,
+                artist,
+                &Contribution {
+                    role: "listed_artist".into(),
+                    main_artist: true,
+                    source: source.into(),
+                    extra: json!({}),
+                },
+                None,
+            )
+            .await
+            .unwrap();
+            tracks.push(track_id);
+            artists.push(artist_id);
+        }
+        for ids in [&tracks, &artists] {
+            db.upsert_relation(ids[0], ids[1], SAME_IDENTITY, 1.0, PROVIDER_ORIGIN, None)
+                .await
+                .unwrap();
+        }
+
+        let graph = own_artist_lines(&db, &tracks).await.unwrap();
+        assert_eq!(credit_line(&graph[&tracks[0]]), "Studio artist");
+        assert_eq!(credit_line(&graph[&tracks[1]]), "Cover artist");
+
+        let merged = artist_lines(&db, &tracks).await.unwrap();
+        assert_eq!(credit_line(&merged[&tracks[1]]), "Studio artist");
     }
 
     #[tokio::test]

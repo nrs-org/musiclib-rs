@@ -16,8 +16,7 @@
 //!   edition `entry_id` ranks as, when there are several (see `merge`), for
 //!   the entry page's warning. Empty with one or none.
 //! - `POST /api/nrs/score`: binds a library entry to NRS if needed, then
-//!   upserts its profile impacts (music quality, visual grade) and adds any
-//!   one-off impacts (a response).
+//!   upserts profile impacts, removes a visual grade, or adds a response.
 //! - `POST /api/nrs/export`: runs a listening-time export now.
 //! - `POST /api/nrs/merge`: merges one NRS entry into another (NRS's own
 //!   `entries/{id}/merge`, a plain union), then removes what the union
@@ -530,6 +529,8 @@ struct ScoreRequest {
     /// entry's existing one edited when it has one.
     #[serde(default)]
     set: Vec<Map<String, Value>>,
+    /// The id of the entry's own visual impact to remove.
+    remove_visual: Option<String>,
     /// Impacts to add as new ones (a response such as `nei`).
     #[serde(default)]
     add: Vec<Map<String, Value>>,
@@ -539,9 +540,19 @@ async fn score(state: &Arc<AppState>, body: &[u8]) -> Result<Value, BridgeError>
     let request: ScoreRequest = serde_json::from_slice(body)
         .map_err(|e| BridgeError::BadRequest(format!("bad score request: {e}")))?;
     for impact in request.set.iter().chain(&request.add) {
-        if !impact.get("kind").is_some_and(Value::is_string) {
+        let Some(kind) = impact.get("kind").and_then(Value::as_str) else {
             return Err(BridgeError::BadRequest("every impact needs a kind".into()));
+        };
+        if request.remove_visual.is_some() && kind == "visual" {
+            return Err(BridgeError::BadRequest(
+                "cannot save and remove a visual grade at the same time".into(),
+            ));
         }
+    }
+    if request.remove_visual.is_some() && request.nrs_id.is_none() {
+        return Err(BridgeError::BadRequest(
+            "removing a visual grade requires nrs_id".into(),
+        ));
     }
     let nrs_id = match (request.nrs_id, request.entry_id) {
         (Some(id), _) => id,
@@ -553,6 +564,30 @@ async fn score(state: &Arc<AppState>, body: &[u8]) -> Result<Value, BridgeError>
     let detail = nrs_get(state, &entry_path(&nrs_id, ""))
         .await
         .map_err(BridgeError::Nrs)?;
+    if let Some(impact_id) = request.remove_visual.as_deref()
+        && let Some(impact) = detail["impacts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|impact| impact["id"].as_str() == Some(impact_id))
+    {
+        if impact["kind"].as_str() != Some("visual") || !impact["shared"].is_null() {
+            return Err(BridgeError::BadRequest(
+                "only an unshared visual grade can be removed here".into(),
+            ));
+        }
+        nrs_call(
+            state,
+            reqwest::Method::DELETE,
+            &entry_path(
+                &nrs_id,
+                &format!("/impacts/{}", urlencoding::encode(impact_id)),
+            ),
+            None,
+        )
+        .await
+        .map_err(BridgeError::Nrs)?;
+    }
     for fields in &request.set {
         let kind = fields["kind"].as_str().expect("checked above");
         let existing = own_impact(&detail, kind);

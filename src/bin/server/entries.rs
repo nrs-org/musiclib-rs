@@ -437,6 +437,21 @@ pub async fn entry_summaries_with(
     summaries(db, ids, projection, editions, true).await
 }
 
+/// Entry metadata for the supplied ids, with each entry's own sources and
+/// names and no identity or edition expansion.
+pub async fn own_entry_summaries(
+    db: &MusicDb,
+    ids: &[i64],
+) -> anyhow::Result<HashMap<i64, EntrySummary>> {
+    entry_summaries_without_editions(
+        db,
+        ids,
+        &SoftIdentityProjection::default(),
+        &EditionProjection::default(),
+    )
+    .await
+}
+
 /// `entry_summaries_with` without `editions`, which is every sibling of
 /// every id: quadratic over a song when `ids` are its versions (the
 /// relations graph).

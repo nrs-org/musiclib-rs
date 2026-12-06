@@ -771,6 +771,10 @@
   .root-meta .failed { color: var(--danger); }
   .root-actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .root-edit { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+  .entry-import { margin-top: 8px; }
+  .entry-import .root-actions + .root-actions { margin-top: 6px; }
+  .entry-import .root-actions[hidden] { display: none; }
+  .entry-import .root-btn { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 
   .preview {
     margin: 10px 0 4px;
@@ -4128,6 +4132,47 @@
 
   .np-media[hidden] { display: none; }
 
+  /* Visual kind chips: the song kinds, then the rest behind "More". */
+  .np-kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 2px 0 6px;
+  }
+
+  .np-kinds button {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    border: 1px solid var(--rail);
+    background: transparent;
+    padding: 3px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .np-kinds button:hover { color: var(--brass-ink); }
+
+  .np-kinds button small {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--ink-faint);
+  }
+
+  .np-kinds button[aria-pressed="true"] {
+    border-color: var(--verdigris);
+    color: var(--verdigris);
+    background: var(--paper-deep);
+  }
+
+  .np-kinds .np-kinds-more {
+    border-style: dashed;
+    color: var(--ink-soft);
+  }
+
+  .np-visual-score { margin: 4px 0 0; }
+
   /* Album art is graded as it is: full width at its own aspect ratio,
      uncropped; unusually tall art is capped and centered instead. */
   .np-media.np-art {
@@ -5205,6 +5250,8 @@
     // below only renders when this has more than one name.
     let entryPoints = [];
     let selectedEntryPoint = "main";
+    let entryPointsRequest = 0;
+    let entryPointsLoading = false;
 
     // Job records this page hid with ×; the record itself stays in Jobs.
     const dismissed = new Set();
@@ -5213,6 +5260,8 @@
     // (a full render would take focus from the URL field mid-typing).
     let jobsHost = null;
     let inputValue = "";
+    let reimport = false;
+    let submitting = false;
     let submitError = null;
 
     // Update roots (GET /api/roots): the URLs the library update walks.
@@ -5277,7 +5326,8 @@
       const submitBtn = el("button", {
         className: "play-cta",
         type: "button",
-        text: "Start import",
+        text: submitting ? "Starting…" : reimport ? "Start reimport" : "Start import",
+        disabled: submitting || entryPointsLoading,
         onclick: submit,
       });
       const previewBtn = el("button", {
@@ -5285,7 +5335,7 @@
         type: "button",
         text: preview?.loading ? "Previewing…" : "Preview",
         title: "Show which of this URL's playlists, releases and tracks these fetch options would take, without importing anything",
-        disabled: !!preview?.loading,
+        disabled: !!preview?.loading || entryPointsLoading,
         onclick: () => previewUrl(),
       });
       const addRootBtn = el("button", {
@@ -5293,6 +5343,7 @@
         type: "button",
         text: "Add as root",
         title: "Add this URL to the roots the library update walks, with these fetch options",
+        disabled: entryPointsLoading,
         onclick: addRoot,
       });
 
@@ -5302,10 +5353,12 @@
       viewEl.appendChild(
         el("div", { className: "import-view" }, [
           el("p", { className: "card-kicker", text: "Import" }),
-          el("h1", { className: "card-title", text: "Add to your library" }),
+          el("h1", { className: "card-title", text: reimport ? "Reimport entry" : "Add to your library" }),
           el("p", {
             className: "card-meta",
-            text: "Paste a URL from any source musiclib-rs understands, pick a fetch-options file from your config directory (and which entry point in it to start from, if it defines more than one), and it runs through the same pipeline as the import CLI. Preview shows what those options would take; Add as root keeps the URL in the library update.",
+            text: reimport
+              ? "Choose the fetch options for this import. Preview shows which items those options will fetch."
+              : "Paste a URL from any source musiclib-rs understands, pick a fetch-options file from your config directory (and which entry point in it to start from, if it defines more than one), and it runs through the same pipeline as the import CLI. Preview shows what those options would take; Add as root keeps the URL in the library update.",
           }),
           el("div", { className: "import-form" }, [
             urlInput,
@@ -5313,7 +5366,7 @@
             entryPointSelect,
             submitBtn,
             previewBtn,
-            addRootBtn,
+            reimport ? null : addRootBtn,
           ]),
           submitError ? el("p", { className: "rail-foot-error", text: submitError }) : null,
           renderPreview(),
@@ -5740,18 +5793,23 @@
 
     async function submit() {
       const query = inputValue.trim();
-      if (!query) return;
-      inputValue = "";
+      if (!query || submitting || entryPointsLoading) return;
+      submitting = true;
       submitError = null;
+      render();
       try {
-        await postJson("/api/ingest", {
-          query,
-          fetch_options: { file: selectedFile, entry_point: selectedEntryPoint || "main" },
-        });
+        await postJson("/api/ingest", { query, fetch_options: fetchOptions() });
+        if (inputValue.trim() === query) {
+          inputValue = "";
+          preview = null;
+          reimport = false;
+        }
       } catch (e) {
         submitError = e.message;
+      } finally {
+        submitting = false;
+        render();
       }
-      render();
     }
 
     // Fetched once at startup; `render()` above already works off the
@@ -5776,20 +5834,32 @@
     // implicit entry point — skip the network round trip and just clear the
     // picker. `render()` at the end covers both branches.
     async function loadEntryPoints(fileId) {
-      if (fileId === "__shallow__") {
-        entryPoints = [];
-        selectedEntryPoint = "main";
-        render();
-        return;
-      }
+      const request = ++entryPointsRequest;
+      entryPoints = [];
+      selectedEntryPoint = "main";
+      entryPointsLoading = fileId !== "__shallow__";
+      render();
+      if (!entryPointsLoading) return;
+      let names = [];
       try {
         const data = await api(`/api/fetch-options/entry-points?file=${encodeURIComponent(fileId)}`);
-        entryPoints = Array.isArray(data.entry_points) ? data.entry_points : [];
-      } catch {
-        entryPoints = [];
-      }
+        names = Array.isArray(data.entry_points) ? data.entry_points : [];
+      } catch {}
+      if (request !== entryPointsRequest) return;
+      entryPoints = names;
+      entryPointsLoading = false;
       selectedEntryPoint = entryPoints.includes("main") ? "main" : entryPoints[0] || "main";
       render();
+    }
+
+    function openForEntry(url, mode) {
+      inputValue = url;
+      reimport = mode === "reimport";
+      preview = null;
+      submitError = null;
+      render();
+      goToMode("import");
+      viewEl.querySelector(".import-select")?.focus();
     }
 
     function init() {
@@ -5798,7 +5868,7 @@
       loadRoots();
     }
 
-    return { render: init };
+    return { render: init, openForEntry };
   })();
 
   // ---------- shuffle mix: familiar vs new ----------
@@ -8504,6 +8574,33 @@
       return Number.isFinite(v) ? v : fallback;
     }
 
+    // NRS's visual kinds (DAH_standards `VisualType.factor`, as nrs-app's
+    // `visualKinds`): [visual_kind, label, songs]. The ones a song's visual
+    // usually is come first; the rest sit behind "More".
+    const VISUAL_KINDS = [
+      ["0.8", "Animated MV", true],
+      ["0.5", "Semi-animated MV", true],
+      ["0.3", "Static MV", true],
+      ["1.0", "Anime / RPG 3D game", false],
+      ["0.7", "Anime PV / animated gacha art", false],
+      ["0.6", "Gacha card art", false],
+      ["0.25", "Album art / promo art", false],
+    ];
+    // A track's profile slot default (nrs-app `checks.rs` TRACK).
+    const TRACK_VISUAL_KIND = 0.8;
+
+    /// The option string for factor `v` (stored params may say `1` or
+    /// `"1.0"`); an unknown factor is kept as it is.
+    function visualKindValue(v) {
+      const known = VISUAL_KINDS.find(([value]) => Math.abs(Number(value) - v) < 1e-6);
+      return known ? known[0] : String(v);
+    }
+
+    /// nrs-app's `visualScore`: inputs are 0–1 factors.
+    function visualScore(kind, base, unique) {
+      return ((base * (unique + 2)) / 3) * kind * 2;
+    }
+
     function scoreLine(entry) {
       const s = entry?.score;
       if (!s || s.value == null) return "Not scored yet";
@@ -8530,6 +8627,13 @@
         ],
         visualBase: Math.round(numParam(visual, "base", 0.5) * 100),
         visualUnique: Math.round(numParam(visual, "unique", 0.5) * 100),
+        visualKind: visualKindValue(numParam(visual, "visual_kind", TRACK_VISUAL_KIND)),
+        // Shown without an MV once the track has a visual, or once asked for.
+        visualSet: !!visual,
+        visualOpen: false,
+        visualCleared: false,
+        // The kinds behind "More" are listed.
+        visualMore: false,
         visualDirty: false,
         albums: {},
       };
@@ -8642,29 +8746,116 @@
       }
       nodes.push(section("Response", responseNodes));
 
-      // The MV, graded as the track's visual.
-      if (data.nrs.videos?.length) {
-        const v = data.nrs.videos[0];
-        nodes.push(
-          section("MV", [
-            el("img", { className: "np-media", src: `https://i.ytimg.com/vi/${v.youtube}/hqdefault.jpg`, alt: v.label || "", loading: "lazy" }),
-            slider("Base", d.visualBase, (x) => {
-              d.visualBase = x;
+      // The track's visual: its MV when NRS has one, graded with a kind.
+      const video = data.nrs.videos?.[0];
+      const visual = impactOf(entry, "visual");
+      const removableVisualId = visual && !visual.shared ? visual.id : null;
+      const visualBox = el("div");
+      const drawVisual = () => {
+        if (d.visualCleared) {
+          const undo = el("button", { className: "ghost-btn", type: "button", text: "Undo" });
+          undo.onclick = () => {
+            d.visualCleared = false;
+            drawVisual().focus();
+          };
+          visualBox.replaceChildren(
+            el("div", { className: "np-actions" }, [
+              status(removableVisualId ? "Visual grade will be removed when you save." : "No visual"),
+              undo,
+            ])
+          );
+          return undo;
+        }
+        if (!video && !d.visualSet && !d.visualOpen) {
+          const add = el("button", { className: "ghost-btn", type: "button", text: "+ Grade a visual" });
+          add.onclick = () => {
+            d.visualOpen = true;
+            drawVisual();
+          };
+          visualBox.replaceChildren(add);
+          return;
+        }
+        const scoreOut = el("p", { className: "np-sub np-visual-score" });
+        const drawScore = () => {
+          const v = visualScore(Number(d.visualKind), d.visualBase / 100, d.visualUnique / 100);
+          scoreOut.textContent = `Visual ${v.toFixed(2)}${d.visualDirty ? " · unsaved" : d.visualSet ? "" : " · not graded yet"}`;
+        };
+        const current = VISUAL_KINDS.find(([value]) => value === d.visualKind);
+        // An uncommon kind already picked keeps the full list open.
+        const more = d.visualMore || !current?.[2];
+        const kindButton = ([value, label]) =>
+          el("button", {
+            type: "button",
+            title: `${label} (×${value})`,
+            "aria-pressed": value === d.visualKind,
+            onclick: () => {
+              d.visualKind = value;
               d.visualDirty = true;
-            }).row,
-            slider("Unique", d.visualUnique, (x) => {
-              d.visualUnique = x;
-              d.visualDirty = true;
-            }).row,
-          ])
-        );
-      }
+              drawVisual();
+            },
+          }, [el("span", { text: label }), el("small", { text: value })]);
+        const kinds = el("div", { className: "np-kinds", role: "group", "aria-label": "Visual kind" }, [
+          ...VISUAL_KINDS.filter(([, , common]) => common || more).map(kindButton),
+        ]);
+        if (current?.[2]) {
+          kinds.appendChild(
+            el("button", {
+              type: "button",
+              className: "np-kinds-more",
+              text: more ? "Fewer ▴" : "More ▾",
+              title: more ? "Only the kinds songs usually have" : "Kinds songs rarely have: anime, gacha art, album art…",
+              onclick: () => {
+                d.visualMore = !more;
+                drawVisual();
+              },
+            })
+          );
+        }
+        const visualSlider = (label, key) =>
+          slider(label, d[key], (x) => {
+            d[key] = x;
+            d.visualDirty = true;
+            drawScore();
+          }).row;
+        drawScore();
+        visualBox.replaceChildren(kinds, visualSlider("Base", "visualBase"), visualSlider("Unique", "visualUnique"), scoreOut);
+        if (removableVisualId || !d.visualSet) {
+          const clear = el("button", {
+            className: "ghost-btn",
+            type: "button",
+            text: removableVisualId ? "Remove visual grade" : "× No visual",
+          });
+          clear.onclick = () => {
+            d.visualCleared = true;
+            drawVisual().focus();
+          };
+          visualBox.appendChild(el("div", { className: "np-actions" }, [clear]));
+          return clear;
+        }
+      };
+      drawVisual();
+      nodes.push(
+        section(video ? "MV" : "Visual", [
+          video
+            ? el("img", { className: "np-media", src: `https://i.ytimg.com/vi/${video.youtube}/hqdefault.jpg`, alt: video.label || "", loading: "lazy" })
+            : null,
+          visualBox,
+        ])
+      );
 
       const save = actionButton("Save score", async () => {
         const set = [];
         const add = [];
         if (d.musicDirty) set.push({ kind: "music", music_base: (d.music / 100).toFixed(2) });
-        if (d.visualDirty) set.push({ kind: "visual", base: (d.visualBase / 100).toFixed(2), unique: (d.visualUnique / 100).toFixed(2) });
+        const removeVisual = d.visualCleared ? removableVisualId : null;
+        if (d.visualDirty && !d.visualCleared) {
+          set.push({
+            kind: "visual",
+            visual_kind: d.visualKind,
+            base: (d.visualBase / 100).toFixed(2),
+            unique: (d.visualUnique / 100).toFixed(2),
+          });
+        }
         if (d.response) {
           const anchors = d.anchors.filter((a) => a.id && a.weight > 0);
           if (!anchors.length) throw new Error("Pick an anchor for the response.");
@@ -8679,8 +8870,13 @@
           });
           add.push(r);
         }
-        if (!set.length && !add.length) throw new Error("Nothing changed.");
-        await postJson("/api/nrs/score", { ...(entry ? { nrs_id: entry.id } : { entry_id: target.entry_id }), set, add });
+        if (!set.length && !add.length && !removeVisual) throw new Error("Nothing changed.");
+        await postJson("/api/nrs/score", {
+          ...(entry ? { nrs_id: entry.id } : { entry_id: target.entry_id }),
+          set,
+          add,
+          ...(removeVisual ? { remove_visual: removeVisual } : {}),
+        });
         refresh();
         return "Saved.";
       });
@@ -12022,6 +12218,46 @@
     }
   }
 
+  function entryImportActions(sources) {
+    if (!sources?.length) return null;
+    let mode = null;
+    const options = el("div", { className: "root-actions", hidden: true }, sources.map((source) =>
+      el("button", {
+        className: "root-btn",
+        type: "button",
+        text: `${SOURCE_LABEL[source.source] || source.source} · ${urlPath(source.identifier)}`,
+        onclick: () => {
+          if (mode) Ingest.openForEntry(source.identifier, mode);
+        },
+      })
+    ));
+    const buttons = [
+      ["reimport", "Reimport"],
+      ["root", "Add as root"],
+    ].map(([action, text]) => el("button", {
+      className: "root-btn",
+      type: "button",
+      text,
+      "aria-expanded": sources.length > 1 ? false : null,
+      onclick: (event) => {
+        if (sources.length === 1) {
+          Ingest.openForEntry(sources[0].identifier, action);
+          return;
+        }
+        mode = mode === action ? null : action;
+        options.hidden = !mode;
+        for (const button of buttons) {
+          button.setAttribute("aria-expanded", String(!!mode && button === event.currentTarget));
+        }
+        if (mode) options.firstElementChild?.focus();
+      },
+    }));
+    return el("div", { className: "entry-import" }, [
+      el("div", { className: "root-actions" }, buttons),
+      sources.length > 1 ? options : null,
+    ]);
+  }
+
   // The entry page's sources, grouped by what they're for (listen, look up,
   // codes, other links) and sorted within each. A provider's label gets a
   // short id only when it appears more than once; codes always show their
@@ -15249,9 +15485,9 @@
         entry_id: dropped.entry_id,
         // This node's own title, not the soft-dedup-merged `dropped.title`
         // — see the same fix in the relations graph's node builder.
-        title: ownMember?.title ?? dropped.title,
+        title: ownMember?.title,
         entry_type: dropped.entry_type,
-        sources: ownMember?.sources || dropped.sources || [],
+        sources: ownMember?.sources || [],
         kind: "member",
         inSong: false,
         // No other versions: attaching it can't split anything.
@@ -16343,6 +16579,8 @@
       text: entry.entry_type === "artist" && !entry.release_date ? "" : releasedText(entry.release_date),
     });
     headingEl.appendChild(el("p", { className: "card-meta" }, [bylineEl, fromEl, dateEl]));
+    const importActions = entryImportActions(entry.root_sources);
+    if (importActions) headingEl.appendChild(importActions);
     // Every entry shows its picture beside the heading (see `cover.rs` for
     // where it comes from — a track's is usually its release's).
     detail.appendChild(
