@@ -99,7 +99,8 @@ server needs none of this.
 
 | Field | Type | Default env var | Notes |
 |---|---|---|---|
-| `user_token` | Credential? | `DISCOGS_USER_TOKEN` | Optional; raises rate limit from 60 to 240 req/min |
+| `user_token` | Credential? | `DISCOGS_USER_TOKEN` | Optional; raises rate limit from 25 to 60 req/min |
+| `base_url` | Credential? | `DISCOGS_BASE_URL` | Defaults to `https://api.discogs.com`; set for a local `lightweight-discogs` mirror |
 
 #### `soundcloud`
 

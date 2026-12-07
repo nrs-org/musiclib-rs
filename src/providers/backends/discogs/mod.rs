@@ -88,8 +88,16 @@ impl Provider {
         http_client: Arc<dyn HttpClient>,
         token: Option<String>,
     ) -> Result<Self, Error> {
+        Self::new_with_client_and_base_url(http_client, token, None)
+    }
+
+    pub fn new_with_client_and_base_url(
+        http_client: Arc<dyn HttpClient>,
+        token: Option<String>,
+        base_url: Option<String>,
+    ) -> Result<Self, Error> {
         Ok(Self {
-            client: DiscogsClient::new_with_client(http_client, token)?,
+            client: DiscogsClient::new_with_client_and_base_url(http_client, token, base_url)?,
         })
     }
 
@@ -105,7 +113,14 @@ impl TryDefault for Provider {
 
     fn try_default() -> Result<Self, Error> {
         let token = env::var("DISCOGS_USER_TOKEN").ok();
-        Self::new(token)
+        let base_url = env::var("DISCOGS_BASE_URL").ok();
+        Ok(Self {
+            client: DiscogsClient::new_with_client_and_base_url(
+                crate::http::default_http_client(),
+                token,
+                base_url,
+            )?,
+        })
     }
 }
 

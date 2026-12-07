@@ -8,6 +8,7 @@ spotify:
 
 discogs:
   user_token: { env: DISCOGS_USER_TOKEN }  # optional, raises rate limit
+  # base_url: "http://127.0.0.1:5002"       # optional, lightweight-discogs mirror
 
 soundcloud:
   server_url: { env: YTDLP_SERVER_URL }

@@ -198,11 +198,19 @@ impl Default for MusicBrainzConfig {
 pub struct DiscogsConfig {
     #[serde(default = "DiscogsConfig::default_token")]
     pub user_token: Option<Credential>,
+    /// Override the Discogs API base URL (e.g. for a self-hosted
+    /// lightweight-discogs server). Defaults to the `DISCOGS_BASE_URL` env var;
+    /// falls back to `https://api.discogs.com` when unset.
+    #[serde(default = "DiscogsConfig::default_base_url")]
+    pub base_url: Option<Credential>,
 }
 
 impl DiscogsConfig {
     fn default_token() -> Option<Credential> {
         Some(Credential::from_env("DISCOGS_USER_TOKEN"))
+    }
+    fn default_base_url() -> Option<Credential> {
+        Some(Credential::from_env("DISCOGS_BASE_URL"))
     }
 }
 
@@ -210,6 +218,7 @@ impl Default for DiscogsConfig {
     fn default() -> Self {
         Self {
             user_token: Self::default_token(),
+            base_url: Self::default_base_url(),
         }
     }
 }
@@ -408,7 +417,9 @@ pub fn build_providers_with_listings(
 
     if let Some(cfg) = &config.discogs {
         let token = cfg.user_token.as_ref().and_then(|c| c.resolve());
-        let mut provider = discogs::Provider::new_with_client(Arc::clone(&http), token)?;
+        let base_url = cfg.base_url.as_ref().and_then(|c| c.resolve());
+        let mut provider =
+            discogs::Provider::new_with_client_and_base_url(Arc::clone(&http), token, base_url)?;
         if let Some(store) = &listings {
             provider = provider.with_listings(Arc::clone(store));
         }

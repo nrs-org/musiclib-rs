@@ -85,6 +85,12 @@ schedulers:
   localhost:5000:
     max_concurrent: 8
 
+  # Self-hosted lightweight-discogs mirror (`discogs.base_url`).
+  127.0.0.1:5002:
+    max_concurrent: 8
+  localhost:5002:
+    max_concurrent: 8
+
   # yt-dlp server (YTDLP_SERVER_URL): each request is a yt-dlp extraction.
   localhost:3000:
     max_concurrent: 4
