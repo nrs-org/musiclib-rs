@@ -77,14 +77,13 @@ prefer something that links to other URLs (e.g. Discogs, MB URLs).
 The binary accepts a fetch options YAML file, which controls how **child entries**
 are fetched.
 
-We provide three sample fetch options in the `config/fetch_options` directory,
-mainly targeted to artists. `fetch_discography.yaml` recursively fetches all
-discographies of a given artist. `vtuber_fetch_discography.yaml` replaces
-fetching YouTube videos (as there can be a lot of those) by song YouTube
-playlists (best-effort matching via manual regular expressions).
-`no_fetch_discography.yaml` fetches no discography. It is important to note that
-the fetch discography rules, as defined in these files, only applies to the root
-entry to prevent infinite loops.
+The samples in `config/fetch_options/` cover standard artist discographies,
+discographies with YouTube uploads, utaite, VTubers, and single-entry fetches.
+Copy the presets you want into your Musiclib config directory’s `fetch_options/`
+folder to use them in Import and Update Roots. The picker shows each named
+preset’s optional YAML `title`. See the
+[fetch-options reference](docs/CONFIG_REFERENCE.md#fetch-options-yaml) for the
+format and preset behavior.
 
 It is advised to fetch as many children from an entry as possible to prevent an
 entry from being in an **incomplete** state. As this is impossible without

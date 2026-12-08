@@ -132,6 +132,11 @@ struct Args {
     #[cfg(feature = "nrs")]
     #[arg(long)]
     nrs_public_url: Option<String>,
+    /// Optional path to the rebalance tool's `state.sqlite` holding frozen
+    /// score anchor ladders. Read-only; defaults to `$NRS_ANCHORS_DB`.
+    #[cfg(feature = "nrs")]
+    #[arg(long)]
+    nrs_anchors_db: Option<std::path::PathBuf>,
     /// Don't publish the player session to the OS media controls (MPRIS),
     /// e.g. for a second server on the same desktop.
     #[cfg(feature = "media_controls")]
@@ -341,6 +346,13 @@ async fn main() -> anyhow::Result<()> {
         .or_else(|| std::env::var("NRS_APP_PUBLIC_URL").ok())
         .filter(|u| !u.is_empty())
         .unwrap_or_else(|| nrs_url.clone());
+    #[cfg(feature = "nrs")]
+    let nrs_anchors_db = args.nrs_anchors_db.or_else(|| {
+        std::env::var("NRS_ANCHORS_DB")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .map(std::path::PathBuf::from)
+    });
 
     // Jobs are recorded in the library DB; ones a previous run left
     // unfinished are closed as interrupted.
@@ -363,6 +375,8 @@ async fn main() -> anyhow::Result<()> {
         nrs_url,
         #[cfg(feature = "nrs")]
         nrs_public_url,
+        #[cfg(feature = "nrs")]
+        nrs_anchors_db,
         #[cfg(feature = "nrs")]
         nrs_pool: Default::default(),
         // Next to the DB, so a `--db` scratch library gets its own session.

@@ -1,4 +1,6 @@
 #[cfg(feature = "nrs")]
+use std::path::PathBuf;
+#[cfg(feature = "nrs")]
 use std::sync::Mutex;
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -59,6 +61,10 @@ pub struct AppState {
     /// hands out (`nrs_url` unless configured otherwise).
     #[cfg(feature = "nrs")]
     pub nrs_public_url: String,
+    /// Optional read-only path to the rebalance tool's `state.sqlite` holding
+    /// frozen score anchor ladders (`anchor_version`, `item`).
+    #[cfg(feature = "nrs")]
+    pub nrs_anchors_db: Option<PathBuf>,
     #[cfg(feature = "nrs")]
     pub nrs_pool: Mutex<Option<Arc<crate::nrs_pool::NrsPool>>>,
     /// The player's one playback session (queue, devices, position) — see

@@ -9,4 +9,5 @@
 # when you want an artist record without their releases.
 
 main:
+  title: Entry only
   child_rules: []

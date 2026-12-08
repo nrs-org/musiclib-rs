@@ -34,8 +34,8 @@ use serde_json::json;
 
 use crate::{
     entries::{
-        component_members, dedupe_by_edition, entry_aliases, entry_credits, entry_summaries,
-        entry_summaries_with,
+        component_members, dedupe_by_edition, entry_aliases, entry_credits, entry_role_credits,
+        entry_summaries, entry_summaries_with,
     },
     fetch_options, playback,
     respond::{self, HyperResponse, parse_query},
@@ -624,30 +624,42 @@ async fn nrs_pool_json(state: &Arc<AppState>, query: &HashMap<String, String>) -
     }
 }
 
-/// `GET /api/fetch-options/files` — the import form's file picker: every
-/// `.yaml` file the user has dropped into `<config_dir>/fetch_options/`,
-/// read fresh from disk on every call (see `fetch_options`'s module doc) —
-/// no bundled/hardcoded list, that directory is entirely user-managed.
-/// Always includes the built-in `__shallow__` choice first (not a file — see
-/// `fetch_options::shallow`) so the form still works before the user has set
-/// up any config at all.
+/// Return the file list and the visible presets, including the built-in quick preset.
 fn fetch_options_files() -> HyperResponse {
+    let available = fetch_options::list_files(&fetch_options_dir());
     let mut files = vec![
         json!({ "id": fetch_options::SHALLOW_ID, "label": "Quick (1 level deep, no config file)" }),
     ];
-    files.extend(
-        fetch_options::list_files(&fetch_options_dir())
-            .into_iter()
-            .map(|f| json!({ "id": f.id })),
+    files.extend(available.iter().map(|file| json!({ "id": file.id })));
+    let mut presets: Vec<_> = available
+        .into_iter()
+        .flat_map(|file| file.presets)
+        .collect();
+    presets.sort_by_cached_key(|preset| {
+        (
+            preset.label.to_lowercase(),
+            preset.file.clone(),
+            preset.entry_point.clone(),
+        )
+    });
+    presets.insert(
+        0,
+        fetch_options::PresetEntry {
+            file: fetch_options::SHALLOW_ID.to_owned(),
+            entry_point: fetch_options::DEFAULT_ENTRY_POINT.to_owned(),
+            label: "Quick (one level deep)".to_owned(),
+        },
     );
-    respond::json(StatusCode::OK, json!({ "files": files }))
+    respond::json(
+        StatusCode::OK,
+        json!({ "files": files, "presets": presets }),
+    )
 }
 
 /// `GET /api/fetch-options/entry-points?file=<id>` — the entry points one
 /// picked file offers, i.e. its YAML document's top-level keys (`main` and
 /// whatever other named sets it defines — see `fetch_options`'s module doc
-/// on why a file can offer more than one). The frontend only shows its own
-/// entry-point picker when this comes back with more than one name.
+/// on why a file can offer more than one). Hidden sets remain addressable.
 async fn fetch_options_entry_points(query: &HashMap<String, String>) -> HyperResponse {
     let Some(file_id) = query.get("file") else {
         return respond::error(StatusCode::BAD_REQUEST, "invalid_input", "file is required");
@@ -987,8 +999,9 @@ async fn set_display_name(state: &Arc<AppState>, id: &str, body: &[u8]) -> Hyper
     entry_details(state, id).await
 }
 
-/// `GET /api/entries/{id}/credits` — the artists the entry credits, each
-/// with the name it credits them as (`entries::entry_credits`).
+/// `GET /api/entries/{id}/credits` — the main artists the entry credits
+/// (`entries::entry_credits`), the formatted byline, and all non-main role
+/// credits (`entries::entry_role_credits`).
 async fn credits(state: &Arc<AppState>, id: &str) -> HyperResponse {
     let entry_id = match parse_entry_id(id) {
         Ok(id) => id,
@@ -997,10 +1010,11 @@ async fn credits(state: &Arc<AppState>, id: &str) -> HyperResponse {
     match tokio::try_join!(
         entry_credits(&state.db, entry_id),
         crate::playback::artist_line(&state.db, entry_id, None),
+        entry_role_credits(&state.db, entry_id),
     ) {
-        Ok((credits, artist_credit)) => respond::json(
+        Ok((credits, artist_credit, roles)) => respond::json(
             StatusCode::OK,
-            json!({ "credits": credits, "artist_credit": artist_credit }),
+            json!({ "credits": credits, "artist_credit": artist_credit, "roles": roles }),
         ),
         Err(e) => respond::error(
             StatusCode::INTERNAL_SERVER_ERROR,

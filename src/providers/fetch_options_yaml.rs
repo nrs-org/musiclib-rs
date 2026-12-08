@@ -87,6 +87,12 @@ pub struct YamlFetchDocument(pub HashMap<String, YamlEntryFetchOptions>);
 /// An inline options block.
 #[derive(Serialize, Deserialize, Default)]
 pub struct YamlEntryFetchOptions {
+    /// Display title for this named starting point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Omit a helper from the preset picker while allowing references and saved roots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub child_rules: Vec<YamlChildRule>,
 }
@@ -831,7 +837,10 @@ fn emit_options(
         })
         .collect();
 
-    YamlEntryFetchOptions { child_rules }
+    YamlEntryFetchOptions {
+        child_rules,
+        ..Default::default()
+    }
 }
 
 fn emit_fetch_ref(
@@ -1567,7 +1576,9 @@ main:
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/fetch_options");
         for name in [
             "fetch_discography.yaml",
+            "fetch_discography_with_youtube.yaml",
             "no_fetch_discography.yaml",
+            "utaite_fetch_discography.yaml",
             "vtuber_fetch_discography.yaml",
         ] {
             load_from_file(&dir.join(name))

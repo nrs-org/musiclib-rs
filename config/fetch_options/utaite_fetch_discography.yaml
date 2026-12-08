@@ -35,6 +35,7 @@
 # - Artist children are stored as leaves (no recursive discography fetch).
 
 main:
+  title: Utaite discography
   child_rules:
     - match: { entry_type: artist }
       fetch: ./no_fetch_discography.yaml::main  # artists fetched as leaves
@@ -77,6 +78,7 @@ main:
       fetch: main                               # Spotify / MusicBrainz releases: their tracklists
 
 track:
+  hidden: true
   child_rules:
     - match: always
       fetch: ./no_fetch_discography.yaml::main  # album(s), credits, original: one hop

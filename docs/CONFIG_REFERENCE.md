@@ -418,14 +418,18 @@ An entity reached under several option sets in one run (say, an album reached
 as a leaf from a track and with `main` from its artist) is processed under
 each of them, so the result doesn't depend on which path arrives first.
 
-Four ready-made files live in `config/fetch_options/`:
+The samples in `config/fetch_options/` define these presets.
 
-| File | Purpose |
-|---|---|
-| `fetch_discography.yaml` | Fetch an artist's releases and their tracks; each track also fetches its album(s), credited performers and writers, and original as leaves (`track`). Artists credited only for something else (instruments, engineering, production, artwork) are stubs |
-| `vtuber_fetch_discography.yaml` | Like above but skip YouTube videos at channel level; whitelist/blacklist playlists by title |
-| `utaite_fetch_discography.yaml` | Like `fetch_discography.yaml`, with a channel's uploads as the discography: skip playlists, and uploads that are clips, crossfades or over 8 minutes |
-| `no_fetch_discography.yaml` | Fetch the entry itself, follow nothing (its structural children become stubs) |
+| Title | File | Purpose |
+|---|---|---|
+| Artist discography | `fetch_discography.yaml` | Releases and tracks across providers, including YouTube Music albums and singles |
+| Artist discography + YouTube uploads | `fetch_discography_with_youtube.yaml` | The artist discography plus long-form YouTube uploads filtered by title and duration |
+| VTuber discography | `vtuber_fetch_discography.yaml` | Releases and selected music playlists from a channel |
+| Utaite discography | `utaite_fetch_discography.yaml` | Releases plus filtered channel uploads, skipping YouTube playlists |
+| Entry only | `no_fetch_discography.yaml` | Fetch the entry itself and record structural children as stubs |
+
+Copy the sample files into `<config_dir>/fetch_options/` for the player. Keep
+any files they reference alongside them.
 
 A YouTube channel's discography lists its playlists and its long-form uploads
 (the channel's Videos tab, playlist `UULF…`): Shorts and live-stream archives
@@ -434,12 +438,18 @@ are not listed.
 ### File structure
 
 A fetch-options file is a flat YAML map of **named option sets**. The reserved
-key `main` is the root entry point used by the importer. All other keys are
-reusable sets that rules can reference by name. Sets may reference themselves to
-enable recursive traversal.
+key `main` is the default starting point. Other named sets can also be selected
+or referenced by a rule. Sets may reference themselves for recursive traversal.
+
+Give any named set a `title` to control its label in Import and Update Roots.
+Set `hidden: true` on helper sets to omit them from the picker. Other rules and
+existing roots can still use those sets. A saved root stores the filename stem
+and set name, so you can change its display title while keeping those IDs.
+Untitled sets use the filename and, for a set other than `main`, its name.
 
 ```yaml
 main:
+  title: Artist discography
   child_rules:
     - match: { entry_type: artist }
       fetch: no_children          # reference a named set
@@ -447,6 +457,7 @@ main:
       fetch: main                 # recurse
 
 no_children:
+  hidden: true
   child_rules: []
 ```
 

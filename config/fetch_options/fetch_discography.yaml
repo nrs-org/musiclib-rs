@@ -31,8 +31,10 @@
 # Use no_fetch_discography.yaml as the options when you want the opposite.
 
 main:
+  title: Artist discography
   child_rules:
-    - match:
+    - &stub_other_artist_credits
+      match:
         all:
           - { entry_type: artist }
           - { credit_role: "." }
@@ -55,7 +57,8 @@ main:
       fetch: null                               # other channel / account contents
     - match: { appears_on: true }
       fetch: ./no_fetch_discography.yaml::main  # releases they only appear on: tracklist as stubs
-    - match:
+    - &skip_out_of_range_track
+      match:
         all:
           - { entry_type: track }
           - { not: { duration_range: { min: 60000, max: 1200000 } } }
@@ -66,30 +69,18 @@ main:
       fetch: main                               # releases / release groups: their tracklists
 
 track:
+  hidden: true
   child_rules:
-    - match:
-        all:
-          - { entry_type: artist }
-          - { credit_role: "." }
-          - not: { credit_role: "(?i)^(listed_artist|uploader|vocal|composer|lyricist|writer|arranger)$|(^|,\\s*)(lead\\s+)?(vocals|featuring|composed by|lyrics by|written-by|music by|words by|arranged by)\\b" }
-      fetch: null                               # credited, but not as a performer or writer: a stub
+    - *stub_other_artist_credits
     - match: always
       fetch: ./no_fetch_discography.yaml::main  # album(s), credits, original: one hop
 
 ytmusic_release:
+  hidden: true
   child_rules:
-    - match:
-        all:
-          - { entry_type: artist }
-          - { credit_role: "." }
-          - not: { credit_role: "(?i)^(listed_artist|uploader|vocal|composer|lyricist|writer|arranger)$|(^|,\\s*)(lead\\s+)?(vocals|featuring|composed by|lyrics by|written-by|music by|words by|arranged by)\\b" }
-      fetch: null                               # credited, but not as a performer or writer: a stub
+    - *stub_other_artist_credits
     - match: { entry_type: artist }
       fetch: ./no_fetch_discography.yaml::main  # artists fetched as leaves
-    - match:
-        all:
-          - { entry_type: track }
-          - { not: { duration_range: { min: 60000, max: 1200000 } } }
-      fetch: null                               # same track filter as `main`
+    - *skip_out_of_range_track
     - match: { entry_type: track }
       fetch: track

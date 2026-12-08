@@ -7,6 +7,11 @@
 //! `503 nrs_unavailable` (the drawer then hides its NRS parts).
 //!
 //! - `GET /api/nrs/status`: whether the NRS app answers.
+//! - `GET /api/nrs/anchors`: latest frozen score-anchor ladder per lane from
+//!   `--nrs-anchors-db` / `$NRS_ANCHORS_DB` (read-only SQLite).
+//! - `GET /api/nrs/neighbors/{entry_id}`: NRS music-graded tracks annotated
+//!   with affinity to `entry_id` (same artist, album, credits, playlist,
+//!   collaborators, NRS relations) for calibrating the quick-rate slider.
 //! - `GET /api/nrs/now/{entry_id}[?release=]`: for the playing edition,
 //!   the edition NRS ranks (`EditionProjection::rank_target`), its NRS
 //!   entry, score, impacts and profile, its albums (and `release`, the one
@@ -100,6 +105,13 @@ pub async fn route(
     let rest = &path["/api/nrs".len()..];
     let result = match (method, rest) {
         (&Method::GET, "/status") => Ok(status(state).await),
+        (&Method::GET, "/anchors") => Ok(anchors(state).await),
+        (&Method::GET, p) if p.starts_with("/neighbors/") => {
+            match p["/neighbors/".len()..].parse::<i64>() {
+                Ok(id) => neighbors(state, id).await,
+                Err(_) => Err(BridgeError::BadRequest("entry id must be numeric".into())),
+            }
+        }
         (&Method::GET, p) if p.starts_with("/now/") => match p["/now/".len()..].parse::<i64>() {
             Ok(id) => {
                 let release = parse_query(query)
@@ -228,6 +240,693 @@ async fn status(state: &Arc<AppState>) -> Value {
         Ok(_) => json!({ "available": true, "nrs_url": state.nrs_url }),
         Err(e) => json!({ "available": false, "nrs_url": state.nrs_url, "error": e.to_string() }),
     }
+}
+
+#[derive(Deserialize)]
+struct AnchorSlot {
+    impact: Option<String>,
+    value: f64,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+async fn anchors(state: &Arc<AppState>) -> Value {
+    let Some(path) = state.nrs_anchors_db.clone() else {
+        return json!({ "available": false, "lanes": {} });
+    };
+    if !path.is_file() {
+        return json!({ "available": false, "lanes": {} });
+    }
+    match tokio::task::spawn_blocking(move || load_anchors_from_db(&path)).await {
+        Ok(Ok(lanes)) => json!({ "available": true, "lanes": lanes }),
+        Ok(Err(e)) => {
+            warn!("reading NRS anchors DB failed: {e:#}");
+            json!({ "available": false, "error": format!("{e:#}"), "lanes": {} })
+        }
+        Err(e) => {
+            warn!("NRS anchors DB task panicked: {e}");
+            json!({ "available": false, "error": e.to_string(), "lanes": {} })
+        }
+    }
+}
+
+/// Reads the latest frozen `anchor_version` per lane from the rebalance tool's
+/// `state.sqlite`, resolving each impact ID against its `item` table for the
+/// NRS entry ID and title.
+fn load_anchors_from_db(path: &std::path::Path) -> anyhow::Result<BTreeMap<String, Value>> {
+    use rusqlite::{Connection, OpenFlags, OptionalExtension};
+
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("opening anchors DB {}", path.display()))?;
+    conn.busy_timeout(Duration::from_millis(500))?;
+
+    let mut lane_stmt = conn.prepare(
+        "SELECT v.id, v.lane, v.created, v.entries, v.note
+         FROM anchor_version v
+         INNER JOIN (
+             SELECT lane, MAX(id) AS max_id
+             FROM anchor_version
+             GROUP BY lane
+         ) latest ON v.lane = latest.lane AND v.id = latest.max_id
+         ORDER BY v.lane",
+    )?;
+    let mut item_stmt = conn.prepare("SELECT data FROM item WHERE impact = ?1")?;
+
+    let rows = lane_stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+        ))
+    })?;
+
+    let mut lanes = BTreeMap::new();
+    for row in rows {
+        let (version, lane, created, entries_json, note) = row?;
+        let slots: Vec<AnchorSlot> = serde_json::from_str(&entries_json)
+            .with_context(|| format!("parsing anchor_version {version} ({lane})"))?;
+        let mut resolved: Vec<(f64, Value)> = Vec::new();
+        for slot in slots {
+            if !slot.confirmed {
+                continue;
+            }
+            let Some(impact_id) = slot.impact else {
+                continue;
+            };
+            let item_json: Option<String> =
+                item_stmt.query_row([&impact_id], |r| r.get(0)).optional()?;
+            let item: Value = item_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or(Value::Null);
+            let entry_id = item["entry"].as_str().map(str::to_owned);
+            let title = item["title"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| impact_id.clone());
+            resolved.push((
+                slot.value,
+                json!({
+                    "value": slot.value,
+                    "impact_id": impact_id,
+                    "entry_id": entry_id,
+                    "title": title,
+                    "note": slot.note,
+                }),
+            ));
+        }
+        resolved.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        lanes.insert(
+            lane,
+            json!({
+                "version": version,
+                "created": created,
+                "note": note,
+                "entries": resolved.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+            }),
+        );
+    }
+    Ok(lanes)
+}
+
+// ---- music neighbors ----
+
+#[derive(Deserialize)]
+struct NrsMusicGrade {
+    entry: String,
+    title: String,
+    #[allow(dead_code)]
+    impact: String,
+    music_base: f64,
+    #[serde(default)]
+    shared: Option<String>,
+}
+
+#[derive(Default)]
+struct TrackAffinity {
+    score: u32,
+    best_weight: u32,
+    primary: String,
+    reasons: Vec<String>,
+}
+
+impl TrackAffinity {
+    fn add(&mut self, weight: u32, reason: String) {
+        if self.reasons.iter().any(|r| r == &reason) {
+            return;
+        }
+        self.score = self.score.saturating_add(weight);
+        if weight > self.best_weight || self.primary.is_empty() {
+            self.best_weight = weight;
+            self.primary = reason.clone();
+        }
+        self.reasons.push(reason);
+    }
+}
+
+fn format_role_reason(role: &str, artist: &str) -> String {
+    let r = role.trim();
+    if r.is_empty()
+        || r.eq_ignore_ascii_case("listed_artist")
+        || r.eq_ignore_ascii_case("uploader")
+        || r.eq_ignore_ascii_case("artist")
+    {
+        return artist.to_owned();
+    }
+    let mut chars = r.chars();
+    let label = match chars.next() {
+        Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str().replace('_', " ")),
+        None => String::new(),
+    };
+    format!("{label}: {artist}")
+}
+
+fn is_generic_artist(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    lower.is_empty() || lower == "various artists" || lower == "[unknown]"
+}
+
+fn credit_role_weight(role: &str) -> u32 {
+    match role.trim().to_ascii_lowercase().as_str() {
+        "composer" | "lyricist" | "vocal" | "vocals" | "arranger" | "producer" | "writer"
+        | "written-by" => 4,
+        _ => 2,
+    }
+}
+
+/// Resolves a display name for each canonical entry id: user override in
+/// `entry_display_name` first, else a primary alias on any member's source,
+/// else the first alias found.
+async fn resolve_component_names(
+    db: &musiclib_rs::musicdb::MusicDb,
+    canon_ids: &[i64],
+    identity: &SoftIdentityProjection,
+) -> HashMap<i64, String> {
+    if canon_ids.is_empty() {
+        return HashMap::new();
+    }
+    let mut member_to_canon: HashMap<i64, i64> = HashMap::new();
+    let mut all_members: Vec<i64> = Vec::new();
+    for &c in canon_ids {
+        for m in identity_members(identity, c) {
+            if member_to_canon.insert(m, c).is_none() {
+                all_members.push(m);
+            }
+        }
+    }
+    let mut names: HashMap<i64, String> = HashMap::new();
+    if let Ok(overrides) = db.display_names(&all_members).await {
+        for (m, name) in overrides {
+            if let Some(&c) = member_to_canon.get(&m) {
+                names.entry(c).or_insert(name);
+            }
+        }
+    }
+    let missing_members: Vec<i64> = all_members
+        .iter()
+        .copied()
+        .filter(|m| {
+            member_to_canon
+                .get(m)
+                .is_some_and(|c| !names.contains_key(c))
+        })
+        .collect();
+    if missing_members.is_empty() {
+        return names;
+    }
+    let Ok(sources) = db.source_rows_by_entry_ids(&missing_members).await else {
+        return names;
+    };
+    let mut pair_to_canon: HashMap<(String, String), i64> = HashMap::new();
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for s in sources {
+        if let Some(&c) = member_to_canon.get(&s.entry_id) {
+            let p = (s.source, s.identifier);
+            if pair_to_canon.insert(p.clone(), c).is_none() {
+                pairs.push(p);
+            }
+        }
+    }
+    let Ok(aliases) = db.alias_rows_for_pairs(&pairs).await else {
+        return names;
+    };
+    let mut best: HashMap<i64, (bool, String)> = HashMap::new();
+    for a in aliases {
+        let Some(&c) = pair_to_canon.get(&(a.source, a.identifier)) else {
+            continue;
+        };
+        if names.contains_key(&c) || a.name.trim().is_empty() {
+            continue;
+        }
+        match best.get(&c) {
+            Some((true, _)) => {}
+            Some((false, _)) if !a.primary_alias => {}
+            _ => {
+                best.insert(c, (a.primary_alias, a.name));
+            }
+        }
+    }
+    for (c, (_, name)) in best {
+        names.entry(c).or_insert(name);
+    }
+    names
+}
+
+/// Graded NRS tracks annotated with relatedness to `entry_id` (same artist,
+/// album, credits, playlist, 2-hop collaborators, related editions, and NRS
+/// relations) so the quick-rate panel can show context-aware neighbors as the
+/// slider moves.
+async fn neighbors(state: &Arc<AppState>, entry_id: i64) -> Result<Value, BridgeError> {
+    let db = &state.db;
+    let (identity, editions) = db.display_projections_around(&[entry_id]).await?;
+    let canonical = identity.component_of(entry_id).unwrap_or(entry_id);
+    let target = editions.rank_target(canonical);
+    let target_members = identity_members(&identity, target);
+    let target_members_set: HashSet<i64> = target_members.iter().copied().collect();
+
+    let pool = nrs_pool::get(state, false)
+        .await
+        .map_err(BridgeError::Nrs)?;
+    let target_nrs_ids = bound_nrs_ids(state, &pool, &target_members);
+    let target_nrs_set: HashSet<String> = target_nrs_ids.iter().cloned().collect();
+
+    let grades_path = match target_nrs_ids.first() {
+        Some(id) => format!("music-grades?for={}", urlencoding::encode(id)),
+        None => "music-grades".to_owned(),
+    };
+    let grades_val = nrs_get(state, &grades_path)
+        .await
+        .map_err(BridgeError::Nrs)?;
+    let grades: Vec<NrsMusicGrade> = serde_json::from_value(grades_val)
+        .map_err(|e| BridgeError::Nrs(anyhow!("decoding NRS music-grades: {e}")))?;
+
+    // Map graded NRS entry IDs <-> library entries (expanded across each
+    // graded track's soft-identity component for O(1) lookups below).
+    let grade_nrs_set: HashSet<&str> = grades
+        .iter()
+        .filter(|g| !target_nrs_set.contains(&g.entry))
+        .map(|g| g.entry.as_str())
+        .collect();
+    let mut nrs_to_lib: HashMap<String, i64> = HashMap::new();
+    let mut graded_lib_seeds: Vec<i64> = Vec::new();
+    for (&lib_id, bound) in &pool.bound {
+        if grade_nrs_set.contains(bound.nrs_id.as_str()) {
+            nrs_to_lib.entry(bound.nrs_id.clone()).or_insert(lib_id);
+            graded_lib_seeds.push(lib_id);
+        }
+    }
+    let mut graded_by_member: HashMap<i64, Vec<String>> = HashMap::new();
+    if !graded_lib_seeds.is_empty() {
+        let (g_id, _) = db.display_projections_around(&graded_lib_seeds).await?;
+        for (&lib_id, bound) in &pool.bound {
+            if !grade_nrs_set.contains(bound.nrs_id.as_str()) {
+                continue;
+            }
+            for member in identity_members(&g_id, lib_id) {
+                let list = graded_by_member.entry(member).or_default();
+                if !list.contains(&bound.nrs_id) {
+                    list.push(bound.nrs_id.clone());
+                }
+            }
+        }
+    }
+
+    let mut affinities: HashMap<String, TrackAffinity> = HashMap::new();
+    let mut bump_lib = |lib_id: i64, weight: u32, reason: &str| {
+        if let Some(nrs_ids) = graded_by_member.get(&lib_id) {
+            for nrs_id in nrs_ids {
+                affinities
+                    .entry(nrs_id.clone())
+                    .or_default()
+                    .add(weight, reason.to_owned());
+            }
+        }
+    };
+
+    // 1. Related editions / covers / remixes in the musiclib relation graph.
+    if let Ok(rels) = db.relation_graph_around(target).await {
+        for r in rels {
+            if !target_members_set.contains(&r.entry_a) {
+                bump_lib(r.entry_a, 10, "Related edition");
+            }
+            if !target_members_set.contains(&r.entry_b) {
+                bump_lib(r.entry_b, 10, "Related edition");
+            }
+        }
+    }
+
+    let target_sources = db.source_rows_by_entry_ids(&target_members).await?;
+    let target_pairs: Vec<(String, String)> = target_sources
+        .into_iter()
+        .map(|s| (s.source, s.identifier))
+        .collect();
+    let target_pair_set: HashSet<(String, String)> = target_pairs.iter().cloned().collect();
+
+    // 2. Direct artists & credits (main artists + composers/vocalists/arrangers/etc.),
+    //    plus 2-hop collaborators of the track's main artists.
+    let mut direct_artist_canon_set: HashSet<i64> = HashSet::new();
+    let mut main_artist_sample_tracks: Vec<(String, String)> = Vec::new();
+    if !target_pairs.is_empty() {
+        let track_contribs = db.contrib_rows_for_track_pairs(&target_pairs).await?;
+        let raw_artist_pairs: Vec<(String, String)> = track_contribs
+            .iter()
+            .map(|c| (c.artist_source.clone(), c.artist_identifier.clone()))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if !raw_artist_pairs.is_empty() {
+            let pair_to_entry: HashMap<(String, String), i64> = db
+                .source_rows_for_pairs(&raw_artist_pairs)
+                .await?
+                .into_iter()
+                .map(|s| ((s.source, s.identifier), s.entry_id))
+                .collect();
+            let artist_entry_ids: Vec<i64> = pair_to_entry.values().copied().collect();
+            if !artist_entry_ids.is_empty() {
+                let (a_id, _) = db.display_projections_around(&artist_entry_ids).await?;
+                // Per canonical artist: (is_main, role)
+                let mut artist_meta: HashMap<i64, (bool, String)> = HashMap::new();
+                for c in &track_contribs {
+                    let Some(&aid) =
+                        pair_to_entry.get(&(c.artist_source.clone(), c.artist_identifier.clone()))
+                    else {
+                        continue;
+                    };
+                    let canon = a_id.component_of(aid).unwrap_or(aid);
+                    let entry = artist_meta
+                        .entry(canon)
+                        .or_insert_with(|| (c.main_artist, c.role.clone()));
+                    if c.main_artist {
+                        entry.0 = true;
+                    }
+                }
+                let canon_ids: Vec<i64> = artist_meta.keys().copied().collect();
+                let artist_names = resolve_component_names(db, &canon_ids, &a_id).await;
+
+                // Expand each non-generic artist across its soft-identity component.
+                let mut member_to_canon: HashMap<i64, i64> = HashMap::new();
+                let mut all_artist_members: Vec<i64> = Vec::new();
+                for &canon in &canon_ids {
+                    direct_artist_canon_set.insert(canon);
+                    if artist_names
+                        .get(&canon)
+                        .is_some_and(|n| is_generic_artist(n))
+                    {
+                        continue;
+                    }
+                    for m in identity_members(&a_id, canon) {
+                        member_to_canon.insert(m, canon);
+                        all_artist_members.push(m);
+                    }
+                }
+                let expanded_artist_sources =
+                    db.source_rows_by_entry_ids(&all_artist_members).await?;
+                let mut pair_to_canon: HashMap<(String, String), i64> = HashMap::new();
+                let mut expanded_pairs: Vec<(String, String)> = Vec::new();
+                for s in expanded_artist_sources {
+                    if let Some(&canon) = member_to_canon.get(&s.entry_id) {
+                        let pair = (s.source, s.identifier);
+                        if pair_to_canon.insert(pair.clone(), canon).is_none() {
+                            expanded_pairs.push(pair);
+                        }
+                    }
+                }
+                if !expanded_pairs.is_empty() {
+                    let artist_contribs = db.contrib_rows_for_artist_pairs(&expanded_pairs).await?;
+                    let mut track_pairs_to_resolve: Vec<(String, String)> = Vec::new();
+                    let mut seen_track_pairs: HashSet<(String, String)> = HashSet::new();
+                    for c in &artist_contribs {
+                        let tp = (c.source.clone(), c.identifier.clone());
+                        if seen_track_pairs.insert(tp.clone()) {
+                            track_pairs_to_resolve.push(tp.clone());
+                            // Collect sample tracks by main artists for 2-hop collaborator lookup.
+                            if !target_pair_set.contains(&tp)
+                                && main_artist_sample_tracks.len() < 120
+                                && pair_to_canon
+                                    .get(&(c.artist_source.clone(), c.artist_identifier.clone()))
+                                    .and_then(|canon| artist_meta.get(canon))
+                                    .is_some_and(|(is_main, _)| *is_main)
+                            {
+                                main_artist_sample_tracks.push(tp);
+                            }
+                        }
+                    }
+                    let track_entry_map: HashMap<(String, String), i64> = db
+                        .source_rows_for_pairs(&track_pairs_to_resolve)
+                        .await?
+                        .into_iter()
+                        .map(|s| ((s.source, s.identifier), s.entry_id))
+                        .collect();
+                    for c in &artist_contribs {
+                        let Some(&track_entry) =
+                            track_entry_map.get(&(c.source.clone(), c.identifier.clone()))
+                        else {
+                            continue;
+                        };
+                        let Some(&canon) = pair_to_canon
+                            .get(&(c.artist_source.clone(), c.artist_identifier.clone()))
+                        else {
+                            continue;
+                        };
+                        let Some((target_is_main, target_role)) = artist_meta.get(&canon) else {
+                            continue;
+                        };
+                        let name = artist_names
+                            .get(&canon)
+                            .map(String::as_str)
+                            .unwrap_or("Same artist");
+                        if *target_is_main && c.main_artist {
+                            bump_lib(track_entry, 6, name);
+                        } else if *target_is_main {
+                            bump_lib(track_entry, 5, name);
+                        } else {
+                            let label = format_role_reason(target_role, name);
+                            bump_lib(track_entry, credit_role_weight(target_role), &label);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Same album / release (sibling tracks on any release holding target).
+    if !target_pairs.is_empty() {
+        let parents = db.child_rows_for_child_pairs(&target_pairs).await?;
+        let parent_pairs: Vec<(String, String)> = parents
+            .into_iter()
+            .map(|c| (c.parent_source, c.parent_identifier))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if !parent_pairs.is_empty() {
+            let parent_entries: Vec<i64> = db
+                .source_rows_for_pairs(&parent_pairs)
+                .await?
+                .into_iter()
+                .map(|s| s.entry_id)
+                .collect();
+            if !parent_entries.is_empty() {
+                let (p_id, _) = db.display_projections_around(&parent_entries).await?;
+                let expanded_parents: Vec<i64> = parent_entries
+                    .iter()
+                    .flat_map(|&id| identity_members(&p_id, id))
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .collect();
+                let expanded_parent_pairs: Vec<(String, String)> = db
+                    .source_rows_by_entry_ids(&expanded_parents)
+                    .await?
+                    .into_iter()
+                    .map(|s| (s.source, s.identifier))
+                    .collect();
+                let siblings = db
+                    .child_rows_for_parent_pairs(&expanded_parent_pairs)
+                    .await?;
+                let sibling_pairs: Vec<(String, String)> = siblings
+                    .into_iter()
+                    .map(|c| (c.child_source, c.child_identifier))
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .collect();
+                for s in db.source_rows_for_pairs(&sibling_pairs).await? {
+                    bump_lib(s.entry_id, 5, "Same album");
+                }
+            }
+        }
+    }
+
+    // 4. Same user playlist(s).
+    if let Ok(playlists) = db.playlists().await {
+        for pl in playlists {
+            let Ok(items) = db.playlist_items(pl.id).await else {
+                continue;
+            };
+            let contains_target = items
+                .iter()
+                .filter_map(|i| i.entry_id)
+                .any(|id| target_members_set.contains(&id));
+            if !contains_target {
+                continue;
+            }
+            let label = format!("Playlist: {}", pl.name);
+            for item in items {
+                if let Some(id) = item.entry_id {
+                    if !target_members_set.contains(&id) {
+                        bump_lib(id, 3, &label);
+                    }
+                }
+            }
+        }
+    }
+
+    // 5. 2-hop collaborators / similar artists (artists frequently credited
+    //    alongside this track's main artists).
+    if !main_artist_sample_tracks.is_empty() {
+        let co_contribs = db
+            .contrib_rows_for_track_pairs(&main_artist_sample_tracks)
+            .await?;
+        let co_pairs: Vec<(String, String)> = co_contribs
+            .iter()
+            .map(|c| (c.artist_source.clone(), c.artist_identifier.clone()))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if !co_pairs.is_empty() {
+            let co_pair_to_entry: HashMap<(String, String), i64> = db
+                .source_rows_for_pairs(&co_pairs)
+                .await?
+                .into_iter()
+                .map(|s| ((s.source, s.identifier), s.entry_id))
+                .collect();
+            let co_entry_ids: Vec<i64> = co_pair_to_entry.values().copied().collect();
+            if !co_entry_ids.is_empty() {
+                let (c_id, _) = db.display_projections_around(&co_entry_ids).await?;
+                let mut co_track_counts: HashMap<i64, HashSet<(String, String)>> = HashMap::new();
+                for c in &co_contribs {
+                    let Some(&aid) = co_pair_to_entry
+                        .get(&(c.artist_source.clone(), c.artist_identifier.clone()))
+                    else {
+                        continue;
+                    };
+                    let canon = c_id.component_of(aid).unwrap_or(aid);
+                    if direct_artist_canon_set.contains(&canon) {
+                        continue;
+                    }
+                    co_track_counts
+                        .entry(canon)
+                        .or_default()
+                        .insert((c.source.clone(), c.identifier.clone()));
+                }
+                let mut ranked_collabs: Vec<(i64, usize)> = co_track_counts
+                    .into_iter()
+                    .map(|(canon, tracks)| (canon, tracks.len()))
+                    .collect();
+                ranked_collabs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                ranked_collabs.truncate(12);
+
+                let collab_ids: Vec<i64> = ranked_collabs.iter().map(|&(id, _)| id).collect();
+                let collab_names = resolve_component_names(db, &collab_ids, &c_id).await;
+                let collab_counts: HashMap<i64, usize> = ranked_collabs.into_iter().collect();
+
+                let mut member_to_collab: HashMap<i64, i64> = HashMap::new();
+                let mut collab_members: Vec<i64> = Vec::new();
+                for &canon in &collab_ids {
+                    if collab_names
+                        .get(&canon)
+                        .is_some_and(|n| is_generic_artist(n))
+                    {
+                        continue;
+                    }
+                    for m in identity_members(&c_id, canon) {
+                        member_to_collab.insert(m, canon);
+                        collab_members.push(m);
+                    }
+                }
+                let collab_sources = db.source_rows_by_entry_ids(&collab_members).await?;
+                let mut collab_pair_to_canon: HashMap<(String, String), i64> = HashMap::new();
+                let mut collab_artist_pairs: Vec<(String, String)> = Vec::new();
+                for s in collab_sources {
+                    if let Some(&canon) = member_to_collab.get(&s.entry_id) {
+                        let pair = (s.source, s.identifier);
+                        if collab_pair_to_canon.insert(pair.clone(), canon).is_none() {
+                            collab_artist_pairs.push(pair);
+                        }
+                    }
+                }
+                if !collab_artist_pairs.is_empty() {
+                    let collab_tracks = db
+                        .contrib_rows_for_artist_pairs(&collab_artist_pairs)
+                        .await?;
+                    let c_track_pairs: Vec<(String, String)> = collab_tracks
+                        .iter()
+                        .map(|c| (c.source.clone(), c.identifier.clone()))
+                        .collect::<HashSet<_>>()
+                        .into_iter()
+                        .collect();
+                    let c_track_map: HashMap<(String, String), i64> = db
+                        .source_rows_for_pairs(&c_track_pairs)
+                        .await?
+                        .into_iter()
+                        .map(|s| ((s.source, s.identifier), s.entry_id))
+                        .collect();
+                    for c in &collab_tracks {
+                        let Some(&track_entry) =
+                            c_track_map.get(&(c.source.clone(), c.identifier.clone()))
+                        else {
+                            continue;
+                        };
+                        let Some(&canon) = collab_pair_to_canon
+                            .get(&(c.artist_source.clone(), c.artist_identifier.clone()))
+                        else {
+                            continue;
+                        };
+                        let name = collab_names
+                            .get(&canon)
+                            .map(String::as_str)
+                            .unwrap_or("Collaborator");
+                        let shared_n = collab_counts.get(&canon).copied().unwrap_or(1);
+                        let weight = if shared_n >= 3 { 3 } else { 2 };
+                        bump_lib(track_entry, weight, &format!("Collab: {name}"));
+                    }
+                }
+            }
+        }
+    }
+
+    // 6. Merge NRS-side shared relations (anime / franchise / remix) and build output.
+    let mut out = Vec::with_capacity(grades.len());
+    for g in grades {
+        if target_nrs_set.contains(&g.entry) {
+            continue;
+        }
+        let mut aff = affinities.remove(&g.entry).unwrap_or_default();
+        if let Some(shared) = g.shared {
+            let weight = if shared == "Remix" { 8 } else { 4 };
+            aff.add(weight, shared);
+        }
+        out.push(json!({
+            "nrs_id": g.entry,
+            "entry_id": nrs_to_lib.get(&g.entry).copied(),
+            "title": g.title,
+            "music_base": g.music_base,
+            "affinity": aff.score,
+            "reason": if aff.primary.is_empty() { Value::Null } else { Value::String(aff.primary) },
+            "reasons": aff.reasons,
+        }));
+    }
+
+    Ok(json!({
+        "available": true,
+        "target_nrs_id": target_nrs_ids.first(),
+        "neighbors": out,
+    }))
 }
 
 /// `/api/nrs/v1/{rest}` -> the NRS app's `/api/v1/{rest}`, status and body
@@ -1093,5 +1792,68 @@ mod tests {
             .map(|r| r["id"].as_str().unwrap())
             .collect();
         assert_eq!(dropped, vec!["r-new"]);
+    }
+
+    #[test]
+    fn loads_latest_frozen_anchor_version_and_resolves_titles() {
+        let dir =
+            std::env::temp_dir().join(format!("musiclib-anchors-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("state.sqlite");
+        let _ = std::fs::remove_file(&db_path);
+
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE item (impact TEXT PRIMARY KEY, data TEXT NOT NULL);
+                 CREATE TABLE anchor_version (
+                     id INTEGER PRIMARY KEY, lane TEXT NOT NULL,
+                     created INTEGER NOT NULL, entries TEXT NOT NULL, note TEXT NOT NULL
+                 );",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO item (impact, data) VALUES (?1, ?2)",
+                ("i1", r#"{"entry":"M-1","title":"Song One"}"#),
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO item (impact, data) VALUES (?1, ?2)",
+                ("i2", r#"{"entry":"M-2","title":"Song Two"}"#),
+            )
+            .unwrap();
+            // v1 (older, should be ignored in favour of v2)
+            conn.execute(
+                "INSERT INTO anchor_version (id, lane, created, entries, note) VALUES (1, 'music', 100, ?1, '')",
+                [r#"[{"impact":"i1","value":0.3,"confirmed":true,"note":""}]"#],
+            )
+            .unwrap();
+            // v2 (latest, out-of-order + one empty/unconfirmed slot)
+            conn.execute(
+                "INSERT INTO anchor_version (id, lane, created, entries, note) VALUES (2, 'music', 200, ?1, 'latest')",
+                [r#"[
+                    {"impact":null,"value":0.05,"confirmed":false,"note":""},
+                    {"impact":"i2","value":0.6,"confirmed":true,"note":"chorus"},
+                    {"impact":"i1","value":0.2,"confirmed":true,"note":""}
+                ]"#],
+            )
+            .unwrap();
+        }
+
+        let lanes = load_anchors_from_db(&db_path).unwrap();
+        let _ = std::fs::remove_file(&db_path);
+
+        let music = &lanes["music"];
+        assert_eq!(music["version"], 2);
+        assert_eq!(music["note"], "latest");
+        let entries = music["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["value"], 0.2);
+        assert_eq!(entries[0]["entry_id"], "M-1");
+        assert_eq!(entries[0]["title"], "Song One");
+        assert_eq!(entries[1]["value"], 0.6);
+        assert_eq!(entries[1]["impact_id"], "i2");
+        assert_eq!(entries[1]["title"], "Song Two");
+        assert_eq!(entries[1]["note"], "chorus");
     }
 }

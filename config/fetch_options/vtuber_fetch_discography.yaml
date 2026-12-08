@@ -19,6 +19,7 @@
 # - Artist children are stored as leaves (no recursive discography fetch).
 
 main:
+  title: VTuber discography
   child_rules:
     # Skip all YouTube videos at channel level — only playlists are wanted
     - match: { external_type: "youtube:video" }
@@ -131,6 +132,7 @@ main:
       fetch: main                               # non-YouTube releases: their tracklists
 
 playlist_all:
+  hidden: true
   child_rules:
     - match: { entry_type: artist }
       fetch: ./no_fetch_discography.yaml::main  # artists fetched as leaves
@@ -150,6 +152,7 @@ playlist_all:
       fetch: playlist_all
 
 track:
+  hidden: true
   child_rules:
     - match: always
       fetch: ./no_fetch_discography.yaml::main  # album(s), credits, original: one hop

@@ -329,6 +329,283 @@ pub async fn entry_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<Cr
     Ok(out)
 }
 
+/// One non-main role credit on an entry (e.g. composer, lyricist, vocals,
+/// instrument), deduplicated per `(role, artist)` across sources.
+#[derive(Serialize)]
+pub struct RoleCredit {
+    pub artist_id: i64,
+    pub name: String,
+    pub artist_name: String,
+    pub role: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attributes: Vec<String>,
+    pub sources: Vec<String>,
+}
+
+fn push_unique_ci(list: &mut Vec<String>, value: &str) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if !list
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(trimmed))
+    {
+        list.push(trimmed.to_owned());
+    }
+}
+
+fn normalize_role(raw: &str, attrs: &mut Vec<String>) -> String {
+    let trimmed = raw.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "composed by" | "music by" | "composer" => "composer".to_owned(),
+        "lyrics by" | "lyricist" => "lyricist".to_owned(),
+        "written-by" | "written by" | "writer" => "writer".to_owned(),
+        "arranged by" | "arranger" => "arranger".to_owned(),
+        "vocals" | "vocal" => "vocal".to_owned(),
+        "backing vocals" => {
+            push_unique_ci(attrs, "backing");
+            "vocal".to_owned()
+        }
+        "producer" => "producer".to_owned(),
+        "executive-producer" | "executive producer" => {
+            push_unique_ci(attrs, "executive");
+            "producer".to_owned()
+        }
+        "mixed by" | "mix" => "mix".to_owned(),
+        "recorded by" | "recording" => "recording".to_owned(),
+        "mastered by" | "mastering" => "mastering".to_owned(),
+        "engineer" => "engineer".to_owned(),
+        "programmed by" | "programming" => "programming".to_owned(),
+        "remix" | "remixer" => "remixer".to_owned(),
+        "illustration" => "illustration".to_owned(),
+        "design" => "design".to_owned(),
+        "performer" => "performer".to_owned(),
+        "featuring" => "featuring".to_owned(),
+        "instruments" | "instrument" => "instrument".to_owned(),
+        _ => trimmed.to_owned(),
+    }
+}
+
+/// Discogs stores multiple roles in a single comma-separated string with
+/// optional `[qualifier]` brackets (e.g. `"Composed By, Instruments [All Other Instruments]"`).
+fn split_discogs_roles(raw: &str) -> Vec<(String, Vec<String>)> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, ch) in raw.char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&raw[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&raw[start..]);
+
+    let mut out = Vec::new();
+    for part in parts {
+        let mut base = String::new();
+        let mut attrs = Vec::new();
+        let mut rest = part.trim();
+        while let Some(open) = rest.find('[') {
+            base.push_str(&rest[..open]);
+            let after_open = &rest[open + 1..];
+            if let Some(close) = after_open.find(']') {
+                push_unique_ci(&mut attrs, &after_open[..close]);
+                rest = &after_open[close + 1..];
+            } else {
+                base.push_str(&rest[open..]);
+                rest = "";
+                break;
+            }
+        }
+        base.push_str(rest);
+        let role = normalize_role(&base, &mut attrs);
+        if !role.is_empty() {
+            out.push((role, attrs));
+        }
+    }
+    out
+}
+
+fn role_sort_rank(role: &str) -> usize {
+    match role.to_ascii_lowercase().as_str() {
+        "composer" => 0,
+        "lyricist" => 1,
+        "writer" => 2,
+        "arranger" => 3,
+        "instrument arranger" => 4,
+        "vocal" => 5,
+        "featuring" => 6,
+        "performer" => 7,
+        "instrument" => 8,
+        "producer" => 9,
+        "programming" => 10,
+        "remixer" => 11,
+        "recording" => 12,
+        "mix" => 13,
+        "mastering" => 14,
+        "engineer" => 15,
+        "illustration" => 16,
+        "animation" => 17,
+        "artwork" => 18,
+        "design" => 19,
+        "video director" => 20,
+        _ => 100,
+    }
+}
+
+/// Non-main role credits on `entry_id`'s component (composer, lyricist,
+/// vocals, instruments, mix, etc.), deduplicated per `(role, artist)` across
+/// sources and ordered by role priority.
+pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<RoleCredit>> {
+    let members = component_members(db, entry_id).await?;
+    let sources = db.source_rows_by_entry_ids(&members).await?;
+    let mut pairs: Vec<(String, String)> = sources
+        .into_iter()
+        .map(|s| (s.source, s.identifier))
+        .collect();
+    pairs.sort();
+    pairs.dedup();
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut rows: Vec<_> = db
+        .contrib_rows_for_track_pairs(&pairs)
+        .await?
+        .into_iter()
+        .filter(|row| !row.main_artist)
+        .map(|row| {
+            let extra = row
+                .extra
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .unwrap_or(serde_json::Value::Null);
+            (row, extra)
+        })
+        .collect();
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    rows.sort_by(|(a, ax), (b, bx)| {
+        (a.source != "musicbrainz")
+            .cmp(&(b.source != "musicbrainz"))
+            .then_with(|| (&a.source, &a.identifier).cmp(&(&b.source, &b.identifier)))
+            .then_with(|| {
+                ax["index"]
+                    .as_i64()
+                    .unwrap_or(i64::MAX)
+                    .cmp(&bx["index"].as_i64().unwrap_or(i64::MAX))
+            })
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    let mut artist_pairs: Vec<(String, String)> = rows
+        .iter()
+        .map(|(c, _)| (c.artist_source.clone(), c.artist_identifier.clone()))
+        .collect();
+    artist_pairs.sort();
+    artist_pairs.dedup();
+    let artist_of_pair: HashMap<(String, String), i64> = db
+        .source_rows_for_pairs(&artist_pairs)
+        .await?
+        .into_iter()
+        .map(|s| ((s.source, s.identifier), s.entry_id))
+        .collect();
+    let candidate_ids: Vec<i64> = artist_of_pair.values().copied().collect();
+    let artist_ids: Vec<i64> = db
+        .entry_rows_by_ids(&candidate_ids)
+        .await?
+        .into_iter()
+        .filter(|e| e.entry_type == "artist")
+        .map(|e| e.id)
+        .collect();
+    let artists = entry_summaries(db, &artist_ids).await?;
+    let overrides = db.credit_display_names(&members).await?;
+
+    let mut index: HashMap<(String, i64), usize> = HashMap::new();
+    let mut out: Vec<RoleCredit> = Vec::new();
+    for (row, extra) in &rows {
+        let Some(artist) = artist_of_pair
+            .get(&(row.artist_source.clone(), row.artist_identifier.clone()))
+            .and_then(|id| artists.get(id))
+        else {
+            continue;
+        };
+        let canonical_artist_id = artist
+            .soft_linked_ids
+            .iter()
+            .copied()
+            .chain([artist.entry_id])
+            .min()
+            .unwrap_or(artist.entry_id);
+        let artist_name = artist.title.clone().unwrap_or_default();
+        let chosen = credit_name(&overrides, &members, artist);
+        let credited_name = extra["credited_name"].as_str().filter(|n| !n.is_empty());
+        let display_name = chosen.or(credited_name).unwrap_or(&artist_name).to_owned();
+
+        let expanded: Vec<(String, Vec<String>)> = if row.source == "discogs" {
+            split_discogs_roles(&row.role)
+        } else {
+            let mut attrs = Vec::new();
+            if let Some(arr) = extra["attributes"].as_array() {
+                for v in arr {
+                    if let Some(s) = v.as_str() {
+                        push_unique_ci(&mut attrs, s);
+                    }
+                }
+            }
+            let role = normalize_role(&row.role, &mut attrs);
+            if role.is_empty() {
+                Vec::new()
+            } else {
+                vec![(role, attrs)]
+            }
+        };
+
+        for (role, attrs) in expanded {
+            let key = (role.to_ascii_lowercase(), canonical_artist_id);
+            if let Some(&pos) = index.get(&key) {
+                let existing = &mut out[pos];
+                for attr in &attrs {
+                    push_unique_ci(&mut existing.attributes, attr);
+                }
+                if !existing.sources.contains(&row.source) {
+                    existing.sources.push(row.source.clone());
+                }
+            } else {
+                let pos = out.len();
+                index.insert(key, pos);
+                out.push(RoleCredit {
+                    artist_id: canonical_artist_id,
+                    name: display_name.clone(),
+                    artist_name: artist_name.clone(),
+                    role,
+                    attributes: attrs,
+                    sources: vec![row.source.clone()],
+                });
+            }
+        }
+    }
+
+    out.sort_by(|a, b| {
+        role_sort_rank(&a.role)
+            .cmp(&role_sort_rank(&b.role))
+            .then_with(|| {
+                a.role
+                    .to_ascii_lowercase()
+                    .cmp(&b.role.to_ascii_lowercase())
+            })
+    });
+    Ok(out)
+}
+
 /// Every distinct alias across `entry_id`'s soft-identity component, in
 /// `pick_title`'s order of preference: the names a user can choose between
 /// when renaming it.

@@ -13,15 +13,14 @@
 //! compute, so re-reading per request is cheap enough that caching would
 //! only buy staleness bugs for no real benefit.
 //!
-//! A `.yaml` file can define more than one usable starting point (the
-//! human-facing format is "a flat map of named option sets where `main` is
-//! the root and other keys are reusable" — see
-//! `providers::fetch_options_yaml`'s module doc), so picking a preset here is
-//! two steps: pick a *file*, then pick which of its top-level keys to start
-//! from (skipped client-side when a file only defines `main`).
+//! Each visible named option set is a preset in the player. Its optional
+//! YAML title is for display. Imports and saved roots use the file id and
+//! entry-point name, including when a set is hidden from the picker.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use serde::Serialize;
 
 use crate::providers::{
     fetch_options_yaml::{YamlFetchDocument, load_from_file_with_root},
@@ -67,6 +66,14 @@ pub struct FileEntry {
     /// `fetch_discography.yaml`) — what the client sends back as `file` in
     /// `/api/ingest`'s `fetch_options` field and an update root.
     pub id: String,
+    pub presets: Vec<PresetEntry>,
+}
+
+#[derive(Serialize)]
+pub struct PresetEntry {
+    pub file: String,
+    pub entry_point: String,
+    pub label: String,
 }
 
 /// Validates `id` is safe to turn into `dir.join(format!("{id}.yaml"))`:
@@ -93,22 +100,39 @@ fn yaml_paths_in(dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
-/// Every `.yaml` file directly under `dir` (not recursive — a file's own
-/// cross-file `::` references still resolve normally when it's actually
-/// loaded, only top-level discovery here is non-recursive). Re-scans `dir`
-/// on every call — see the module doc for why. Does not validate that each
-/// file parses; that's `entry_points`'/`resolve`'s job once a specific file
-/// is chosen, so one broken file doesn't hide every other file from the
-/// picker.
+/// Lists top-level YAML files and their visible starting points. Reading
+/// display metadata does not load cross-file references. Subdirectories can
+/// hold shared rules without adding more presets to the picker.
 pub fn list_files(dir: &Path) -> Vec<FileEntry> {
     yaml_paths_in(dir)
         .into_iter()
         .filter_map(|path| {
-            path.file_stem()
-                .and_then(|s| s.to_str())
-                .map(|stem| FileEntry {
-                    id: stem.to_string(),
+            let id = path.file_stem()?.to_str()?.to_owned();
+            let presets = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| serde_yaml_ng::from_str::<YamlFetchDocument>(&text).ok())
+                .into_iter()
+                .flat_map(|doc| doc.0)
+                .filter(|(_, options)| !options.hidden.unwrap_or_default())
+                .map(|(entry_point, options)| {
+                    let label = options
+                        .title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let label = match label {
+                        Some(title) => title.to_owned(),
+                        None if entry_point == DEFAULT_ENTRY_POINT => format!("{id}.yaml"),
+                        None => format!("{id}.yaml · {entry_point}"),
+                    };
+                    PresetEntry {
+                        file: id.clone(),
+                        entry_point,
+                        label,
+                    }
                 })
+                .collect();
+            Some(FileEntry { id, presets })
         })
         .collect()
 }
@@ -188,5 +212,70 @@ pub async fn resolve_with_hash(
             tracing::warn!("Failed to load fetch-options file {}: {e}", path.display());
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn catalog_uses_titles_and_keeps_hidden_sets_addressable() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        std::fs::write(
+            dir.join("artist.yaml"),
+            r#"
+main:
+  title: Artist discography
+  child_rules:
+    - match: always
+      fetch: track
+music_videos:
+  title: Music videos
+track:
+  title: Track details
+  hidden: true
+  child_rules:
+    - match: always
+      fetch: null
+"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("legacy.yaml"), "main: {}\nother: {}\n").unwrap();
+        std::fs::write(dir.join("invalid.yaml"), "main: [").unwrap();
+
+        let found = list_files(dir);
+        let mut labels: Vec<_> = found
+            .iter()
+            .flat_map(|file| &file.presets)
+            .map(|preset| {
+                (
+                    preset.file.as_str(),
+                    preset.entry_point.as_str(),
+                    preset.label.as_str(),
+                )
+            })
+            .collect();
+        labels.sort_unstable();
+        assert_eq!(
+            labels,
+            [
+                ("artist", "main", "Artist discography"),
+                ("artist", "music_videos", "Music videos"),
+                ("legacy", "main", "legacy.yaml"),
+                ("legacy", "other", "legacy.yaml · other"),
+            ],
+        );
+        assert_eq!(
+            entry_points(dir, "artist").await.unwrap(),
+            ["main", "music_videos", "track"],
+        );
+
+        let (pool, root_id) = resolve(dir, "artist", "main").await.unwrap();
+        let track_id = pool.get(root_id).child_rules[0].options_id.unwrap();
+        assert!(pool.get(track_id).child_rules[0].options_id.is_none());
+        let (pool, track_id) = resolve(dir, "artist", "track").await.unwrap();
+        assert_eq!(pool.get(track_id).child_rules.len(), 1);
     }
 }

@@ -657,6 +657,7 @@
 
   .import-select {
     flex: none;
+    max-width: 100%;
     border: 1px solid var(--rail);
     background: var(--paper-deep);
     color: var(--ink);
@@ -1427,6 +1428,57 @@
     font-family: var(--mono);
     font-size: 11px;
     color: var(--ink-faint);
+  }
+
+  /* ---------- role credits (composer, lyricist, vocals, etc.) ---------- */
+  .role-credits { margin-bottom: 24px; }
+
+  .role-credits[hidden] { display: none; }
+
+  .role-credit-list {
+    display: grid;
+    grid-template-columns: minmax(110px, 150px) 1fr;
+    gap: 5px 14px;
+    margin: 0;
+  }
+
+  .role-credit-role {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-soft);
+    padding-top: 2px;
+  }
+
+  .role-credit-people {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 0;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  .role-credit-person { display: inline; }
+
+  .role-credit-person:not(:last-child)::after {
+    content: ",\00a0";
+    color: var(--ink-faint);
+  }
+
+  .role-credit-attr {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-faint);
+    margin-left: 4px;
+  }
+
+  @media (max-width: 560px) {
+    .role-credit-list {
+      grid-template-columns: 1fr;
+      gap: 2px;
+    }
+    .role-credit-people { margin-bottom: 6px; }
   }
 
   .stamps {
@@ -4173,6 +4225,299 @@
 
   .np-visual-score { margin: 4px 0 0; }
 
+  /* Music score-anchor ladder and self-anchor badge. */
+  .np-anchor-badge {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    padding: 5px 8px;
+    margin: 0 0 6px;
+    border-left: 2px solid var(--verdigris);
+    background: var(--paper-deep);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--verdigris);
+  }
+
+  .np-anchor-badge.is-drift {
+    border-left-color: var(--danger);
+    color: var(--danger);
+  }
+
+  .np-anchor-badge .ghost-btn {
+    padding: 2px 7px;
+    font-size: 11px;
+  }
+
+  .np-ticks-row {
+    display: grid;
+    grid-template-columns: 74px minmax(0, 1fr) 44px;
+    gap: 0 12px;
+    margin: -2px 0 6px;
+  }
+
+  .np-ticks {
+    grid-column: 2;
+    position: relative;
+    height: 14px;
+    margin: 0 7px;
+  }
+
+  .np-tick {
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    width: 9px;
+    height: 14px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .np-tick::before {
+    content: "";
+    display: block;
+    width: 1px;
+    height: 7px;
+    margin: 1px auto 0;
+    background: var(--ink-faint);
+    transition: height 80ms, background-color 80ms;
+  }
+
+  .np-tick:hover::before {
+    width: 2px;
+    height: 12px;
+    background: var(--brass-ink);
+  }
+
+  .np-tick.is-bracket::before {
+    width: 2px;
+    height: 10px;
+    background: var(--brass);
+  }
+
+  .np-tick.is-exact::before {
+    width: 2px;
+    height: 12px;
+    background: var(--verdigris);
+  }
+
+  .np-tick.is-self::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    transform: translateX(-50%);
+    background: var(--verdigris);
+  }
+
+  .np-ladder-near {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 2px 0 0;
+  }
+
+  .np-ladder-row {
+    display: grid;
+    grid-template-columns: 12px 32px minmax(0, 1fr);
+    align-items: baseline;
+    gap: 6px;
+    width: 100%;
+    padding: 2px 5px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .np-ladder-row:hover {
+    background: var(--paper-deep);
+    color: var(--ink);
+  }
+
+  .np-ladder-row .mark,
+  .np-ladder-row .val {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-faint);
+  }
+
+  .np-ladder-row .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .np-ladder-row.is-exact {
+    background: var(--paper-deep);
+    color: var(--verdigris);
+  }
+
+  .np-ladder-row.is-exact .mark,
+  .np-ladder-row.is-exact .val {
+    color: var(--verdigris);
+  }
+
+  .np-ladder-row.is-self .name {
+    font-weight: 500;
+  }
+
+  .np-ladder-note {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-faint);
+    padding: 2px 5px;
+    margin: 0;
+  }
+
+  .np-ladder-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .np-ladder-btn {
+    border: 1px solid var(--rail);
+    background: transparent;
+    color: var(--ink-soft);
+    padding: 2px 7px;
+    font-family: var(--mono);
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .np-ladder-btn:hover { color: var(--brass-ink); }
+
+  .np-ladder-btn[aria-pressed="true"] {
+    border-color: var(--verdigris);
+    color: var(--verdigris);
+    background: var(--paper-deep);
+  }
+
+  .np-ladder-ver {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--ink-faint);
+  }
+
+  .np-ladder-all {
+    margin-top: 6px;
+    max-height: 210px;
+    overflow-y: auto;
+    border: 1px solid var(--rail);
+    padding: 2px 0;
+  }
+
+  .np-ladder-cur {
+    border-top: 1px dashed var(--brass);
+    margin: 1px 5px;
+    padding-top: 1px;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--brass-ink);
+  }
+
+  /* Context-aware graded neighbors under the Music ladder. */
+  .np-nb {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--rail);
+  }
+
+  .np-nb-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 4px;
+  }
+
+  .np-nb-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--ink-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-right: auto;
+  }
+
+  .np-nb-row {
+    display: grid;
+    grid-template-columns: 12px 32px minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 6px;
+    width: 100%;
+    padding: 2px 5px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .np-nb-row:hover {
+    background: var(--paper-deep);
+    color: var(--ink);
+  }
+
+  .np-nb-row .mark,
+  .np-nb-row .val {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-faint);
+  }
+
+  .np-nb-row .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .np-nb-row .reason {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--brass-ink);
+    background: var(--paper-deep);
+    padding: 0 5px;
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .np-nb-row.is-exact {
+    background: var(--paper-deep);
+    color: var(--verdigris);
+  }
+
+  .np-nb-row.is-exact .mark,
+  .np-nb-row.is-exact .val {
+    color: var(--verdigris);
+  }
+
+  .np-nb-row.is-exact .reason {
+    background: var(--paper-deeper);
+  }
+
+  .np-nb-all {
+    max-height: 190px;
+    overflow-y: auto;
+    border: 1px solid var(--rail);
+    padding: 2px 0;
+  }
+
   /* Album art is graded as it is: full width at its own aspect ratio,
      uncropped; unusually tall art is capped and centered instead. */
   .np-media.np-art {
@@ -5235,23 +5580,9 @@
   const Ingest = (() => {
     const viewEl = document.getElementById("view-import");
 
-    // Built-in fallback so the form works even before (or if)
-    // GET /api/fetch-options/files responds — matches the server's own
-    // always-present `__shallow__` choice (see fetch_options.rs `shallow`).
-    // `<config_dir>/fetch_options/` is otherwise entirely user-managed: no
-    // file here is bundled or assumed, the list is whatever `files` gets
-    // replaced with once the request above resolves.
-    let files = [{ id: "__shallow__", label: "Quick (1 level deep, no config file)" }];
-    let selectedFile = "__shallow__";
-    // Entry-point names the currently selected file offers (its YAML
-    // document's own top-level keys — see fetch_options.rs's module doc on
-    // why one file can define more than one). Empty for `__shallow__` (not
-    // a real file) and for any file that only defines `main` — the picker
-    // below only renders when this has more than one name.
-    let entryPoints = [];
-    let selectedEntryPoint = "main";
-    let entryPointsRequest = 0;
-    let entryPointsLoading = false;
+    const quickPreset = { file: "__shallow__", entry_point: "main", label: "Quick (one level deep)" };
+    let presets = [quickPreset];
+    let selectedPreset = quickPreset;
 
     // Job records this page hid with ×; the record itself stays in Jobs.
     const dismissed = new Set();
@@ -5261,7 +5592,7 @@
     let jobsHost = null;
     let inputValue = "";
     let reimport = false;
-    let submitting = false;
+    let submitting = null;
     let submitError = null;
 
     // Update roots (GET /api/roots): the URLs the library update walks.
@@ -5273,7 +5604,7 @@
     // The root whose Remove was clicked once (a second click removes it).
     let armedRemove = null;
     // The root whose fetch options are being edited:
-    // { id, file, entryPoint, entryPoints }.
+    // { id, preset }.
     let editing = null;
 
     function render() {
@@ -5291,60 +5622,45 @@
           if (e.key === "Enter") submit();
         },
       });
-      const fileSelect = el("select", {
-        className: "import-select",
-        title: "Which fetch-options file to use",
-        onchange: (e) => {
-          selectedFile = e.target.value;
-          loadEntryPoints(selectedFile);
-        },
+      const fetchPreset = presetSelect(selectedPreset, (preset) => {
+        selectedPreset = preset;
+        if (preview) {
+          preview = null;
+          render();
+          viewEl.querySelector(".import-form .import-select")?.focus();
+        }
       });
-      for (const f of files) {
-        fileSelect.appendChild(el("option", { value: f.id, text: f.label || `${f.id}.yaml` }));
-      }
-      fileSelect.value = selectedFile;
-
-      // Only shown once a file is picked that actually defines more than
-      // one entry point — most files just have `main`, and forcing a choice
-      // of one option every time would be pure friction.
-      let entryPointSelect = null;
-      if (entryPoints.length > 1) {
-        entryPointSelect = el(
-          "select",
-          {
-            className: "import-select",
-            title: "Which entry point in the file to start from",
-            onchange: (e) => {
-              selectedEntryPoint = e.target.value;
-            },
-          },
-          entryPoints.map((name) => el("option", { value: name, text: name }))
-        );
-        entryPointSelect.value = selectedEntryPoint;
-      }
 
       const submitBtn = el("button", {
         className: "play-cta",
         type: "button",
-        text: submitting ? "Starting…" : reimport ? "Start reimport" : "Start import",
-        disabled: submitting || entryPointsLoading,
-        onclick: submit,
+        text: submitting === "import" ? "Starting…" : reimport ? "Start reimport" : "Start import",
+        disabled: !!submitting,
+        onclick: () => submit(),
       });
       const previewBtn = el("button", {
         className: "root-btn",
         type: "button",
         text: preview?.loading ? "Previewing…" : "Preview",
         title: "Show which of this URL's playlists, releases and tracks these fetch options would take, without importing anything",
-        disabled: !!preview?.loading || entryPointsLoading,
+        disabled: !!preview?.loading,
         onclick: () => previewUrl(),
       });
       const addRootBtn = el("button", {
         className: "root-btn",
         type: "button",
-        text: "Add as root",
-        title: "Add this URL to the roots the library update walks, with these fetch options",
-        disabled: entryPointsLoading,
-        onclick: addRoot,
+        text: submitting === "root" ? "Adding…" : "Add as root",
+        title: "Add this URL to library updates",
+        disabled: !!submitting,
+        onclick: () => submit("root"),
+      });
+      const addAndImportBtn = el("button", {
+        className: "root-btn",
+        type: "button",
+        text: submitting === "root-and-import" ? "Adding and importing…" : "Add as root and import",
+        title: "Add this URL to library updates and start an import now",
+        disabled: !!submitting,
+        onclick: () => submit("root-and-import"),
       });
 
       jobsHost = el("div", { className: "import-recent-jobs" });
@@ -5358,15 +5674,15 @@
             className: "card-meta",
             text: reimport
               ? "Choose the fetch options for this import. Preview shows which items those options will fetch."
-              : "Paste a URL from any source musiclib-rs understands, pick a fetch-options file from your config directory (and which entry point in it to start from, if it defines more than one), and it runs through the same pipeline as the import CLI. Preview shows what those options would take; Add as root keeps the URL in the library update.",
+              : "Paste a URL and choose a fetch preset. Preview shows what it will fetch. Add as root includes the URL in library updates.",
           }),
           el("div", { className: "import-form" }, [
             urlInput,
-            fileSelect,
-            entryPointSelect,
+            fetchPreset,
             submitBtn,
             previewBtn,
             reimport ? null : addRootBtn,
+            reimport ? null : addAndImportBtn,
           ]),
           submitError ? el("p", { className: "rail-foot-error", text: submitError }) : null,
           renderPreview(),
@@ -5412,11 +5728,32 @@
       if (view && view.op === "update" && !["pending", "running"].includes(view.status)) loadRoots();
     });
 
-    const fetchOptions = () => ({ file: selectedFile, entry_point: selectedEntryPoint || "main" });
+    const fetchOptions = ({ file, entry_point } = selectedPreset) => ({ file, entry_point: entry_point || "main" });
+    const presetKey = (options) => JSON.stringify(fetchOptions(options));
 
-    function presetLabel(fo) {
-      const file = fo.file === "__shallow__" ? "quick" : fo.file;
-      return fo.entry_point && fo.entry_point !== "main" ? `${file}::${fo.entry_point}` : file;
+    function presetLabel(options) {
+      const match = presets.find((preset) => presetKey(preset) === presetKey(options));
+      if (match?.label) return match.label;
+      const { file, entry_point } = fetchOptions(options);
+      return entry_point === "main" ? `${file}.yaml` : `${file}.yaml · ${entry_point}`;
+    }
+
+    function presetSelect(selected, onChange) {
+      const key = presetKey(selected);
+      const options = presets.some((preset) => presetKey(preset) === key) ? presets : [...presets, selected];
+      const select = el(
+        "select",
+        {
+          className: "import-select",
+          "aria-label": "Fetch preset",
+          onchange: (e) => onChange(options[e.target.selectedIndex]),
+        },
+        options.map((preset) =>
+          el("option", { value: presetKey(preset), text: preset.label || presetLabel(preset) })
+        )
+      );
+      select.value = key;
+      return select;
     }
 
     const rootName = (r) => r.label || r.title || r.url;
@@ -5437,33 +5774,23 @@
     async function previewUrl(fetchChildren = false) {
       const url = inputValue.trim();
       if (!url) return;
-      preview = { url, loading: true };
+      const options = fetchOptions();
+      const request = { url, loading: true };
+      preview = request;
       render();
       try {
         const data = await postJson("/api/roots/preview", {
           url,
-          fetch_options: fetchOptions(),
+          fetch_options: options,
           fetch_children: fetchChildren === true,
         });
-        preview = { url, data };
+        if (preview !== request) return;
+        preview = { url, data, preset: presetLabel(options) };
       } catch (e) {
+        if (preview !== request) return;
         preview = { url, error: e.message };
       }
       render();
-    }
-
-    async function addRoot() {
-      const url = inputValue.trim();
-      if (!url) return;
-      submitError = null;
-      try {
-        await postJson("/api/roots", { url, fetch_options: fetchOptions() });
-        inputValue = "";
-        preview = null;
-      } catch (e) {
-        submitError = e.message;
-      }
-      await loadRoots();
     }
 
     // Every enabled root, or just `root` (even a disabled one).
@@ -5504,59 +5831,21 @@
       await loadRoots();
     }
 
-    async function startEditing(root) {
-      editing = { id: root.id, file: root.fetch_options.file, entryPoint: root.fetch_options.entry_point, entryPoints: [] };
-      render();
-      await loadEditEntryPoints();
-    }
-
-    async function loadEditEntryPoints() {
-      if (!editing) return;
-      const fileId = editing.file;
-      let names = [];
-      if (fileId !== "__shallow__") {
-        try {
-          const data = await api(`/api/fetch-options/entry-points?file=${encodeURIComponent(fileId)}`);
-          names = Array.isArray(data.entry_points) ? data.entry_points : [];
-        } catch {}
-      }
-      if (!editing || editing.file !== fileId) return;
-      editing.entryPoints = names;
-      if (!names.includes(editing.entryPoint)) editing.entryPoint = names.includes("main") ? "main" : names[0] || "main";
+    function startEditing(root) {
+      editing = { id: root.id, preset: root.fetch_options };
       render();
     }
 
     function renderRootEdit(root) {
-      const fileSelect = el(
-        "select",
-        {
-          className: "import-select",
-          onchange: (e) => {
-            editing.file = e.target.value;
-            loadEditEntryPoints();
-          },
-        },
-        files.map((f) => el("option", { value: f.id, text: f.label || `${f.id}.yaml` }))
-      );
-      fileSelect.value = editing.file;
-      const epSelect =
-        editing.entryPoints.length > 1
-          ? el(
-              "select",
-              { className: "import-select", onchange: (e) => (editing.entryPoint = e.target.value) },
-              editing.entryPoints.map((n) => el("option", { value: n, text: n }))
-            )
-          : null;
-      if (epSelect) epSelect.value = editing.entryPoint;
       return el("div", { className: "root-edit" }, [
-        fileSelect,
-        epSelect,
+        presetSelect(editing.preset, (preset) => {
+          editing.preset = preset;
+        }),
         el("button", {
           className: "root-btn",
           type: "button",
           text: "Save",
-          onclick: () =>
-            editRoot(root, { fetch_options: { file: editing.file, entry_point: editing.entryPoint || "main" } }),
+          onclick: () => editRoot(root, { fetch_options: fetchOptions(editing.preset) }),
         }),
         el("button", {
           className: "root-btn",
@@ -5604,13 +5893,9 @@
       const btn = (text, onclick, extra = {}) => el("button", { className: "root-btn", type: "button", text, onclick, ...extra });
       const actions = el("div", { className: "root-actions" }, [
         btn("Update", () => startUpdate(root), { title: "Update just this root now" }),
-        btn("Preview", async () => {
+        btn("Preview", () => {
           inputValue = root.url;
-          selectedFile = root.fetch_options.file;
-          await loadEntryPoints(selectedFile);
-          if (entryPoints.includes(root.fetch_options.entry_point)) {
-            selectedEntryPoint = root.fetch_options.entry_point;
-          }
+          selectedPreset = root.fetch_options;
           window.scrollTo({ top: 0, behavior: "smooth" });
           previewUrl();
         }),
@@ -5779,7 +6064,7 @@
       if (rules.length) {
         body.push(
           el("details", {}, [
-            el("summary", { text: `${plural(rules.length, "rule")} in ${presetLabel(fetchOptions())}` }),
+            el("summary", { text: `${plural(rules.length, "rule")} in ${preview.preset}` }),
             el(
               "ol",
               { className: "preview-rules" },
@@ -5791,64 +6076,58 @@
       return el("div", { className: "preview" }, body);
     }
 
-    async function submit() {
+    async function submit(action = "import") {
       const query = inputValue.trim();
-      if (!query || submitting || entryPointsLoading) return;
-      submitting = true;
+      if (!query || submitting) return;
+      const options = fetchOptions();
+      let rootAdded = false;
+      submitting = action;
       submitError = null;
       render();
       try {
-        await postJson("/api/ingest", { query, fetch_options: fetchOptions() });
+        if (action !== "import") {
+          await postJson("/api/roots", { url: query, fetch_options: options });
+          rootAdded = true;
+        }
+        if (action !== "root") {
+          await postJson("/api/ingest", { query, fetch_options: options });
+        }
         if (inputValue.trim() === query) {
           inputValue = "";
           preview = null;
           reimport = false;
         }
       } catch (e) {
-        submitError = e.message;
+        submitError = rootAdded
+          ? `Root added. The import could not start (${e.message}). Use Start import to retry.`
+          : e.message;
       } finally {
-        submitting = false;
-        render();
+        submitting = null;
+        if (rootAdded) await loadRoots();
+        else render();
       }
     }
 
-    // Fetched once at startup; `render()` above already works off the
-    // built-in `__shallow__` fallback in the meantime, so a slow or failed
-    // request just means the file picker stays down to that one option.
-    async function loadFiles() {
+    async function loadPresets() {
       try {
         const data = await api("/api/fetch-options/files");
-        if (Array.isArray(data.files) && data.files.length) {
-          files = data.files;
-          if (!files.some((f) => f.id === selectedFile)) {
-            selectedFile = files[0].id;
-          }
+        if (Array.isArray(data.presets) && data.presets.length) {
+          presets = data.presets;
+        } else if (Array.isArray(data.files)) {
+          // A running dev server may serve this HTML before its API is rebuilt.
+          const legacy = await Promise.all(data.files.filter((file) => file.id !== quickPreset.file).map(async (file) => {
+            const result = await api(`/api/fetch-options/entry-points?file=${encodeURIComponent(file.id)}`).catch(() => null);
+            return (result?.entry_points || ["main"]).map((entry_point) => ({
+              file: file.id,
+              entry_point,
+              label: entry_point === "main" ? file.label : null,
+            }));
+          }));
+          presets = [quickPreset, ...legacy.flat()];
         }
       } catch {
-        // keep the built-in fallback — the form still works.
+        // Keep the last catalog if the request fails.
       }
-      await loadEntryPoints(selectedFile);
-    }
-
-    // `__shallow__` isn't a real file, so it never has more than the one
-    // implicit entry point — skip the network round trip and just clear the
-    // picker. `render()` at the end covers both branches.
-    async function loadEntryPoints(fileId) {
-      const request = ++entryPointsRequest;
-      entryPoints = [];
-      selectedEntryPoint = "main";
-      entryPointsLoading = fileId !== "__shallow__";
-      render();
-      if (!entryPointsLoading) return;
-      let names = [];
-      try {
-        const data = await api(`/api/fetch-options/entry-points?file=${encodeURIComponent(fileId)}`);
-        names = Array.isArray(data.entry_points) ? data.entry_points : [];
-      } catch {}
-      if (request !== entryPointsRequest) return;
-      entryPoints = names;
-      entryPointsLoading = false;
-      selectedEntryPoint = entryPoints.includes("main") ? "main" : entryPoints[0] || "main";
       render();
     }
 
@@ -5864,7 +6143,7 @@
 
     function init() {
       render();
-      loadFiles();
+      loadPresets();
       loadRoots();
     }
 
@@ -8311,6 +8590,7 @@
     ];
     const NRS_TABS = new Set(["score", "relations"]);
     const TAB_KEY = "now_playing_tab";
+    const SNAP_KEY = "now_playing_music_snap";
     const RESPONSES = [
       ["", "None"],
       ["nei", "NEI"],
@@ -8319,14 +8599,32 @@
     ];
 
     let tab = "score";
+    let musicSnap = false;
     try {
       tab = localStorage.getItem(TAB_KEY) || "score";
+      musicSnap = localStorage.getItem(SNAP_KEY) === "1";
     } catch {}
+    let ladderOpen = false;
+    let shiftHeld = false;
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Shift") shiftHeld = true;
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.key === "Shift") shiftHeld = false;
+    });
+    window.addEventListener("blur", () => {
+      shiftHeld = false;
+    });
     let entryId = null;
     let releaseId = null;
     // `/api/nrs/status`: null until asked, `{ available: false, absent }`
     // when the server has no NRS extension.
     let nrs = null;
+    // `/api/nrs/anchors`: frozen score-anchor ladders from rebalance DB.
+    let scoreAnchors = null;
+    // `/api/nrs/neighbors/{entryId}` cached for the current track.
+    let neighborsState = { entryId: null, data: null, req: null };
+    let neighborMode = "nearby";
     // `/api/nrs/now/{entryId}` for the playing track, once loaded.
     let now = null;
     // That request while in flight, shared by the drawer and the bar badge
@@ -8412,6 +8710,40 @@
       return nrs;
     }
 
+    async function fetchAnchors() {
+      try {
+        const res = await fetch("/api/nrs/anchors");
+        scoreAnchors = res.ok ? await res.json() : { available: false, lanes: {} };
+      } catch {
+        scoreAnchors = { available: false, lanes: {} };
+      }
+      return scoreAnchors;
+    }
+
+    function fetchNeighbors(id) {
+      if (neighborsState.entryId === id && (neighborsState.data || neighborsState.req)) {
+        return neighborsState.req || Promise.resolve(neighborsState.data);
+      }
+      const req = api(`/api/nrs/neighbors/${id}`).then(
+        (data) => {
+          if (neighborsState.req === req) {
+            neighborsState.data = data;
+            neighborsState.req = null;
+          }
+          return data;
+        },
+        () => {
+          if (neighborsState.req === req) {
+            neighborsState.data = { available: false, neighbors: [] };
+            neighborsState.req = null;
+          }
+          return neighborsState.data;
+        }
+      );
+      neighborsState = { entryId: id, data: null, req };
+      return req;
+    }
+
     function renderTabs() {
       tabsEl.innerHTML = "";
       const shown = shownTab();
@@ -8443,10 +8775,11 @@
       drawerEl.hidden = !open;
       barBtn.setAttribute("aria-pressed", String(open));
       if (!open) return;
-      // Asked on every open, so starting NRS later brings its tabs back.
+      // Asked on every open, so starting NRS or freezing a new anchor ladder
+      // takes effect right away.
       renderTabs();
       bodyEl.replaceChildren(status("Loading…"));
-      nrsStatus().then(() => {
+      Promise.all([nrsStatus(), fetchAnchors()]).then(() => {
         renderTabs();
         load();
       });
@@ -8488,6 +8821,7 @@
     function forget() {
       now = null;
       nowRequest = null;
+      neighborsState = { entryId: null, data: null, req: null };
       renderBadge();
       if (entryId != null && !nrs?.absent) fetchNow().catch(() => {});
     }
@@ -8673,14 +9007,326 @@
         })
       );
 
-      // Music quality.
-      const music = slider("Music", d.music, (v) => {
+      // Music quality + frozen score-anchor ladder.
+      const musicLane = scoreAnchors?.lanes?.music || null;
+      const musicAnchors = musicLane?.entries || [];
+      const musicImpact = impactOf(entry, "music");
+      const selfAnchor =
+        musicAnchors.find(
+          (a) => (musicImpact?.id && a.impact_id === musicImpact.id) || (entry?.id && a.entry_id === entry.id)
+        ) || null;
+
+      const musicNodes = [];
+      if (selfAnchor && entry) {
+        const liveVal = musicImpact ? numParam(musicImpact, "music_base", NaN) : NaN;
+        const liveMatches = Number.isFinite(liveVal) && Math.abs(liveVal - selfAnchor.value) < 0.005;
+        const badge = el("div", { className: "np-anchor-badge" + (liveMatches ? "" : " is-drift") });
+        const targetStr = selfAnchor.value.toFixed(2);
+        const noteSuffix = selfAnchor.note ? ` · ${selfAnchor.note}` : "";
+        if (liveMatches) {
+          badge.append(el("span", { text: `★ Anchor ${targetStr}${noteSuffix}` }));
+        } else {
+          const liveStr = Number.isFinite(liveVal) ? liveVal.toFixed(2) : "unscored";
+          badge.append(el("span", { text: `★ Anchor ${targetStr} · live is ${liveStr}${noteSuffix}` }));
+          const fix = actionButton(`Set ${targetStr}`, async () => {
+            await postJson("/api/nrs/score", {
+              nrs_id: entry.id,
+              set: [{ kind: "music", music_base: targetStr }],
+            });
+            refresh();
+            return "Updated.";
+          });
+          badge.append(fix.btn, fix.statusEl);
+        }
+        musicNodes.push(badge);
+      }
+
+      const ladderBox = el("div");
+      const neighborsBox = el("div");
+      const music = slider("Music", d.music, (raw) => {
+        const snap = musicSnap !== shiftHeld;
+        const v = snap ? Math.round(raw / 5) * 5 : raw;
+        if (v !== raw) {
+          music.input.value = String(v);
+          music.out.textContent = `${v}%`;
+        }
         d.music = v;
         d.musicDirty = true;
+        drawLadder();
+        drawNeighbors();
+      });
+      music.input.addEventListener("pointerdown", (e) => {
+        shiftHeld = !!e.shiftKey;
       });
       if (!d.musicSet && !d.musicDirty) music.out.textContent = "—";
       musicInput = music;
-      nodes.push(section("Music", [music.row]));
+      musicNodes.push(music.row);
+
+      const setMusicValue = (pct) => {
+        d.music = pct;
+        d.musicDirty = true;
+        music.input.value = String(pct);
+        music.out.textContent = `${pct}%`;
+        drawLadder();
+        drawNeighbors();
+      };
+
+      const anchorRow = (mark, anchor, isExact) => {
+        const isSelf = anchor === selfAnchor;
+        const label = isSelf ? `${anchor.title} (this)` : anchor.title;
+        const tip = `${anchor.value.toFixed(2)} · ${anchor.title}${anchor.note ? ` — ${anchor.note}` : ""}`;
+        return el(
+          "button",
+          {
+            type: "button",
+            className: "np-ladder-row" + (isExact ? " is-exact" : "") + (isSelf ? " is-self" : ""),
+            title: tip,
+            onclick: () => setMusicValue(Math.round(anchor.value * 100)),
+          },
+          [
+            el("span", { className: "mark", text: mark }),
+            el("span", { className: "val", text: anchor.value.toFixed(2) }),
+            el("span", { className: "name", text: label }),
+          ]
+        );
+      };
+
+      function drawLadder() {
+        if (!musicAnchors.length) {
+          ladderBox.replaceChildren();
+          return;
+        }
+        const active = d.musicSet || d.musicDirty;
+        const val = d.music / 100;
+        const eq = active ? musicAnchors.find((a) => Math.abs(a.value - val) < 0.005) || null : null;
+        let lo = null;
+        let hi = null;
+        if (active) {
+          for (const a of musicAnchors) {
+            if (a.value < val - 0.0049) lo = a;
+            else if (a.value > val + 0.0049 && !hi) hi = a;
+          }
+        }
+
+        // Tick rail directly under the slider track.
+        const ticks = el("div", { className: "np-ticks", role: "group", "aria-label": "Music score anchors" });
+        for (const a of musicAnchors) {
+          const isExact = a === eq;
+          const isBracket = !eq && (a === lo || a === hi);
+          const isSelf = a === selfAnchor;
+          const btn = el("button", {
+            type: "button",
+            className:
+              "np-tick" +
+              (isExact ? " is-exact" : "") +
+              (isBracket ? " is-bracket" : "") +
+              (isSelf ? " is-self" : ""),
+            title: `${a.value.toFixed(2)} · ${a.title}${a.note ? ` — ${a.note}` : ""}`,
+            "aria-label": `Set music to ${Math.round(a.value * 100)}% (${a.title})`,
+            onclick: () => setMusicValue(Math.round(a.value * 100)),
+          });
+          btn.style.left = `${a.value * 100}%`;
+          ticks.appendChild(btn);
+        }
+        const tickRow = el("div", { className: "np-ticks-row" }, [ticks]);
+
+        // Live neighbour readout.
+        const near = el("div", { className: "np-ladder-near" });
+        if (!active) {
+          near.appendChild(
+            el("p", {
+              className: "np-ladder-note",
+              text: `Ladder v${musicLane.version} · move slider or click a tick to compare`,
+            })
+          );
+        } else {
+          if (hi) near.appendChild(anchorRow("↑", hi, false));
+          else if (!eq) near.appendChild(el("p", { className: "np-ladder-note", text: `↑ above highest anchor (${val.toFixed(2)})` }));
+          if (eq) near.appendChild(anchorRow("=", eq, true));
+          if (lo) near.appendChild(anchorRow("↓", lo, false));
+          else if (!eq) near.appendChild(el("p", { className: "np-ladder-note", text: `↓ below lowest anchor (${val.toFixed(2)})` }));
+        }
+
+        // Expand/collapse full ladder + 0.05 snap toggle.
+        const toggleAll = el("button", {
+          type: "button",
+          className: "np-ladder-btn",
+          text: ladderOpen ? "Hide anchors ▴" : `All ${musicAnchors.length} anchors ▾`,
+          "aria-pressed": ladderOpen,
+          onclick: () => {
+            ladderOpen = !ladderOpen;
+            drawLadder();
+          },
+        });
+        const snapBtn = el("button", {
+          type: "button",
+          className: "np-ladder-btn",
+          text: "Snap 0.05",
+          "aria-pressed": musicSnap,
+          title: musicSnap
+            ? "Snapping to 0.05 steps (hold Shift while dragging for 0.01)"
+            : "Free 0.01 steps (click to snap to 0.05, or hold Shift while dragging)",
+          onclick: () => {
+            musicSnap = !musicSnap;
+            try {
+              localStorage.setItem(SNAP_KEY, musicSnap ? "1" : "0");
+            } catch {}
+            drawLadder();
+          },
+        });
+        const bar = el("div", { className: "np-ladder-bar" }, [
+          toggleAll,
+          snapBtn,
+          el("span", { className: "np-ladder-ver", text: `v${musicLane.version}` }),
+        ]);
+
+        const parts = [tickRow, near, bar];
+        if (ladderOpen) {
+          const all = el("div", { className: "np-ladder-all" });
+          const desc = [...musicAnchors].reverse();
+          let placedCur = !active || !!eq;
+          const curLine = () => el("div", { className: "np-ladder-cur", text: `→ ${val.toFixed(2)} (current)` });
+          for (const a of desc) {
+            if (!placedCur && val > a.value) {
+              all.appendChild(curLine());
+              placedCur = true;
+            }
+            const isExact = a === eq;
+            all.appendChild(anchorRow(isExact ? "=" : "·", a, isExact));
+          }
+          if (!placedCur) all.appendChild(curLine());
+          parts.push(all);
+        }
+        ladderBox.replaceChildren(...parts);
+      }
+
+      const neighborRow = (mark, item, isExact) => {
+        const reasons = item.reasons?.length ? ` · ${item.reasons.join(" · ")}` : "";
+        const tip = `${item.music_base.toFixed(2)} · ${item.title}${reasons}`;
+        return el(
+          "button",
+          {
+            type: "button",
+            className: "np-nb-row" + (isExact ? " is-exact" : ""),
+            title: tip,
+            onclick: () => setMusicValue(Math.round(item.music_base * 100)),
+          },
+          [
+            el("span", { className: "mark", text: mark }),
+            el("span", { className: "val", text: item.music_base.toFixed(2) }),
+            el("span", { className: "name", text: item.title }),
+            item.reason ? el("span", { className: "reason", text: item.reason }) : el("span"),
+          ]
+        );
+      };
+
+      const nbEntryId = target.entry_id;
+      function drawNeighbors() {
+        const ready = neighborsState.entryId === nbEntryId && neighborsState.data;
+        if (!ready) {
+          neighborsBox.replaceChildren(
+            el("div", { className: "np-nb" }, [
+              el("div", { className: "np-nb-head" }, [el("span", { className: "np-nb-label", text: "Neighbors" })]),
+              el("p", { className: "np-ladder-note", text: "Loading neighbors…" }),
+            ])
+          );
+          return;
+        }
+        const all = neighborsState.data.neighbors || [];
+        if (!all.length) {
+          neighborsBox.replaceChildren();
+          return;
+        }
+        const related = all.filter((n) => n.affinity > 0);
+        const mode = neighborMode === "related" && related.length ? "related" : "nearby";
+        const active = d.musicSet || d.musicDirty;
+        const val = d.music / 100;
+
+        const head = el("div", { className: "np-nb-head" }, [
+          el("span", { className: "np-nb-label", text: "Neighbors" }),
+        ]);
+        if (related.length) {
+          head.append(
+            el("button", {
+              type: "button",
+              className: "np-ladder-btn",
+              text: "Nearby",
+              "aria-pressed": mode === "nearby",
+              onclick: () => {
+                neighborMode = "nearby";
+                drawNeighbors();
+              },
+            }),
+            el("button", {
+              type: "button",
+              className: "np-ladder-btn",
+              text: `Related (${related.length})`,
+              "aria-pressed": mode === "related",
+              onclick: () => {
+                neighborMode = "related";
+                drawNeighbors();
+              },
+            })
+          );
+        }
+
+        const body = el("div", { className: mode === "related" ? "np-nb-all" : "np-ladder-near" });
+        if (mode === "related") {
+          const sorted = [...related].sort((a, b) => b.music_base - a.music_base || b.affinity - a.affinity);
+          let placedCur = !active;
+          const curLine = () => el("div", { className: "np-ladder-cur", text: `→ ${val.toFixed(2)} (current)` });
+          for (const item of sorted) {
+            const isExact = active && Math.abs(item.music_base - val) < 0.005;
+            if (!placedCur && val > item.music_base + 0.0049) {
+              body.appendChild(curLine());
+              placedCur = true;
+            }
+            if (isExact) placedCur = true;
+            body.appendChild(neighborRow(isExact ? "=" : "·", item, isExact));
+          }
+          if (!placedCur) body.appendChild(curLine());
+        } else if (!active) {
+          if (related.length) {
+            const picks = [...related]
+              .sort((a, b) => b.affinity - a.affinity || b.music_base - a.music_base)
+              .slice(0, 4)
+              .sort((a, b) => b.music_base - a.music_base);
+            for (const item of picks) body.appendChild(neighborRow("·", item, false));
+          } else {
+            body.appendChild(el("p", { className: "np-ladder-note", text: "Move slider to see nearby graded tracks" }));
+          }
+        } else {
+          // Prefer similar artists/albums/credits within ~±0.08 of the slider.
+          const effDist = (n) => {
+            const diff = Math.abs(n.music_base - val);
+            const bonus = n.affinity > 0 ? Math.min(0.08, 0.025 * Math.log2(1 + n.affinity)) : 0;
+            return diff - bonus;
+          };
+          const rankNear = (a, b) =>
+            effDist(a) - effDist(b) || b.affinity - a.affinity || Math.abs(a.music_base - val) - Math.abs(b.music_base - val);
+
+          const above = all.filter((n) => n.music_base > val + 0.0049).sort(rankNear).slice(0, 2).sort((a, b) => b.music_base - a.music_base);
+          const exact = all
+            .filter((n) => Math.abs(n.music_base - val) <= 0.0049)
+            .sort((a, b) => b.affinity - a.affinity || a.title.localeCompare(b.title))
+            .slice(0, 2);
+          const below = all.filter((n) => n.music_base < val - 0.0049).sort(rankNear).slice(0, 2).sort((a, b) => b.music_base - a.music_base);
+
+          for (const item of above) body.appendChild(neighborRow("↑", item, false));
+          for (const item of exact) body.appendChild(neighborRow("=", item, true));
+          for (const item of below) body.appendChild(neighborRow("↓", item, false));
+        }
+
+        neighborsBox.replaceChildren(el("div", { className: "np-nb" }, [head, body]));
+      }
+
+      drawLadder();
+      drawNeighbors();
+      fetchNeighbors(nbEntryId).then(() => {
+        if (neighborsBox.isConnected) drawNeighbors();
+      });
+      musicNodes.push(ladderBox, neighborsBox);
+      nodes.push(section("Music", musicNodes));
 
       // One response.
       const responseBox = el("div");
@@ -15751,22 +16397,95 @@
     return root;
   }
 
+  const ROLE_LABELS = {
+    composer: "Composer",
+    lyricist: "Lyricist",
+    writer: "Writer",
+    arranger: "Arranger",
+    "instrument arranger": "Instrument arranger",
+    vocal: "Vocals",
+    featuring: "Featuring",
+    performer: "Performer",
+    instrument: "Instruments",
+    producer: "Producer",
+    programming: "Programming",
+    remixer: "Remixer",
+    recording: "Recording",
+    mix: "Mix",
+    mastering: "Mastering",
+    engineer: "Engineer",
+    illustration: "Illustration",
+    animation: "Animation",
+    artwork: "Artwork",
+    design: "Design",
+    "video director": "Video director",
+    misc: "Misc",
+  };
+
+  function formatRoleLabel(role) {
+    if (!role) return "";
+    return ROLE_LABELS[role.toLowerCase()] || (role.charAt(0).toUpperCase() + role.slice(1));
+  }
+
+  function fillRoleCredits(container, roles) {
+    if (!container) return;
+    container.replaceChildren();
+    if (!roles || !roles.length) {
+      container.hidden = true;
+      return;
+    }
+    const grouped = new Map();
+    for (const r of roles) {
+      const key = r.role;
+      let list = grouped.get(key);
+      if (!list) {
+        list = [];
+        grouped.set(key, list);
+      }
+      list.push(r);
+    }
+    container.appendChild(el("h2", { className: "section-label", text: "Credits" }));
+    const dl = el("dl", { className: "role-credit-list" });
+    for (const [role, items] of grouped) {
+      dl.appendChild(el("dt", { className: "role-credit-role", text: formatRoleLabel(role) }));
+      const dd = el("dd", { className: "role-credit-people" });
+      for (const item of items) {
+        const link = entryLink(item.artist_id, item.name, "credit-name");
+        const tipParts = [];
+        if (item.artist_name && item.artist_name !== item.name) tipParts.push(item.artist_name);
+        if (item.sources && item.sources.length) tipParts.push(item.sources.join(", "));
+        if (tipParts.length) link.title = tipParts.join(" · ");
+        const person = el("span", { className: "role-credit-person" }, [link]);
+        if (item.attributes && item.attributes.length) {
+          person.appendChild(el("span", { className: "role-credit-attr", text: `(${item.attributes.join(", ")})` }));
+        }
+        dd.appendChild(person);
+      }
+      dl.appendChild(dd);
+    }
+    container.appendChild(dl);
+    container.hidden = false;
+  }
+
   // The artists `entryId` credits, each a link to the artist with a rename
-  // for how this entry credits them.
-  async function loadCredits(entryId, container, byline) {
+  // for how this entry credits them, plus non-main role credits.
+  async function loadCredits(entryId, container, byline, roleContainer) {
     let data;
     try {
       data = await api(`/api/entries/${entryId}/credits`);
     } catch {
       return;
     }
-    if (activeId === entryId) fillCredits(entryId, container, data.credits, byline, data.artist_credit);
+    if (activeId === entryId) {
+      fillCredits(entryId, container, data.credits, byline, data.artist_credit, roleContainer);
+      fillRoleCredits(roleContainer, data.roles);
+    }
   }
 
   // `byline` (the card meta's "by …" span) gets the credited names as
   // links plus a toggle for `container`, the rename editors, which stay
   // closed until asked for.
-  function fillCredits(entryId, container, credits, byline, artistCredit) {
+  function fillCredits(entryId, container, credits, byline, artistCredit, roleContainer) {
     byline.replaceChildren();
     const line = artistCredit ?? credits.map((c) => ({ entry_id: c.artist_id, name: c.name }));
     if (line.length) {
@@ -15804,7 +16523,8 @@
           resetLabel: `Use “${c.credited_name || c.artist_name}”`,
           onSave: async (name) => {
             const next = await postJson(`/api/entries/${entryId}/credits/${c.artist_id}/display-name`, { name });
-            fillCredits(entryId, container, next.credits, byline, next.artist_credit);
+            fillCredits(entryId, container, next.credits, byline, next.artist_credit, roleContainer);
+            fillRoleCredits(roleContainer, next.roles);
             return null;
           },
         })
@@ -16594,10 +17314,12 @@
     detail.appendChild(dupesEl);
     loadNrsDuplicates(entryId, dupesEl);
 
+    let roleCreditsEl = null;
     if (entry.entry_type !== "artist") {
       const creditsEl = el("div", { className: "credits", hidden: true });
       detail.appendChild(creditsEl);
-      loadCredits(entryId, creditsEl, bylineEl);
+      roleCreditsEl = el("section", { className: "role-credits", hidden: true });
+      loadCredits(entryId, creditsEl, bylineEl, roleCreditsEl);
     }
 
     // A track and its instrumental (or other `EDITION_KINDS` relation, see
@@ -16650,6 +17372,7 @@
     }
 
     detail.appendChild(editionsEl);
+    if (roleCreditsEl) detail.appendChild(roleCreditsEl);
     detail.appendChild(sourcesEl);
     const unmergeEl = el("section", { className: "unmerge" });
     mountUnmerge(unmergeEl, entry);
