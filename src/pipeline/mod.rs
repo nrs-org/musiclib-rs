@@ -4,6 +4,7 @@
 
 pub mod dedup;
 pub mod embedding;
+mod embedding_gpu;
 #[cfg(feature = "ffi")]
 pub(crate) mod ffi;
 pub mod flush;

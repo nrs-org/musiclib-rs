@@ -940,6 +940,24 @@ fn register_memory(m: &mut Module) {
         Ok(Dynamic::from(buf))
     });
 
+    // ffi::i64_array([ints]) -> Buf   (packed `int64_t[]`, freed like any `buf`)
+    m.set_native_fn("i64_array", |vals: rhai::Array| -> RhaiResult {
+        let total = vals.len() * std::mem::size_of::<i64>();
+        let buf = Buf::new(total)?;
+        let out = buf.0.ptr as *mut i64;
+        for (i, d) in vals.iter().enumerate() {
+            let v = d.as_int().map_err(|_| {
+                err(format!(
+                    "ffi: i64_array expects ints, got {}",
+                    d.type_name()
+                ))
+            })?;
+            // SAFETY: `buf` has `vals.len()` i64 slots.
+            unsafe { out.add(i).write_unaligned(v) };
+        }
+        Ok(Dynamic::from(buf))
+    });
+
     // buf.ptr() -> Ptr, buf.len() -> INT
     FuncRegistration::new("ptr")
         .with_namespace(FnNamespace::Global)

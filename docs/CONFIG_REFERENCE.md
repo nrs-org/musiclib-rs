@@ -899,3 +899,27 @@ batches are processed.
 
 The `ffi` feature adds a build-time dependency on `libffi` (compiled from source
 via autotools); all other features are off by default.
+
+### Vector search
+
+Vector retrieval searches every same-type cached vector, for the current focus
+entries only. Bulk searches use the installed `libinference` Vulkan helper when
+available, with FP16 vector storage and FP32 reranking of an oversampled shortlist.
+The helper requires a build with `--features vulkan` and vector-search ABI v1.
+Older helper libraries and systems without a usable discrete GPU automatically
+use batched CPU matrix multiplication. Small searches use the CPU directly.
+
+Set `MUSICLIB_VECTOR_DEVICE=cpu` to force the CPU path, or leave it unset for
+automatic selection. Set `MUSICLIB_VECTOR_FP16=false` to use FP32 GPU storage and
+matrix multiplication. Final distances use the original FP32 vectors in both GPU
+modes; FP16 retrieval can change close candidates through rounding.
+
+The benchmark measures the complete retrieval step and records neighbors for
+accuracy comparisons:
+
+```sh
+cargo run --release --example benchmark_vector_search -- <embedding-db-copy> <query-ids.txt> <neighbors.bin>
+```
+
+Use a database copy: opening an embedding cache checks its schema. Query IDs are
+one per line.

@@ -134,6 +134,8 @@ rhai = { version = "=1.25.1", features = ["sync"] }
 strsim = "0.11"
 unicode-normalization = "0.1"
 sqlite-vec = "0.1.9"
+# Batched exact vector search; workers are managed by the caller.
+gemm = { version = "0.19", default-features = false, features = ["std"] }
 ureq = { version = "3.3.0", features = ["json"] }
 tokio-util = { version = "0.7.18", features = ["rt"] }
 
@@ -152,4 +154,14 @@ debug = "line-tables-only"
 # The bundled SQLite (rusqlite's and sqlx's `bundled`) is C built by `cc` at
 # the profile's opt-level; unoptimized, it slows every query in debug builds.
 [profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+# Keep the numerical kernels optimized in development builds too.
+[profile.dev.package.gemm]
+opt-level = 3
+
+[profile.dev.package.gemm-common]
+opt-level = 3
+
+[profile.dev.package.gemm-f32]
 opt-level = 3

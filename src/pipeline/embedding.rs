@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Once};
 
 use anyhow::Context as _;
@@ -48,16 +48,13 @@ pub struct EmbeddingCache {
     pub dim: usize,
 }
 
-/// Exact same-type nearest neighbours of every cached vector, computed once
+/// Exhaustive same-type nearest neighbours of every cached vector, computed once
 /// per run (`build`) and then looked up (`knn`).
 ///
-/// Brute force beats an approximate index at library scale: the per-type
-/// all-pairs dot products (26.5k entries, 256-d: ~50 GFLOP for tracks) run
-/// in about a second across all cores, versus ~75 s to build and query HNSW
-/// graphs over dense vectors single-threaded, and the results are exact. The
-/// work is tiled (a block of rows against a tile of columns that fits in L2)
-/// so it stays compute-bound instead of streaming every vector from memory
-/// once per row; memory is the vectors plus `k` neighbours per entry.
+/// Every candidate vector is searched. Work is batched on the GPU when the
+/// native helper is available, with an optimized, tiled CPU fallback. Only
+/// vectors, bounded query/candidate score tiles and the best `k` neighbours
+/// are retained; the full query-by-library distance matrix is never stored.
 pub struct EmbeddingKnn {
     by_type: HashMap<String, TypeKnn>,
 }
@@ -70,8 +67,8 @@ struct TypeKnn {
 }
 
 /// Rows per unit of work, and columns per cache tile.
-const KNN_ROWS: usize = 64;
-const KNN_COLS: usize = 256;
+const KNN_ROWS: usize = 128;
+const KNN_COLS: usize = 1024;
 
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     // Eight independent accumulators so the compiler can vectorise the sum.
@@ -92,10 +89,10 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// A row's nearest others so far: `(squared distance, row)`, ascending.
-type Nearest = Vec<(f32, u32)>;
+pub(super) type Nearest = Vec<(f32, u32)>;
 
 /// Insert `(d2, j)` into `best` (at most `k` long).
-fn push_nearest(best: &mut Nearest, k: usize, d2: f32, j: u32) {
+pub(super) fn push_nearest(best: &mut Nearest, k: usize, d2: f32, j: u32) {
     if best.len() == k && (d2, j) >= best[k - 1] {
         return;
     }
@@ -104,36 +101,95 @@ fn push_nearest(best: &mut Nearest, k: usize, d2: f32, j: u32) {
     best.truncate(k);
 }
 
-/// The `k` nearest other rows of every row of `flat` (`n` × `dim`).
-fn all_nearest(flat: &[f32], dim: usize, k: usize) -> Vec<Nearest> {
+/// Exhaustive same-type search. Large batches can use Vulkan; the portable
+/// CPU path computes query/candidate tiles with SIMD matrix multiplication.
+fn nearest_rows(flat: &[f32], dim: usize, k: usize, queries: &[usize]) -> Vec<Nearest> {
+    if queries.is_empty() {
+        return Vec::new();
+    }
+    if k == 0 {
+        return vec![Vec::new(); queries.len()];
+    }
+    assert!(dim > 0 && flat.len().is_multiple_of(dim));
+    let n = flat.len() / dim;
+    assert!(queries.iter().all(|&i| i < n));
+    if queries.len() >= 32 && n >= 4096 {
+        if let Some(result) = super::embedding_gpu::nearest_rows(flat, dim, k, queries) {
+            match result {
+                Ok(neighbors) => return neighbors,
+                Err(error) => warn!("GPU vector search unavailable; using CPU: {error}"),
+            }
+        }
+    }
+    nearest_rows_cpu(flat, dim, k, queries)
+}
+
+fn nearest_rows_cpu(flat: &[f32], dim: usize, k: usize, queries: &[usize]) -> Vec<Nearest> {
+    let (rows, cols) = (KNN_ROWS, KNN_COLS);
     let n = flat.len() / dim;
     let norms: Vec<f32> = flat.chunks_exact(dim).map(|v| dot(v, v)).collect();
-    let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let mut blocks: Vec<(usize, Vec<Nearest>)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads)
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |t| t.get())
+        .min(queries.len().div_ceil(rows));
+    let mut blocks = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads)
             .map(|_| {
                 let (next, norms) = (&next, &norms);
                 scope.spawn(move || {
                     let mut done = Vec::new();
+                    let mut packed = Vec::with_capacity(rows * dim);
+                    let mut scores = vec![0f32; rows * cols];
                     loop {
-                        let r0 = next.fetch_add(KNN_ROWS, std::sync::atomic::Ordering::Relaxed);
-                        if r0 >= n {
+                        let r0 = next.fetch_add(rows, std::sync::atomic::Ordering::Relaxed);
+                        if r0 >= queries.len() {
                             break;
                         }
-                        let r1 = (r0 + KNN_ROWS).min(n);
+                        let r1 = (r0 + rows).min(queries.len());
+                        packed.clear();
+                        for &i in &queries[r0..r1] {
+                            packed.extend_from_slice(&flat[i * dim..(i + 1) * dim]);
+                        }
                         let mut best = vec![Vec::with_capacity(k + 1); r1 - r0];
-                        for c0 in (0..n).step_by(KNN_COLS) {
-                            let c1 = (c0 + KNN_COLS).min(n);
-                            for i in r0..r1 {
-                                let a = &flat[i * dim..(i + 1) * dim];
+                        for c0 in (0..n).step_by(cols) {
+                            let c1 = (c0 + cols).min(n);
+                            // SAFETY: lhs is (r1-r0) x dim, rhs is the
+                            // transposed contiguous (c1-c0) x dim candidate tile,
+                            // and scores has rows*cols initialized floats. All
+                            // strides stay within these disjoint allocations;
+                            // each worker exclusively owns its output buffer.
+                            unsafe {
+                                gemm::gemm(
+                                    r1 - r0,
+                                    c1 - c0,
+                                    dim,
+                                    scores.as_mut_ptr(),
+                                    1,
+                                    cols as isize,
+                                    false,
+                                    packed.as_ptr(),
+                                    1,
+                                    dim as isize,
+                                    flat.as_ptr().add(c0 * dim),
+                                    dim as isize,
+                                    1,
+                                    0.0f32,
+                                    1.0,
+                                    false,
+                                    false,
+                                    false,
+                                    gemm::Parallelism::None,
+                                );
+                            }
+                            for (q, &i) in queries[r0..r1].iter().enumerate() {
                                 for j in c0..c1 {
-                                    if j == i {
+                                    if i == j {
                                         continue;
                                     }
-                                    let d2 = norms[i] + norms[j]
-                                        - 2.0 * dot(a, &flat[j * dim..(j + 1) * dim]);
-                                    push_nearest(&mut best[i - r0], k, d2.max(0.0), j as u32);
+                                    let d2 = (norms[i] + norms[j]
+                                        - 2.0 * scores[q * cols + j - c0])
+                                        .max(0.0);
+                                    push_nearest(&mut best[q], k, d2, j as u32);
                                 }
                             }
                         }
@@ -143,18 +199,35 @@ fn all_nearest(flat: &[f32], dim: usize, k: usize) -> Vec<Nearest> {
                 })
             })
             .collect();
-        workers
+        handles
             .into_iter()
-            .flat_map(|w| w.join().expect("KNN worker panicked"))
-            .collect()
+            .flat_map(|h| h.join().unwrap())
+            .collect::<Vec<_>>()
     });
-    blocks.sort_by_key(|(r0, _)| *r0);
-    blocks.into_iter().flat_map(|(_, b)| b).collect()
+    blocks.sort_unstable_by_key(|b| b.0);
+    blocks.into_iter().flat_map(|b| b.1).collect()
 }
-
 impl EmbeddingKnn {
     /// Compute the `k` nearest same-type neighbours of every cached vector.
     pub fn build(cache: &EmbeddingCache, k: usize) -> anyhow::Result<Self> {
+        Self::build_selected(cache, k, None)
+    }
+
+    /// Read cached vectors once and compute exact neighbours only for focus
+    /// entries. Candidates still come from the entire same-type library.
+    pub fn build_focused(
+        cache: &EmbeddingCache,
+        focus: &HashSet<i64>,
+        k: usize,
+    ) -> anyhow::Result<Self> {
+        Self::build_selected(cache, k, Some(focus))
+    }
+
+    fn build_selected(
+        cache: &EmbeddingCache,
+        k: usize,
+        focus: Option<&HashSet<i64>>,
+    ) -> anyhow::Result<Self> {
         let mut by_type = HashMap::new();
         for entry_type in KNOWN_TYPES {
             let rows = cache.all_vectors(entry_type)?;
@@ -163,8 +236,18 @@ impl EmbeddingKnn {
             }
             let started = std::time::Instant::now();
             let entry_ids: Vec<i64> = rows.iter().map(|(id, _)| *id).collect();
+            let queries: Vec<usize> = entry_ids
+                .iter()
+                .enumerate()
+                .filter(|(_, id)| focus.is_none_or(|focus| focus.contains(*id)))
+                .map(|(i, _)| i)
+                .collect();
+            if queries.is_empty() {
+                continue;
+            }
+            let query_ids: Vec<i64> = queries.iter().map(|&i| entry_ids[i]).collect();
             let flat: Vec<f32> = rows.into_iter().flat_map(|(_, v)| v).collect();
-            let neighbors = all_nearest(&flat, cache.dim, k)
+            let neighbors = nearest_rows(&flat, cache.dim, k, &queries)
                 .into_iter()
                 .map(|best| {
                     best.into_iter()
@@ -173,14 +256,15 @@ impl EmbeddingKnn {
                 })
                 .collect();
             info!(
-                "Exact {k}-NN over {} {entry_type} vector(s) in {:.2?}",
+                "Exhaustive {k}-NN for {} of {} {entry_type} vector(s) in {:.2?}",
+                query_ids.len(),
                 entry_ids.len(),
                 started.elapsed()
             );
             by_type.insert(
                 (*entry_type).to_string(),
                 TypeKnn {
-                    index_by_entry: entry_ids
+                    index_by_entry: query_ids
                         .iter()
                         .enumerate()
                         .map(|(i, &id)| (id, i))
@@ -948,6 +1032,86 @@ mod tests {
         assert_eq!(neighbors.len(), 1);
         assert_eq!(neighbors[0].0, 2);
         assert!(neighbors[0].1 < 0.02);
+    }
+
+    #[test]
+    fn focused_knn_matches_sqlite_vec_and_preserves_type_boundaries() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("embeddings.db");
+        let cache = EmbeddingCache::open(path.to_str().unwrap(), 2).unwrap();
+        for (id, vector) in [
+            (1, [1.0, 0.0]),
+            (2, [0.6, 0.8]),
+            (3, [-0.8, 0.6]),
+            (4, [0.0, -1.0]),
+        ] {
+            cache.upsert(id, "track", "track", &vector).unwrap();
+        }
+        cache.upsert(10, "artist", "artist", &[1.0, 0.0]).unwrap();
+        cache.upsert(11, "artist", "artist", &[0.0, 1.0]).unwrap();
+        let focus = HashSet::from([1, 3, 10, 999]);
+        let index = EmbeddingKnn::build_focused(&cache, &focus, 2).unwrap();
+        for (id, entry_type) in [(1, "track"), (3, "track"), (10, "artist")] {
+            let expected = cache.knn(id, 2, entry_type).unwrap();
+            let actual = index.knn(id, 2, entry_type);
+            assert_eq!(actual.len(), expected.len());
+            for ((actual_id, distance), (expected_id, expected_distance)) in
+                actual.into_iter().zip(expected)
+            {
+                assert_eq!(actual_id, expected_id);
+                assert!((distance - expected_distance).abs() < 1e-4);
+            }
+        }
+        assert!(index.knn(2, 2, "track").is_empty());
+        assert!(index.knn(999, 2, "track").is_empty());
+        assert!(index.knn(1, 2, "artist").is_empty());
+    }
+
+    #[test]
+    fn tiled_search_matches_independent_l2_across_partial_tiles() {
+        // Cross both tile boundaries and use a non-SIMD-aligned dimension.
+        let (n, dim, k) = (KNN_COLS + 17, 7, 9);
+        let flat: Vec<f32> = (0..n * dim)
+            .map(|i| (((i * 7919 + i * i * 31) % 104729) as f32 / 52364.5) - 1.0)
+            .collect();
+        let queries: Vec<usize> = (0..KNN_ROWS + 3).map(|i| (i * 7) % n).collect();
+        let actual = nearest_rows_cpu(&flat, dim, k, &queries);
+        for (&row, neighbors) in queries.iter().zip(actual) {
+            let mut expected: Vec<(f64, u32)> = (0..n)
+                .filter(|&j| j != row)
+                .map(|j| {
+                    let d = (0..dim)
+                        .map(|d| {
+                            let delta = flat[row * dim + d] as f64 - flat[j * dim + d] as f64;
+                            delta * delta
+                        })
+                        .sum();
+                    (d, j as u32)
+                })
+                .collect();
+            expected.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+            assert_eq!(neighbors.len(), k);
+            for ((distance, id), (expected_distance, expected_id)) in
+                neighbors.into_iter().zip(expected)
+            {
+                assert_eq!(id, expected_id);
+                assert!((distance as f64 - expected_distance).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn tiled_search_handles_empty_zero_k_and_duplicate_vectors() {
+        assert!(nearest_rows(&[], 3, 2, &[]).is_empty());
+        assert_eq!(
+            nearest_rows(&[1.0, 0.0], 2, 0, &[0]),
+            vec![Vec::<(f32, u32)>::new()]
+        );
+        let flat = [1.0, 0.0, 1.0, 0.0, 0.0, 1.0];
+        let neighbors = nearest_rows_cpu(&flat, 2, 10, &[0]);
+        assert_eq!(neighbors[0].iter().map(|v| v.1).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(neighbors[0][0].0, 0.0);
+        assert_eq!(neighbors[0][1].0, 2.0);
     }
 
     #[test]

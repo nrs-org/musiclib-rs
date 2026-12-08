@@ -1004,7 +1004,7 @@ fn script_entry(ctx: &ScriptCtx, e: &Arc<EntryInfo>) -> Dynamic {
 
 /// Entries per `prepare(ctx, entries)` call: large, so a script that batches
 /// model work (the learned matcher encodes all new texts at once) gets big batches.
-const PREPARE_BATCH: usize = 512;
+const PREPARE_BATCH: usize = 2048;
 
 /// Run the script's optional `prepare(ctx, entries) -> array` hook over every
 /// entry not yet prepared, in batches, and keep each entry's value for
@@ -1076,12 +1076,17 @@ fn prepare_entries(
     info!("Prepared {prepared} entries in {:.2?}", started.elapsed());
 }
 
-/// Pairs per unit of work handed to a scoring thread.
+/// Pairs per unit of work handed to a scoring thread (`decide`).
 const SCORE_CHUNK: usize = 256;
 
-/// The script's `decide` verdict for every pair, computed on all cores (Rhai
-/// is built with `sync`: one engine and AST shared, a scope per call). The
-/// verdict is pure CPU work; refinement, DB writes and CSV rows happen after.
+/// Pairs per chunk handed to `decide_batch(ctx, pairs)` when the script
+/// defines it: large enough that the ~2–5% surviving Stage-2 candidates
+/// saturate batched GPU cross-encoder inference.
+const BATCH_SCORE_CHUNK: usize = 4096;
+
+/// The script's `decide` (or `decide_batch`) verdict for every pair, computed
+/// concurrently (Rhai is built with `sync`: one engine and AST shared, a scope
+/// per call). Refinement, DB writes and CSV rows happen after.
 fn script_verdicts<T>(
     ctx: &ScriptCtx,
     pairs: &[(Arc<EntryInfo>, Arc<EntryInfo>, T)],
@@ -1090,34 +1095,66 @@ where
     T: Sync,
 {
     let started = Instant::now();
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let has_batch = ctx.ast.iter_functions().any(|f| f.name == "decide_batch");
+    let avail = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let (threads, chunk_size) = if has_batch {
+        (avail, BATCH_SCORE_CHUNK)
+    } else {
+        (avail, SCORE_CHUNK)
+    };
     let next = AtomicUsize::new(0);
+    let done_pairs = AtomicUsize::new(0);
+    let last_log = std::sync::Mutex::new(Instant::now());
+    let total_pairs = pairs.len();
     let mut chunks: Vec<(usize, Vec<anyhow::Result<Scored>>)> = run_blocking(|| {
         std::thread::scope(|scope| {
             let workers: Vec<_> = (0..threads)
                 .map(|_| {
                     let next = &next;
+                    let done_pairs = &done_pairs;
+                    let last_log = &last_log;
                     std::thread::Builder::new()
                         .name("softmatch-score".into())
                         .spawn_scoped(scope, move || {
                             let mut done = Vec::new();
                             loop {
-                                let start = next.fetch_add(SCORE_CHUNK, Ordering::Relaxed);
+                                let start = next.fetch_add(chunk_size, Ordering::Relaxed);
                                 let Some(chunk) =
-                                    pairs.get(start..(start + SCORE_CHUNK).min(pairs.len()))
+                                    pairs.get(start..(start + chunk_size).min(pairs.len()))
                                 else {
                                     break;
                                 };
                                 if chunk.is_empty() {
                                     break;
                                 }
-                                done.push((
-                                    start,
+                                let scored = if has_batch {
+                                    call_script_batch(ctx, chunk)
+                                } else {
                                     chunk
                                         .iter()
                                         .map(|(a, b, _)| call_script(ctx, a, b))
-                                        .collect(),
-                                ));
+                                        .collect()
+                                };
+                                let completed =
+                                    done_pairs.fetch_add(chunk.len(), Ordering::Relaxed)
+                                        + chunk.len();
+                                if total_pairs >= 50_000
+                                    && let Ok(mut guard) = last_log.try_lock()
+                                    && guard.elapsed().as_secs() >= 15
+                                {
+                                    *guard = Instant::now();
+                                    let secs = started.elapsed().as_secs_f64().max(1e-6);
+                                    let rate = completed as f64 / secs;
+                                    let eta = (total_pairs.saturating_sub(completed)) as f64
+                                        / rate.max(1e-6);
+                                    info!(
+                                        "Scoring progress: {completed}/{total_pairs} ({:.1}%, {:.0} pairs/s, ETA {:.0}s)",
+                                        100.0 * completed as f64 / total_pairs as f64,
+                                        rate,
+                                        eta
+                                    );
+                                }
+                                done.push((start, scored));
                             }
                             done
                         })
@@ -1132,11 +1169,57 @@ where
     });
     chunks.sort_by_key(|(start, _)| *start);
     info!(
-        "Scripted {} pair(s) on {threads} thread(s) in {:.2?}",
+        "Scripted {} pair(s) on {threads} thread(s){} in {:.2?}",
         pairs.len(),
+        if has_batch { " (batched)" } else { "" },
         started.elapsed()
     );
     chunks.into_iter().flat_map(|(_, v)| v).collect()
+}
+
+fn call_script_batch<T>(
+    ctx: &ScriptCtx,
+    chunk: &[(Arc<EntryInfo>, Arc<EntryInfo>, T)],
+) -> Vec<anyhow::Result<Scored>> {
+    let items: rhai::Array = chunk
+        .iter()
+        .map(|(a, b, _)| Dynamic::from(vec![script_entry(ctx, a), script_entry(ctx, b)]))
+        .collect();
+    let mut scope = ctx.base_scope.clone();
+    match ctx.engine.call_fn_with_options::<Dynamic>(
+        rhai::CallFnOptions::new().eval_ast(false),
+        &mut scope,
+        &ctx.ast,
+        "decide_batch",
+        (ctx.call_ctx(), items),
+    ) {
+        Ok(val) => match val.try_cast::<rhai::Array>() {
+            Some(values) if values.len() == chunk.len() => values
+                .into_iter()
+                .map(|v| Ok(scored_from_dynamic(v)))
+                .collect(),
+            _ => {
+                warn!(
+                    "Rhai decide_batch() must return one verdict per pair ({} given); falling back to decide()",
+                    chunk.len()
+                );
+                chunk
+                    .iter()
+                    .map(|(a, b, _)| call_script(ctx, a, b))
+                    .collect()
+            }
+        },
+        Err(e) => {
+            warn!(
+                "Rhai decide_batch() error for {} pair(s): {e}; falling back to decide()",
+                chunk.len()
+            );
+            chunk
+                .iter()
+                .map(|(a, b, _)| call_script(ctx, a, b))
+                .collect()
+        }
+    }
 }
 
 /// Convert a Rhai `Dynamic` to a `serde_json::Value`, for turning a script's
@@ -2369,9 +2452,9 @@ async fn add_block_candidates(
 /// DB-driven candidate retrieval for the online/focused soft-match pass: looks
 /// up each focus entry's own block keys against the persisted `dedup_block_key`
 /// index (reindexing the focus entries first so their keys are current), plus
-/// one semantic KNN query per focus entry when embeddings are configured.
-/// Never loads the full library into memory or builds the in-RAM KNN table —
-/// cost is O(focus entries × candidates found), not O(library).
+/// exact semantic neighbours when embeddings are configured. Cached vectors
+/// are read once and searched in parallel for focus entries only; entry metadata
+/// is loaded only for focus entries and their candidates.
 #[allow(clippy::too_many_arguments)]
 async fn generate_focused_candidates(
     db: &MusicDb,
@@ -2548,9 +2631,16 @@ async fn generate_focused_candidates(
         }
     }
 
-    // semantic_ann: direct indexed KNN per focus entry — no in-RAM KNN table build.
+    // Compute exact neighbours for the focus in parallel. Repeating SQLite's
+    // full vector scan per entry dominates bulk imports, even with a warm cache.
     let mut semantic_pending: Vec<(i64, i64)> = Vec::new();
     if let Some(cache) = embed_cache {
+        step("embeddings", 0);
+        let neighbors = EmbeddingKnn::build_focused(
+            cache,
+            &focus_set,
+            embed_k.saturating_mul(embed_max_pages.max(1)),
+        )?;
         let l2_threshold = (2.0 * (1.0 - embed_sim_threshold)).sqrt();
         for (i, entry) in focus_entries.values().enumerate() {
             step("embeddings", i);
@@ -2563,14 +2653,8 @@ async fn generate_focused_candidates(
                     break;
                 }
                 let want = (page + 1) * embed_k;
-                let neighbors = match cache.knn(entry.entry_id, want, &entry.entry_type) {
-                    Ok(n) => n,
-                    Err(error) => {
-                        warn!("semantic KNN failed for entry {}: {error}", entry.entry_id);
-                        break;
-                    }
-                };
-                for (neighbor_id, dist) in neighbors.into_iter().skip(page * embed_k) {
+                let page_neighbors = neighbors.knn(entry.entry_id, want, &entry.entry_type);
+                for (neighbor_id, dist) in page_neighbors.into_iter().skip(page * embed_k) {
                     if dist > l2_threshold {
                         exhausted = true;
                         break;
@@ -5279,6 +5363,46 @@ mod tests {
             .unwrap();
         assert_eq!(db.entries_changed_since_softmatch().await.unwrap(), [b]);
         assert_eq!(pass().await, (true, vec![]));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn decide_batch_scores_chunks_in_order() {
+        let dir = std::env::temp_dir().join(format!("decide-batch-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("match.rhai");
+        std::fs::write(
+            &path,
+            r#"
+            fn decide(ctx, a, b) { throw "decide_batch should be used instead of decide"; }
+            fn decide_batch(ctx, items) {
+                items.map(|pair| {
+                    let a = pair[0];
+                    if a.title == "m" { return merge(0.95, "batched"); }
+                    if a.title == "r" { return relate("derived_from", 0.9, "batched", #{}); }
+                    distinct()
+                })
+            }
+            "#,
+        )
+        .unwrap();
+        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+            .await
+            .unwrap();
+        let pair = |n: i64, t: &str| {
+            (
+                Arc::new(titled_entry(2 * n, t, "youtube", vec![])),
+                Arc::new(titled_entry(2 * n + 1, t, "spotify", vec![])),
+                (),
+            )
+        };
+        let pairs = vec![pair(0, "x"), pair(1, "m"), pair(2, "r")];
+        let verdicts = script_verdicts(&ctx, &pairs);
+        let names: Vec<&str> = verdicts
+            .iter()
+            .map(|v| verdict_name(&v.as_ref().unwrap().verdict))
+            .collect();
+        assert_eq!(names, ["DISTINCT", "MERGE", "RELATE"]);
         std::fs::remove_dir_all(dir).ok();
     }
 
