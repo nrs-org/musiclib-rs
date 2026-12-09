@@ -48,8 +48,10 @@ const MAX_HISTORY: usize = 100;
 /// Tight enough for remotes' muted video mirrors to follow the audio (an
 /// active device stalled on buffering is otherwise invisible to them).
 const DRIFT_TOLERANCE_MS: u64 = 500;
-/// SSE comment interval: also how quickly a silently vanished client (no
-/// FIN) gets noticed, since that only surfaces as a failed write.
+/// SSE `ping` interval: also how quickly a silently vanished client (no
+/// FIN) gets noticed, since that only surfaces as a failed write. The
+/// page's `LiveEvents` reconnects when pings stop, which is how it notices
+/// the same thing from its side (a wifi change, a laptop waking).
 const KEEPALIVE: Duration = Duration::from_secs(15);
 const PERSIST_INTERVAL: Duration = Duration::from_secs(5);
 /// How far `Queue::run_ahead` looks.
@@ -1112,7 +1114,7 @@ pub fn events(
                 let snap = rx.borrow_and_update().clone();
                 Bytes::from(format!("data: {snap}\n\n"))
             }
-            _ = tokio::time::sleep(KEEPALIVE) => Bytes::from_static(b": keepalive\n\n"),
+            _ = tokio::time::sleep(KEEPALIVE) => Bytes::from_static(crate::jobs_api::PING),
         };
         Some((chunk, (rx, guard, false)))
     });

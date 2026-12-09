@@ -5021,6 +5021,83 @@
   // section above) precisely so that polling keeps running while you're
   // looking at Library/Graph/Player instead — mirrors how Player's dock
   // survives a mode switch.
+  // ---------- live feeds: SSE that survives network changes ----------
+  //
+  // EventSource retries by itself only when it sees the connection fail. A
+  // wifi change or a laptop waking from sleep often leaves a half-open
+  // socket instead: no error and no data, ever. Some failures (Chrome's
+  // ERR_NETWORK_CHANGED, an error status from a restarting server) close it
+  // for good. So every feed is watched: the server sends a `ping` event
+  // every 15 s (`PING` in jobs_api.rs), and a feed that has been silent for
+  // STALE_MS, or that the browser closed, is replaced by a fresh one, as is
+  // every feed when the network comes back. The replacement opens before
+  // the old one closes, so the server never sees this device gone.
+  const LiveEvents = (() => {
+    const STALE_MS = 40_000;
+    const RETRY_MIN_MS = 1000;
+    const RETRY_MAX_MS = 30_000;
+    const feeds = new Set();
+
+    function open(url, { onopen, onmessage, onerror } = {}) {
+      let source = null;
+      let lastSeen = 0;
+      let retryMs = RETRY_MIN_MS;
+      let retryTimer = null;
+
+      function connect() {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+        lastSeen = Date.now();
+        const old = source;
+        const s = (source = new EventSource(url));
+        if (old) old.close();
+        const live = () => s === source;
+        s.onopen = () => {
+          if (!live()) return;
+          lastSeen = Date.now();
+          retryMs = RETRY_MIN_MS;
+          onopen?.();
+        };
+        s.onmessage = (e) => {
+          if (!live()) return;
+          lastSeen = Date.now();
+          onmessage?.(e);
+        };
+        s.addEventListener("ping", () => {
+          if (live()) lastSeen = Date.now();
+        });
+        s.onerror = () => {
+          if (!live()) return;
+          onerror?.();
+          // CONNECTING means the browser is already retrying.
+          if (s.readyState === EventSource.CLOSED && !retryTimer) {
+            retryTimer = setTimeout(connect, retryMs);
+            retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
+          }
+        };
+      }
+
+      feeds.add({
+        check() {
+          if (retryTimer || Date.now() - lastSeen < STALE_MS) return;
+          onerror?.();
+          connect();
+        },
+        reconnect: connect,
+      });
+      connect();
+    }
+
+    const checkAll = () => feeds.forEach((f) => f.check());
+    // Timers in a background tab may run only once a minute; that only
+    // delays a reconnect, since `lastSeen` comes from the events.
+    setInterval(checkAll, 5000);
+    document.addEventListener("visibilitychange", () => document.hidden || checkAll());
+    window.addEventListener("online", () => feeds.forEach((f) => f.reconnect()));
+    window.addEventListener("pageshow", (e) => e.persisted && feeds.forEach((f) => f.reconnect()));
+    return { open };
+  })();
+
   // ---------- jobs: every server job, live — GET /api/jobs and the
   // /api/jobs/events SSE feed (see jobs_api.rs) ----------
   //
@@ -5380,35 +5457,38 @@
     }
 
     function connect() {
-      const source = new EventSource("/api/jobs/events");
-      source.onopen = () => {
-        connected = true;
-        changed(null);
-      };
-      source.onerror = () => {
-        connected = false;
-        changed(null);
-      };
-      source.onmessage = (e) => {
-        let msg;
-        try {
-          msg = JSON.parse(e.data);
-        } catch {
-          return;
-        }
-        if (msg.type === "snapshot") {
-          // Jobs that ended while the feed was down: their final state is
-          // in history.
-          const gone = [...running.keys()].filter((id) => !msg.running.some((v) => v.job_id === id));
-          running.clear();
-          for (const v of msg.running) running.set(v.job_id, v);
-          if (gone.length) loadHistory(false);
+      LiveEvents.open("/api/jobs/events", {
+        onopen: () => {
+          connected = true;
           changed(null);
-        } else if (msg.type === "job") {
-          upsert(msg.job);
-          changed(msg.job);
-        }
-      };
+        },
+        onerror: () => {
+          connected = false;
+          changed(null);
+        },
+        onmessage,
+      });
+    }
+
+    function onmessage(e) {
+    let msg;
+    try {
+      msg = JSON.parse(e.data);
+    } catch {
+      return;
+    }
+    if (msg.type === "snapshot") {
+      // Jobs that ended while the feed was down: their final state is
+      // in history.
+      const gone = [...running.keys()].filter((id) => !msg.running.some((v) => v.job_id === id));
+      running.clear();
+      for (const v of msg.running) running.set(v.job_id, v);
+      if (gone.length) loadHistory(false);
+      changed(null);
+    } else if (msg.type === "job") {
+      upsert(msg.job);
+      changed(msg.job);
+    }
     }
 
     // The first page of history, or (`more`) the page after what's loaded.
@@ -8381,21 +8461,23 @@
     function connect() {
       // encodeURIComponent, not URLSearchParams: the latter writes spaces
       // as `+`, which the server's `parse_query` (plain percent-decoding)
-      // keeps literally. EventSource reconnects on its own (the server
-      // sends `retry: 2000`), re-registering this device each time.
-      const source = new EventSource(
-        `/api/playback/events?device_id=${encodeURIComponent(deviceId)}&name=${encodeURIComponent(deviceName())}&page=${pageId}`
-      );
-      source.onmessage = (e) => {
-        let snap;
-        try {
-          snap = JSON.parse(e.data);
-        } catch {
-          return;
+      // keeps literally. The feed reconnects on its own (`LiveEvents`),
+      // re-registering this device each time.
+      LiveEvents.open(
+        `/api/playback/events?device_id=${encodeURIComponent(deviceId)}&name=${encodeURIComponent(deviceName())}&page=${pageId}`,
+        {
+          onmessage: (e) => {
+            let snap;
+            try {
+              snap = JSON.parse(e.data);
+            } catch {
+              return;
+            }
+            snapshot = snap;
+            for (const fn of listeners) fn(snap);
+          },
         }
-        snapshot = snap;
-        for (const fn of listeners) fn(snap);
-      };
+      );
     }
 
     function command(cmd) {

@@ -26,6 +26,11 @@ use crate::{
 };
 
 const KEEPALIVE: Duration = Duration::from_secs(15);
+/// The SSE keepalive: a named event rather than a `:` comment, since the
+/// page never sees comments and watches for pings to tell a live feed from
+/// a dead socket (`LiveEvents` in the frontend). `data` can't be empty, or
+/// the browser drops the event.
+pub const PING: &[u8] = b"event: ping\ndata: 0\n\n";
 
 pub fn handles(path: &str) -> bool {
     path == "/api/jobs" || path == "/api/jobs/events"
@@ -87,7 +92,7 @@ fn events(state: &Arc<AppState>) -> HyperResponse {
                     Err(RecvError::Lagged(_)) => snapshot(&state),
                     Err(RecvError::Closed) => return None,
                 },
-                _ = tokio::time::sleep(KEEPALIVE) => Bytes::from_static(b": keepalive\n\n"),
+                _ = tokio::time::sleep(KEEPALIVE) => Bytes::from_static(PING),
             };
             Some((chunk, (rx, None)))
         }
