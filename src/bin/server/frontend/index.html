@@ -3070,6 +3070,12 @@
     aspect-ratio: 16 / 9;
   }
 
+  /* SoundCloud's widget is a short strip, not a video: don't give it 16:9. */
+  .player-dock-surface.video.soundcloud {
+    aspect-ratio: auto;
+    height: 120px;
+  }
+
   .player-dock-surface.video iframe,
   .player-dock-surface.video .yt-mount,
   .player-dock-surface.video .yt-mount iframe {
@@ -10969,7 +10975,10 @@
         };
         reportMounted();
       };
-      surfaceEl.className = "player-dock-surface " + (isSpotify ? "compact" : "video");
+      surfaceEl.className =
+        "player-dock-surface " +
+        (isSpotify ? "compact" : "video") +
+        (source.provider === "soundcloud" ? " soundcloud" : "");
       if (isSpotify) {
         provider = "spotify";
         const spotifyId = source.identifier.slice(SPOTIFY_TRACK_PREFIX.length);
