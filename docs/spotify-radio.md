@@ -1,10 +1,12 @@
 # Spotify radio recommendations
 
-When the queue runs low, the player's auto-recommend can continue with the
-Spotify radio of the track that is playing, like YouTube's "Up next". It is the
-default; switch it in **Shuffle all settings → Auto-recommend** (**Spotify
-radio** or **This mix**). Without a usable station, the player falls back to the
-shuffle mix.
+When the queue runs low, the player's auto-recommend continues with a batch of
+20 tracks that mixes the Spotify radio of the track that is playing, like
+YouTube's "Up next", with the shuffle mix. **Shuffle all settings → Spotify
+radio share** sets the radio's part of each batch (50% by default); radio and
+mix tracks are spread through each other. The mix fills whatever the radio
+doesn't: when no queued track has a Spotify source or Soloist is unreachable,
+the whole batch is the mix. At 0% the player never contacts Soloist.
 
 Spotify's Web API recommendations endpoint is closed to new applications. The
 recommendations are instead read from a [Spotify Soloist][soloist] daemon, a
@@ -52,7 +54,8 @@ live Spotify track source. Sources of soft-linked duplicates count.
 
 Station tracks are matched to library entries by their Spotify URL, in station
 order. Each edition group appears once, and tracks already in the queue are
-skipped. Twenty entries are queued at a time.
+skipped. The player asks for the radio's share of the batch and keeps the
+station's order.
 
 Station tracks missing from the library are imported with the
 `no_fetch_discography` fetch options: the track, with its album and artists as

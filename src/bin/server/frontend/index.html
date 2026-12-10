@@ -6284,9 +6284,9 @@
       placement: "spread",
       familiarFirst: true,
       batch: 100,
-      // What answers auto-recommend: "spotify" (the playing track's Spotify
-      // radio, see `SpotifyRadio`) or "mix" (a batch of this mix).
-      recommend: "spotify",
+      // Share of each auto-recommend batch taken from the playing track's
+      // Spotify radio (see `SpotifyRadio`); the rest is a batch of this mix.
+      spotifyShare: 0.5,
     };
     const PRESETS = [
       { id: "comfort", label: "Comfort", values: { familiar: 0.9, direct: 1, album: 0.5, artist: 0.2, sharpness: 2.5, cooldownHours: 12, cooldownStrength: 0.7 } },
@@ -6846,11 +6846,13 @@
             fmt: (v) => String(v),
             hint: "Auto-recommend adds 20 at a time with the same mix.",
           }),
-          el("div", { className: "mix-row" }, [
-            el("span", { className: "mix-label", text: "Auto-recommend" }),
-            el("span", {}, [seg("recommend", [["spotify", "Spotify radio"], ["mix", "This mix"]], "Auto-recommend")]),
-            el("span"),
-          ]),
+          slider("spotifyShare", "Spotify radio share", {
+            min: 0,
+            max: 1,
+            step: 0.05,
+            fmt: fmtPct,
+            hint: "Auto-recommend takes this share of each batch from the playing track's Spotify radio and the rest from this mix. At 0% Spotify is left alone.",
+          }),
         ]),
 
         group("Most likely familiar picks per batch", [refs.likely]),
@@ -7123,7 +7125,7 @@
     }
 
     updateRailButton();
-    return { generate, notePlayed, section, batchSize: () => settings.batch, recommendSource: () => settings.recommend };
+    return { generate, notePlayed, section, batchSize: () => settings.batch, spotifyShare: () => settings.spotifyShare };
   })();
 
   // ---------- settings mode: playback source preference ----------
@@ -12260,7 +12262,7 @@
   // background; later stations include them. Null when no seed has a
   // Spotify source.
   const SpotifyRadio = (() => {
-    async function recommend(s, skip) {
+    async function recommend(s, skip, limit) {
       const current = s.current?.entry_id;
       const queued = s.queue.map((r) => r.entry_id).reverse();
       const seeds = [...new Set([current, ...queued].filter((id) => id != null))];
@@ -12270,7 +12272,7 @@
       const resume = await Player.holdSpotify();
       let res;
       try {
-        res = await postJson("/api/radio/spotify", { seeds, skip, limit: 20 });
+        res = await postJson("/api/radio/spotify", { seeds, skip, limit });
       } finally {
         if (resume && res?.harvested !== false) resume();
       }
@@ -12280,13 +12282,22 @@
     return { recommend };
   })();
 
+  /// `a` and `b` merged with each list's items spread evenly through the
+  /// result, in their own order; `a`'s first item leads.
+  function interleave(a, b) {
+    const at = (list, offset) => list.map((item, i) => ({ item, key: (i + offset) / list.length }));
+    return [...at(a, 0), ...at(b, 0.5)].sort((x, y) => x.key - y.key).map((x) => x.item);
+  }
+
   // Auto-recommend: the server flags `wants_recommend` when fewer than a
   // few tracks are left ahead (repeat off), and the active device answers,
-  // since the mix's settings and play log live in this browser: with the
-  // Spotify radio of what's playing (the default), or a shuffle-mix batch
-  // when that's off, finds nothing or fails. One request at a time; after a
-  // failure or an empty batch, wait before asking again instead of retrying
-  // on every snapshot.
+  // since the mix's settings and play log live in this browser. A batch
+  // mixes the Spotify radio of what's playing (the mix's "Spotify radio
+  // share") with a shuffle-mix batch, spread through each other; the mix
+  // fills whatever the radio doesn't (no Spotify seed, Soloist down). One
+  // request at a time; after a failure or an empty batch, wait before
+  // asking again instead of retrying on every snapshot.
+  const RECOMMEND_BATCH = 20;
   const RECOMMEND_RETRY_MS = 15000;
   let recommendInFlight = false;
   let recommendFailedAt = -Infinity;
@@ -12296,14 +12307,19 @@
     recommendInFlight = true;
     try {
       const skip = s.queue.map((r) => r.entry_id);
-      let tracks = [];
-      if (ShuffleMix.recommendSource() === "spotify") {
-        tracks = (await SpotifyRadio.recommend(s, skip).catch((err) => {
+      const radioWanted = Math.round(RECOMMEND_BATCH * ShuffleMix.spotifyShare());
+      let radio = [];
+      if (radioWanted > 0) {
+        radio = (await SpotifyRadio.recommend(s, skip, radioWanted).catch((err) => {
           console.warn("Spotify radio failed; using the shuffle mix", err);
           return null;
         })) ?? [];
       }
-      if (!tracks.length) tracks = await ShuffleMix.generate(20, { skip });
+      const mixWanted = RECOMMEND_BATCH - radio.length;
+      const mix = mixWanted > 0
+        ? await ShuffleMix.generate(mixWanted, { skip: [...skip, ...radio.map((t) => t.entry_id)] })
+        : [];
+      const tracks = interleave(radio, mix);
       if (!tracks.length) throw new Error("nothing to recommend");
       await Remote.command({ type: "recommend", items: tracks.map(queueItem) });
     } catch {
