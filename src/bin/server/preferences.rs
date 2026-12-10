@@ -74,7 +74,27 @@ async fn try_resolve(
     if pick_editions {
         pick_editions_for(db, items, &identity, &editions).await?;
     }
-    pick_sources_for(db, items, &identity).await
+    pick_sources_for(db, items, &identity).await?;
+    fill_titles(db, items).await
+}
+
+/// Items sent without a title (radio picks arrive as bare entry ids) get
+/// the library's, which the queue and the player bar show.
+pub(crate) async fn fill_titles(db: &MusicDb, items: &mut [QueueItem]) -> anyhow::Result<()> {
+    let untitled = |it: &QueueItem| it.title.as_deref().is_none_or(str::is_empty);
+    let ids: Vec<i64> = items
+        .iter()
+        .filter(|it| untitled(it))
+        .map(|it| it.entry_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let summaries = crate::entries::entry_summaries(db, &ids).await?;
+    for it in items.iter_mut().filter(|it| untitled(it)) {
+        it.title = summaries.get(&it.entry_id).and_then(|s| s.title.clone());
+    }
+    Ok(())
 }
 
 fn canonical(identity: &SoftIdentityProjection, id: i64) -> i64 {

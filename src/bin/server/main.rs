@@ -459,6 +459,8 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(feature = "player")]
     local.spawn_local(Arc::clone(&state.playback).persist_loop());
     #[cfg(feature = "player")]
+    local.spawn_local(Arc::clone(&state.playback).fill_missing_titles(state.db.clone()));
+    #[cfg(feature = "player")]
     local.spawn_local(Arc::clone(&state.playback).artist_loop(state.db.clone()));
     #[cfg(feature = "media_controls")]
     if !args.no_media_controls {

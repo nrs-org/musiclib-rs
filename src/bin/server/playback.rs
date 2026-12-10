@@ -646,6 +646,43 @@ impl PlaybackHub {
         })
     }
 
+    /// Fills in the titles the restored queue lacks (radio picks queued
+    /// before titles were filled on the way in), once at startup.
+    pub async fn fill_missing_titles(self: Arc<Self>, db: MusicDb) {
+        let untitled = |it: &&mut QueueItem| it.title.as_deref().is_none_or(str::is_empty);
+        let mut items: Vec<QueueItem> = {
+            let mut s = self.lock();
+            s.queue
+                .items
+                .iter_mut()
+                .filter(untitled)
+                .map(|it| it.clone())
+                .collect()
+        };
+        if items.is_empty() {
+            return;
+        }
+        if let Err(e) = crate::preferences::fill_titles(&db, &mut items).await {
+            tracing::warn!("couldn't fill the queue's missing titles: {e:#}");
+            return;
+        }
+        let titles: HashMap<i64, String> = items
+            .into_iter()
+            .filter_map(|it| Some((it.entry_id, it.title?)))
+            .collect();
+        let mut s = self.lock();
+        let mut changed = false;
+        for it in s.queue.items.iter_mut().filter(untitled) {
+            if let Some(title) = titles.get(&it.entry_id) {
+                it.title = Some(title.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            self.publish(&mut s);
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Session> {
         self.session.lock().unwrap_or_else(|e| e.into_inner())
     }
