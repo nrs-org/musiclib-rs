@@ -239,6 +239,7 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
 /// blocking on network I/O, not using multiple cores.
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
+    cap_malloc_arenas();
     dotenv::dotenv().ok();
     // `EnvFilter::from_default_env()` shows nothing at all when `RUST_LOG`
     // isn't set — fine for the `import`/`dedup` CLIs, whose scripts always
@@ -486,3 +487,35 @@ async fn main() -> anyhow::Result<()> {
         })
         .await
 }
+
+/// glibc malloc arenas for the whole process, unless `MALLOC_ARENA_MAX` says
+/// otherwise.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MALLOC_ARENAS: std::ffi::c_int = 2;
+
+/// Caps glibc's malloc arenas (`M_ARENA_MAX`) before any other thread
+/// allocates. Every import scores on fresh threads (one per core, plus the
+/// soft-dedup worker), and glibc gives new threads arenas of their own, up to
+/// eight per core; memory freed inside those arenas is rarely returned to
+/// the system. Uncapped, the server grew about 170 MB per import and never
+/// shrank; with two arenas it levels off at about 1.3 GB. An explicit
+/// `MALLOC_ARENA_MAX` (read by glibc itself) wins.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn cap_malloc_arenas() {
+    unsafe extern "C" {
+        fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    /// `M_ARENA_MAX` in glibc's `<malloc.h>`.
+    const M_ARENA_MAX: std::ffi::c_int = -8;
+    if std::env::var_os("MALLOC_ARENA_MAX").is_some() {
+        return;
+    }
+    // SAFETY: mallopt only adjusts allocator tunables; it's called once, at
+    // startup, while this is the only thread.
+    if unsafe { mallopt(M_ARENA_MAX, MALLOC_ARENAS) } != 1 {
+        tracing::warn!("couldn't cap malloc arenas (mallopt failed)");
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn cap_malloc_arenas() {}
