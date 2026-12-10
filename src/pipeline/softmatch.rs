@@ -2760,11 +2760,26 @@ impl ScriptCtx<'_> {
 
 impl Drop for ScriptCtx<'_> {
     fn drop(&mut self) {
-        // Call optional destroy(ctx) hook; silently ignore "function not found".
         let ctx = self.user_ctx.clone();
-        let _ = self
-            .engine
-            .call_fn::<Dynamic>(&mut self.base_scope, &self.ast, "destroy", (ctx,));
+        call_destroy(&self.engine, &mut self.base_scope, &self.ast, ctx);
+    }
+}
+
+/// Calls the script's optional `destroy(ctx)` hook on a context its `init()`
+/// returned. Every `init()` call needs one: what it acquired (an ffi-opened
+/// matcher with its model loaded, a Jev client) lives outside Rust's
+/// ownership, so dropping the context alone leaks it, about 500 MB per run
+/// for the learned matcher. A script without the hook is fine; a failing one
+/// is logged.
+fn call_destroy(engine: &Engine, scope: &mut Scope, ast: &AST, ctx: Dynamic) {
+    let has_destroy = ast
+        .iter_functions()
+        .any(|f| f.name == "destroy" && f.params.len() == 1);
+    if !has_destroy {
+        return;
+    }
+    if let Err(e) = engine.call_fn::<Dynamic>(scope, ast, "destroy", (ctx,)) {
+        warn!("destroy() failed: {e}");
     }
 }
 
@@ -4503,6 +4518,7 @@ async fn open_embed_cache(
             full,
         )
     });
+    call_destroy(&tmp_engine, &mut tmp_scope, &tmp_ast, user_ctx);
 
     usable.then_some(cache)
 }
