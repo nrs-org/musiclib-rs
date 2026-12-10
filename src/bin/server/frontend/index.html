@@ -12644,6 +12644,8 @@
       release_id: t.release_id ?? null,
       release_pos: t.release_pos ?? null,
       origin: t.origin ?? null,
+      // Only recommendations set it (`Recommend`): the source to play.
+      source: t.play_source ?? null,
     };
   }
 
@@ -13028,7 +13030,10 @@
       }
       if (!res?.seed) return [];
       const origin = { path: names, detail: radioDetail(p.type, res.seed, s) };
-      return res.entries.map((entry_id) => ({ entry_id, origin }));
+      // Tracks just saved as stubs play the URL the radio named; the server
+      // also follows that URL if their import merges the entry away.
+      const stubUrl = new Map((res.tracks ?? []).filter((t) => t.stub).map((t) => [t.entry_id, t.track.url]));
+      return res.entries.map((entry_id) => ({ entry_id, origin, play_source: stubUrl.get(entry_id) ?? null }));
     }
 
     /// What a radio answer was seeded by, in words.

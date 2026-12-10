@@ -14,13 +14,18 @@
 //!   (and everything else is empty);
 //! - `entries`: library entries in radio order, at most `limit`, one per
 //!   edition group, none in the group of a `skip` entry or the seed;
-//! - `tracks`: every radio track, with its library `entry_id` or null;
+//! - `tracks`: every radio track, with its library `entry_id` or null, and
+//!   `stub` when this request saved it;
 //! - `importing`: how many radio tracks missing from the library were sent
-//!   to an `ingest` job (`no_fetch_discography`) by this request: one job,
-//!   one import run for all of them, so they share fetches and a single
-//!   soft-dedup pass. Every source's jobs share one queue and run one at a
-//!   time: a dozen concurrent imports starve the database and memory. Once
-//!   imported, later requests include them.
+//!   to an `ingest` job (`no_fetch_discography`) by this request.
+//!
+//! A missing track is first saved as a stub entry (its URL and the radio's
+//! title, `ingest::save_stubs`), which takes a moment, so `entries` can
+//! include it at once; the import then fills the same entry in. Imports
+//! are one job per request, one import run for all its tracks, so they
+//! share fetches and a single soft-dedup pass. Every source's jobs share
+//! one queue and run one at a time: a dozen concurrent imports starve the
+//! database and memory.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -31,6 +36,11 @@ use hyper::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::warn;
+
+use musiclib_rs::{
+    pipeline::{ingest, state::StubInfo},
+    providers::types::EntryType,
+};
 
 use crate::{
     entries::component_members,
@@ -171,7 +181,7 @@ pub async fn answer(
         .iter()
         .map(|t| (source.provider.to_string(), t.url.clone()))
         .collect();
-    let in_library: HashMap<String, i64> = state
+    let mut in_library: HashMap<String, i64> = state
         .db
         .source_rows_for_pairs(&pairs)
         .await?
@@ -179,6 +189,15 @@ pub async fn answer(
         .filter(|r| r.gone_at.is_none())
         .map(|r| (r.identifier, r.entry_id))
         .collect();
+
+    // Tracks the library lacks are saved as stubs at once, so this answer
+    // can recommend them; the import below fills them in.
+    let missing: Vec<&RadioTrack> = tracks
+        .iter()
+        .filter(|t| req.options.import && t.import && !in_library.contains_key(&t.url))
+        .collect();
+    let stubbed = save_stubs(state, source.label, &missing).await;
+    in_library.extend(stubbed.iter().map(|(url, &id)| (url.clone(), id)));
 
     let mut ids: Vec<i64> = in_library.values().copied().collect();
     ids.extend(&req.skip);
@@ -197,21 +216,64 @@ pub async fn answer(
         .take(req.limit())
         .collect();
 
-    let missing: Vec<&RadioTrack> = tracks
-        .iter()
-        .filter(|t| req.options.import && t.import && !in_library.contains_key(&t.url))
-        .collect();
     let importing = import(state, source.label, &missing, seed_url).await;
 
     let tracks: Vec<Value> = tracks
         .iter()
-        .map(|t| json!({ "entry_id": in_library.get(&t.url), "track": t }))
+        .map(|t| {
+            json!({
+                "entry_id": in_library.get(&t.url),
+                "stub": stubbed.contains_key(&t.url),
+                "track": t,
+            })
+        })
         .collect();
     let mut body = json!({ "entries": entries, "tracks": tracks, "importing": importing });
     if let (Some(body), Value::Object(extra)) = (body.as_object_mut(), extra) {
         body.extend(extra);
     }
     Ok(body)
+}
+
+/// Saves `tracks` as stub entries (`ingest::save_stubs`): url → entry id
+/// for those stored. Saves run one at a time, so two radios naming the same
+/// track don't race to create it.
+async fn save_stubs(
+    state: &Arc<AppState>,
+    label: &str,
+    tracks: &[&RadioTrack],
+) -> HashMap<String, i64> {
+    static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    if tracks.is_empty() {
+        return HashMap::new();
+    }
+    let _saving = SAVING.lock().await;
+    let stubs = tracks
+        .iter()
+        .map(|t| {
+            let info = StubInfo {
+                entry_type: EntryType::Track,
+                name: t.name.clone(),
+                duration_ms: None,
+                image: None,
+            };
+            (t.url.clone(), info)
+        })
+        .collect();
+    match ingest::save_stubs(&state.db, &state.providers, stubs).await {
+        Ok(ids) => tracks
+            .iter()
+            .zip(ids)
+            .filter_map(|(t, id)| Some((t.url.clone(), id?)))
+            .collect(),
+        Err(e) => {
+            warn!(
+                "{label}: couldn't save {} track stub(s): {e:#}",
+                tracks.len()
+            );
+            HashMap::new()
+        }
+    }
 }
 
 struct Imports {

@@ -810,7 +810,9 @@ pub(crate) fn spawn_ingest_job(
         handle.progress("fetching", "running import pipeline");
         let usage = musiclib_rs::http::usage::Usage::new();
         let sink = crate::ingest_progress::JobProgressSink::new(handle.clone(), Arc::clone(&usage));
+        let ingest_state = Arc::clone(&job_state);
         let result = crate::offload::run(musiclib_rs::http::usage::scope(usage, async move {
+            let job_state = ingest_state;
             ingest_entries(
                 &job_state.db,
                 &providers,
@@ -825,6 +827,12 @@ pub(crate) fn spawn_ingest_job(
             .await
         }))
         .await;
+        if result.is_ok() {
+            let moved = job_state.playback.repoint_merged(&job_state.db).await;
+            if moved > 0 {
+                tracing::info!("re-pointed {moved} queued track(s) the import merged");
+            }
+        }
         match result {
             Ok(outcome) => match outcome.entry_ids.as_slice() {
                 _ if outcome.entry_ids.iter().all(Option::is_none) => {

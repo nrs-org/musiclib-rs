@@ -22,7 +22,7 @@ use super::{
     flush::flush,
     importer::import,
     softmatch::{SoftMatchConfig, match_changed_entries_offloaded},
-    state::{ImportPhase, ImportProgress, State},
+    state::{ImportPhase, ImportProgress, Pair, State, StubInfo},
 };
 
 /// Once `State`'s estimated buffered size (`State::approx_bytes`) crosses
@@ -153,28 +153,7 @@ pub async fn ingest_entries(
     // one.
     let mut lookup_pairs: Vec<(String, String)> = Vec::with_capacity(urls.len());
     for url in &urls {
-        let canonical = match canonicalize_raw(url) {
-            Some(c) => Some(c),
-            // Some providers (e.g. local files) canonicalize outside the
-            // URL registry.
-            None => {
-                let mut found = None;
-                for provider in providers.iter() {
-                    found = provider
-                        .canonicalize(StandardProviderKeys::UNKNOWN_URL, url)
-                        .await;
-                    if found.is_some() {
-                        break;
-                    }
-                }
-                found
-            }
-        };
-        lookup_pairs.push(
-            canonical
-                .map(|c| (c.canonical_source_key.into_owned(), c.canonical_identifier))
-                .unwrap_or_else(|| (StandardProviderKeys::UNKNOWN_URL.to_string(), url.clone())),
-        );
+        lookup_pairs.push(url_pair(providers, url).await);
     }
 
     let merged_dedup = &DedupConfig::load(db).await?;
@@ -243,6 +222,85 @@ pub async fn ingest_entries(
         entry_ids,
         touched_ids,
     })
+}
+
+/// The canonical (source, identifier) pair `url` is stored under.
+async fn url_pair(providers: &[Arc<dyn FetchProvider>], url: &str) -> Pair {
+    let canonical = match canonicalize_raw(url) {
+        Some(c) => Some(c),
+        // Some providers (e.g. local files) canonicalize outside the
+        // URL registry.
+        None => {
+            let mut found = None;
+            for provider in providers {
+                found = provider
+                    .canonicalize(StandardProviderKeys::UNKNOWN_URL, url)
+                    .await;
+                if found.is_some() {
+                    break;
+                }
+            }
+            found
+        }
+    };
+    canonical
+        .map(|c| (c.canonical_source_key.into_owned(), c.canonical_identifier))
+        .unwrap_or_else(|| {
+            (
+                StandardProviderKeys::UNKNOWN_URL.to_string(),
+                url.to_owned(),
+            )
+        })
+}
+
+/// Saves each `(url, stub)` as an unfetched stub entry, in one committed
+/// import run that fetches nothing, and returns their entry ids in order
+/// (`None` where none could be stored). It takes a moment where an
+/// `ingest_entries` of the same URLs takes a fetch and a soft-dedup pass:
+/// a recommendation can queue its tracks at once while that import runs in
+/// the background, fills the same entries in (a stub's pair is never
+/// skipped as fetched) and dedups them.
+pub async fn save_stubs(
+    db: &MusicDb,
+    providers: &[Arc<dyn FetchProvider>],
+    stubs: Vec<(String, StubInfo)>,
+) -> anyhow::Result<Vec<Option<i64>>> {
+    let state = Arc::new(State::new());
+    let mut pairs = Vec::with_capacity(stubs.len());
+    for (url, info) in stubs {
+        let pair = url_pair(providers, &url).await;
+        state.insert_root_stub(pair.clone(), info);
+        pairs.push(pair);
+    }
+    let dedup = DedupConfig::load(db).await?;
+    let run_id = db.start_import_run().await?;
+    let saved = match flush(
+        Arc::clone(&state),
+        providers,
+        db,
+        &dedup,
+        Some(run_id),
+        true,
+    )
+    .await
+    {
+        Ok(_) => db
+            .commit_import_run(run_id, &state.take_replacements())
+            .await
+            .map_err(anyhow::Error::from),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = saved {
+        if let Err(rollback_err) = db.rollback_import_run(run_id).await {
+            warn!("failed to roll back stub run {run_id}: {rollback_err}");
+        }
+        return Err(e);
+    }
+    let mut ids = Vec::with_capacity(pairs.len());
+    for (source, identifier) in &pairs {
+        ids.push(db.find_entry_id_by_pair(source, identifier).await?);
+    }
+    Ok(ids)
 }
 
 /// Run the `import()` traversal to completion while a background watchdog

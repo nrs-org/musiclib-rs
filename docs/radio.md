@@ -79,12 +79,14 @@ order. Each edition group appears once, and tracks already in the queue or
 played within the profile's skip window are skipped.
 
 Unless the profile is library-only, radio tracks missing from the library are
-imported with the
-`no_fetch_discography` fetch options: the track, with its album and artists as
-stubs. A radio's missing tracks go to one `ingest` job, a single import run
-that shares fetches and one soft-dedup pass. Radio import jobs run one after
-another, and later radios include the imported tracks. A track is sent to
-import at most once per server run.
+saved at once as stub entries (the URL and the radio's title), so the answer
+recommends them right away and they play from that URL. They're then imported
+in the background with the `no_fetch_discography` fetch options (the track,
+with its album and artists as stubs), which fills in the same entries. A
+radio's missing tracks go to one `ingest` job, a single import run that shares
+fetches and one soft-dedup pass; radio import jobs run one after another. A
+track is sent to import at most once per server run. If an import merges a
+queued track's entry into another, the queue follows its URL to that entry.
 
 ## Spotify radio
 

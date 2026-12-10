@@ -60,6 +60,7 @@ pub async fn flush(
     let is_rel = std::mem::take(&mut *state.is_rel.lock().unwrap());
     let has_rel = std::mem::take(&mut *state.has_rel.lock().unwrap());
     let stubs = std::mem::take(&mut *state.stubs.lock().unwrap());
+    let root_stubs = std::mem::take(&mut *state.root_stubs.lock().unwrap());
 
     // Account for what was just drained; anything re-buffered below (step 4b,
     // deferred classes) goes back in through `State::insert_metadata`/
@@ -188,6 +189,9 @@ pub async fn flush(
     for edge in &has_rel {
         all_pairs.insert(edge.parent.clone());
         all_pairs.insert(edge.child.clone());
+    }
+    for p in &root_stubs {
+        all_pairs.insert(canon[p].clone());
     }
 
     // 2. Look up existing entry_ids.
@@ -1716,6 +1720,36 @@ mod tests {
             images(&db).await[1],
             (track.1.clone(), "own.jpg".into(), true)
         );
+        Ok(())
+    }
+
+    /// A root stub is stored although nothing lists it (an ordinary stub
+    /// isn't), and a later fetch of its pair fills in the same entry.
+    #[tokio::test]
+    async fn root_stubs_are_stored_and_filled_in() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let (radio, unlisted) = (p("radio"), p("unlisted"));
+        let stub = || StubInfo {
+            entry_type: EntryType::Track,
+            name: Some("From the radio".into()),
+            duration_ms: None,
+            image: None,
+        };
+        let state = State::new();
+        state.insert_root_stub(radio.clone(), stub());
+        state.insert_stub(unlisted.clone(), stub());
+        flush_final(&db, state).await?;
+        let id = db.find_entry_id_by_pair(&radio.0, &radio.1).await?;
+        assert!(id.is_some(), "root stub stored");
+        assert_eq!(
+            db.find_entry_id_by_pair(&unlisted.0, &unlisted.1).await?,
+            None
+        );
+
+        let state = State::new();
+        state.insert_metadata(radio.clone(), track_metadata());
+        flush_final(&db, state).await?;
+        assert_eq!(db.find_entry_id_by_pair(&radio.0, &radio.1).await?, id);
         Ok(())
     }
 

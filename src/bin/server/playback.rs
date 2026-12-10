@@ -661,6 +661,55 @@ impl PlaybackHub {
         })
     }
 
+    /// Re-points queue items whose entry an import merged away (the loser of
+    /// `MusicDb::merge_entries` is deleted) to the entry now holding the
+    /// source they were queued to play. Returns how many moved.
+    pub async fn repoint_merged(&self, db: &MusicDb) -> usize {
+        let queued: Vec<(i64, String)> = {
+            let s = self.lock();
+            s.queue
+                .items
+                .iter()
+                .filter_map(|it| Some((it.entry_id, it.source.clone()?)))
+                .collect()
+        };
+        let ids: Vec<i64> = queued.iter().map(|(id, _)| *id).collect();
+        let existing = match db.existing_entry_ids(&ids).await {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::warn!("couldn't check the queue's entries: {e:#}");
+                return 0;
+            }
+        };
+        let mut moved: HashMap<(i64, String), i64> = HashMap::new();
+        for (id, source) in queued {
+            if existing.contains(&id) || moved.contains_key(&(id, source.clone())) {
+                continue;
+            }
+            if let Ok(Some((_, to))) = db.find_entry_by_identifier(&source).await {
+                moved.insert((id, source), to);
+            }
+        }
+        if moved.is_empty() {
+            return 0;
+        }
+        let mut s = self.lock();
+        let mut count = 0;
+        for it in s.queue.items.iter_mut() {
+            let Some(source) = it.source.clone() else {
+                continue;
+            };
+            if let Some(&to) = moved.get(&(it.entry_id, source)) {
+                it.entry_id = to;
+                count += 1;
+            }
+        }
+        if count > 0 {
+            self.publish(&mut s);
+        }
+        count
+    }
+
     /// Fills in the titles the restored queue lacks (radio picks queued
     /// before titles were filled on the way in), once at startup.
     pub async fn fill_missing_titles(self: Arc<Self>, db: MusicDb) {
@@ -1592,6 +1641,50 @@ mod tests {
             source: None,
             origin: None,
         }
+    }
+
+    #[tokio::test]
+    async fn queued_stubs_follow_their_source_through_a_merge() {
+        use musiclib_rs::pipeline::{ingest::save_stubs, state::StubInfo};
+        use musiclib_rs::providers::types::EntryType;
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let stub = |url: &str| {
+            let info = StubInfo {
+                entry_type: EntryType::Track,
+                name: Some(url.into()),
+                duration_ms: None,
+                image: None,
+            };
+            (url.to_string(), info)
+        };
+        let ids = save_stubs(&db, &[], vec![stub("https://x/a"), stub("https://x/b")])
+            .await
+            .unwrap();
+        let (a, b) = (ids[0].unwrap(), ids[1].unwrap());
+        assert_ne!(a, b);
+
+        let dir = tempfile::tempdir().unwrap();
+        let hub = PlaybackHub::load(dir.path().join("playback.json"));
+        let queued = |id, source: Option<&str>| QueueItem {
+            source: source.map(str::to_owned),
+            ..item(id)
+        };
+        hub.lock()
+            .queue
+            .set(vec![queued(a, Some("https://x/a")), queued(a, None)], 0);
+        assert_eq!(hub.repoint_merged(&db).await, 0, "nothing merged yet");
+
+        db.merge_entries(a, b).await.unwrap();
+        assert_eq!(hub.repoint_merged(&db).await, 1);
+        let ids: Vec<i64> = hub
+            .lock()
+            .queue
+            .items
+            .iter()
+            .map(|it| it.entry_id)
+            .collect();
+        // The item without a source has nothing to follow.
+        assert_eq!(ids, [b, a]);
     }
 
     #[test]

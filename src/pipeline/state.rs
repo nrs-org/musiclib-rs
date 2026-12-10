@@ -150,6 +150,8 @@ pub struct State {
     pub is_rel: Mutex<Vec<IsRel>>,
     pub has_rel: Mutex<Vec<ChildEdge>>,
     pub stubs: Mutex<HashMap<Pair, StubInfo>>,
+    /// Stubs written although nothing lists them (`insert_root_stub`).
+    pub root_stubs: Mutex<HashSet<Pair>>,
     /// Every non-artist pair fetched completely in this run, and every edge
     /// seen under any parent, by canonical pair (recorded by `flush`). Kept
     /// for the whole run: unlike the buffers above, flush never drains it,
@@ -220,6 +222,7 @@ impl State {
             is_rel: Mutex::new(Vec::new()),
             has_rel: Mutex::new(Vec::new()),
             stubs: Mutex::new(HashMap::new()),
+            root_stubs: Mutex::new(HashSet::new()),
             run_edges: Mutex::new(RunEdges::default()),
             preferred_keepers: Mutex::new(HashSet::new()),
             fetch_budget: AtomicUsize::new(usize::MAX),
@@ -370,6 +373,14 @@ impl State {
                 }
             }
         }
+    }
+
+    /// A stub for `pair` that the flush writes although no listing in this
+    /// run references it: a track known only from a recommendation, saved
+    /// unfetched so a later run's fetch fills it in (`ingest::save_stubs`).
+    pub fn insert_root_stub(&self, pair: Pair, info: StubInfo) {
+        self.root_stubs.lock().unwrap().insert(pair.clone());
+        self.insert_stub(pair, info);
     }
 
     /// When a flush of this state splits the entry `pair` is in, the part

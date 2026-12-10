@@ -4249,6 +4249,22 @@ impl MusicDb {
         .collect())
     }
 
+    /// Which of `ids` are still entries (a merge deletes the losing one).
+    pub async fn existing_entry_ids(&self, ids: &[i64]) -> Result<HashSet<i64>, Error> {
+        let mut found = HashSet::with_capacity(ids.len());
+        for chunk in ids.chunks(ID_QUERY_CHUNK) {
+            found.extend(
+                entry::Entity::find()
+                    .filter(entry::Column::Id.is_in(chunk.iter().copied()))
+                    .all(&self.db)
+                    .await?
+                    .into_iter()
+                    .map(|m| m.id),
+            );
+        }
+        Ok(found)
+    }
+
     /// The entry holding a pair whose identifier is exactly `identifier`,
     /// under any source (the first source by name when several share it),
     /// returned with that pair's source.
