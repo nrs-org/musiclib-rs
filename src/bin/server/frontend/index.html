@@ -6375,9 +6375,9 @@
       familiarFirst: true,
       batch: 100,
       // How auto-recommend splits each batch between this mix and the
-      // playing track's Spotify and YouTube radios (`SpotifyRadio`,
-      // `YouTubeRadio`): shares summing to 1, set with the split bar.
-      sources: { mix: 1 / 3, spotify: 1 / 3, youtube: 1 / 3 },
+      // playing track's radios (`Radios`): Spotify, YouTube Music, and
+      // youtube.com's Mix. Shares summing to 1, set with the split bar.
+      sources: { mix: 0.25, spotify: 0.25, ytmusic: 0.25, youtube: 0.25 },
       // The radios leave out tracks played within this many hours (0: off).
       radioSkipHours: 48,
     };
@@ -6411,13 +6411,15 @@
       // Before the split bar, a lone "Spotify radio share" (0.5 by default).
       const legacy = saved.sources ? null : saved.spotifyShare;
       if (typeof legacy === "number" && legacy !== 0.5) {
-        out.sources = { mix: 1 - legacy, spotify: legacy, youtube: 0 };
+        out.sources = { mix: 1 - legacy, spotify: legacy, ytmusic: 0, youtube: 0 };
       }
+      // Briefly, "youtube" was YouTube Music and there was no youtube.com.
+      if (saved.sources && !("ytmusic" in saved.sources)) out.sources = { ...DEFAULTS.sources };
       out.sources = normalizeSources(out.sources);
       return out;
     }
 
-    const SOURCE_KEYS = ["mix", "spotify", "youtube"];
+    const SOURCE_KEYS = ["mix", "spotify", "ytmusic", "youtube"];
 
     /// `sources` with every share a finite number >= 0 and the lot summing
     /// to 1 (all mix when nothing is left).
@@ -6428,7 +6430,7 @@
         out[k] = Number.isFinite(v) && v > 0 ? v : 0;
       }
       const total = SOURCE_KEYS.reduce((sum, k) => sum + out[k], 0);
-      if (!(total > 0)) return { mix: 1, spotify: 0, youtube: 0 };
+      if (!(total > 0)) return { mix: 1, spotify: 0, ytmusic: 0, youtube: 0 };
       for (const k of SOURCE_KEYS) out[k] /= total;
       return out;
     }
@@ -6875,7 +6877,8 @@
         values.forEach((v, i) => {
           segs[i].style.left = `${left * 100}%`;
           segs[i].style.width = `${v * 100}%`;
-          segs[i].textContent = v >= 0.16 ? `${slots[i].label} ${Math.round(v * 100)}%` : v >= 0.07 ? `${Math.round(v * 100)}%` : "";
+          const name = slots[i].short ?? slots[i].label;
+          segs[i].textContent = v >= 0.16 ? `${name} ${Math.round(v * 100)}%` : v >= 0.07 ? `${Math.round(v * 100)}%` : "";
           segs[i].title = `${slots[i].label}: ${Math.round(v * 100)}%`;
           left += v;
           if (handles[i]) {
@@ -7103,9 +7106,10 @@
             hint: "Auto-recommend adds 20 at a time with the same mix.",
           }),
           splitRow("sources", "Recommendation sources", [
-            { key: "mix", label: "Shuffle mix", color: "var(--brass)" },
-            { key: "spotify", label: "Spotify radio", color: "var(--verdigris)" },
-            { key: "youtube", label: "YouTube radio", color: "var(--type-track)" },
+            { key: "mix", label: "Shuffle mix", short: "Mix", color: "var(--brass)" },
+            { key: "spotify", label: "Spotify radio", short: "Spotify", color: "var(--verdigris)" },
+            { key: "ytmusic", label: "YouTube Music radio", short: "YT Music", color: "var(--type-artist)" },
+            { key: "youtube", label: "YouTube mix", short: "YouTube", color: "var(--danger)" },
           ], "How auto-recommend splits each batch of 20. Drag a boundary or type a share. The radios follow the playing track; at 0% Spotify is left alone. A radio that comes up short leaves the rest to the mix."),
           slider("radioSkipHours", "Radio skips plays from the last", {
             values: RADIO_SKIP_HOURS,
@@ -12539,20 +12543,23 @@
     return { recommend };
   })();
 
-  // YouTube Music's radio ("Start radio") of the track playing, or failing
-  // that of the latest queued track with a YouTube source, read through the
-  // server's ytmusicapi helper; personalized when the helper is signed in,
-  // and the account's Supermix when no seed has a YouTube source. Nothing
-  // plays anywhere. Null when there's no radio (no seed, signed out).
-  const YouTubeRadio = (() => {
+  // The YouTube radios of the track playing, or failing that of the latest
+  // queued track with a YouTube source, read through the server's
+  // ytmusicapi helper (nothing plays anywhere): YouTube Music's radio
+  // (`ytmusic`; with no seed, the signed-in account's Supermix) and
+  // youtube.com's Mix (`youtube`). Personalized when the helper is signed
+  // in. Null when there's no radio (no seed, signed out).
+  function youtubeRadio(name) {
     async function recommend(s, skip, limit) {
       const seeds = radioSeeds(s);
-      const res = await postJson("/api/radio/youtube", { seeds, skip, limit });
+      const res = await postJson(`/api/radio/${name}`, { seeds, skip, limit });
       if (!res.seed) return null;
       return res.entries.map((entry_id) => ({ entry_id }));
     }
     return { recommend };
-  })();
+  }
+  const YouTubeMusicRadio = youtubeRadio("ytmusic");
+  const YouTubeMix = youtubeRadio("youtube");
 
   /// The radios' seeds: the playing track, then the queue from its end.
   function radioSeeds(s) {
@@ -12585,8 +12592,9 @@
   // Auto-recommend: the server flags `wants_recommend` when fewer than a
   // few tracks are left ahead (repeat off), and the active device answers,
   // since the mix's settings and play log live in this browser. A batch
-  // splits between the YouTube and Spotify radios of what's playing and a
-  // shuffle-mix batch (the mix's "Recommendation sources"), spread through
+  // splits between the YouTube Music, youtube.com and Spotify radios of
+  // what's playing and a shuffle-mix batch (the mix's "Recommendation
+  // sources"), spread through
   // each other; the mix fills whatever a radio doesn't (no seed, Soloist
   // down, helper signed out). The radios ask in turn, each skipping what
   // the one before picked, so one song doesn't come from both. One
@@ -12603,12 +12611,17 @@
     try {
       const skip = s.queue.map((r) => r.entry_id);
       const wanted = apportion(ShuffleMix.sources(), RECOMMEND_BATCH);
-      const radios = { youtube: [], spotify: [] };
-      if (wanted.youtube > 0 || wanted.spotify > 0) {
+      const RADIOS = [
+        ["ytmusic", YouTubeMusicRadio, "YouTube Music"],
+        ["youtube", YouTubeMix, "YouTube"],
+        ["spotify", SpotifyRadio, "Spotify"],
+      ];
+      const radios = Object.fromEntries(RADIOS.map(([name]) => [name, []]));
+      if (RADIOS.some(([name]) => wanted[name] > 0)) {
         // Like the mix's new tracks, the radios skip what was played lately.
         const recent = await ShuffleMix.radioSkips().catch(() => []);
         const taken = [...skip];
-        for (const [name, radio, label] of [["youtube", YouTubeRadio, "YouTube"], ["spotify", SpotifyRadio, "Spotify"]]) {
+        for (const [name, radio, label] of RADIOS) {
           if (!(wanted[name] > 0)) continue;
           const radioSkip = [...new Set([...taken, ...recent])].slice(0, 400);
           radios[name] = (await radio.recommend(s, radioSkip, wanted[name]).catch((err) => {
@@ -12618,12 +12631,12 @@
           taken.push(...radios[name].map((t) => t.entry_id));
         }
       }
-      const fromRadios = [...radios.youtube, ...radios.spotify];
+      const fromRadios = Object.values(radios).flat();
       const mixWanted = RECOMMEND_BATCH - fromRadios.length;
       const mix = mixWanted > 0
         ? await ShuffleMix.generate(mixWanted, { skip: [...skip, ...fromRadios.map((t) => t.entry_id)] })
         : [];
-      const tracks = interleave(radios.spotify, radios.youtube, mix);
+      const tracks = interleave(radios.spotify, radios.ytmusic, radios.youtube, mix);
       if (!tracks.length) throw new Error("nothing to recommend");
       await Remote.command({ type: "recommend", items: tracks.map(queueItem) });
     } catch {

@@ -1,20 +1,21 @@
 # Radio recommendations
 
 When the queue runs low, the player's auto-recommend continues with a batch of
-20 tracks drawn from three sources:
+20 tracks drawn from four sources:
 
 - the shuffle mix;
 - the [Spotify radio](#spotify-radio) of the track that is playing;
-- the [YouTube Music radio](#youtube-music-radio) of that track.
+- the [YouTube Music radio](#youtube-music-radio) of that track;
+- the [YouTube mix](#youtube-mix) of that track, from youtube.com.
 
 **Shuffle all settings → Recommendation sources** is a bar split between the
-three. Drag a boundary (or focus it and use the arrow keys) to move share
+four. Drag a boundary (or focus it and use the arrow keys) to move share
 between its neighbours, or type a percentage; each 5% is one track of the
 batch. The default is an even split. The batch's tracks from each source are
 spread through each other.
 
-The YouTube radio is read first, then the Spotify radio, each skipping what
-the one before picked; the mix fills whatever a radio does not deliver (no
+The radios are read in turn (YouTube Music, YouTube, Spotify), each skipping
+what the ones before picked; the mix fills whatever a radio does not deliver (no
 seed, Soloist down, the helper signed out). A source at 0% is never contacted.
 
 ## Seeds and results
@@ -95,7 +96,7 @@ When Soloist is unreachable or the station does not load, the endpoint answers
 
 ## YouTube Music radio
 
-The YouTube radio is YouTube Music's "Start radio" for the seed's video, read
+The YouTube Music radio is YouTube Music's "Start radio" for the seed's video, read
 through the ytmusicapi helper (`YTMUSICAPI_SERVER_URL`), which speaks YouTube
 Music's InnerTube API. Nothing plays anywhere: the helper reads the watch
 queue YouTube would play, about 50 tracks. Each radio is cached for an hour.
@@ -125,7 +126,7 @@ out). The helper's other endpoints (search, artists, albums) stay signed out.
 
 ### API
 
-`POST /api/radio/youtube` takes the same body as the Spotify endpoint and
+`POST /api/radio/ytmusic` takes the same body as the Spotify endpoint and
 returns:
 
 - `seed`: `{"entry_id", "url", "playlist_id", "title"}` (`entry_id` is `null`
@@ -135,6 +136,39 @@ returns:
 - `personalized`: whether the helper was signed in.
 
 When the helper fails, the endpoint answers `502` with its error.
+
+## YouTube mix
+
+The YouTube mix is youtube.com's own recommendation for the seed's video: the
+Mix playlist its watch page plays next (about 25 tracks), read from the
+InnerTube API by the same helper. The watch page's related videos follow the
+Mix, but they are not all music (clips, streams), so they count only when the
+library already has them and are never imported.
+
+Signed out, the Mix is the same for everyone. Signed in with your YouTube
+cookies, YouTube personalizes the Mix and the related videos.
+
+### Signing in with cookies
+
+The helper reads youtube.com cookies from
+`~/.config/musiclib-rs/youtube-cookies.txt` (set `YOUTUBE_COOKIES_FILE` for
+another path), in the Netscape `cookies.txt` format that yt-dlp also reads.
+Export it from a browser logged in to YouTube with a cookies.txt extension,
+or with `yt-dlp --cookies-from-browser firefox --cookies <path> --skip-download
+<any video URL>`. Without that file the helper uses the cookie line of the
+YouTube Music sign-in file, which holds the same Google session.
+
+The helper reads the cookies on every request; no restart is needed. Answers
+read while signed out stay cached for up to an hour. The cookies are your
+Google session: keep the file private. A browser that logs out, or rotates
+the cookies, ends the session; export them again then. `personalized` in the
+answer says whether YouTube treated the request as signed in.
+
+### API
+
+`POST /api/radio/youtube` takes the same body and answers like the YouTube
+Music endpoint, with no Supermix fallback: a request with no YouTube seed gets
+`seed: null`. Its `tracks` list the related videos after the Mix.
 
 [soloist]: https://developer.spotify.com/documentation/soloist
 [key]: https://developer.spotify.com/dashboard/soloist
