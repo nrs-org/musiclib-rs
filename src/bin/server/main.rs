@@ -61,6 +61,8 @@ mod respond;
 mod roots;
 #[cfg(feature = "player")]
 mod spotify_auth;
+#[cfg(feature = "player")]
+mod spotify_radio;
 mod state;
 #[cfg(feature = "store_protocol")]
 mod store_protocol;
@@ -197,6 +199,10 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
     #[cfg(feature = "player")]
     if spotify_auth::handles(&path) {
         return Ok(spotify_auth::route(&state, &method, &path, body).await);
+    }
+    #[cfg(feature = "player")]
+    if spotify_radio::handles(&path) {
+        return Ok(spotify_radio::route(&state, &method, body).await);
     }
     #[cfg(feature = "player")]
     if playlists::handles(&path) {

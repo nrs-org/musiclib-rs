@@ -6284,6 +6284,9 @@
       placement: "spread",
       familiarFirst: true,
       batch: 100,
+      // What answers auto-recommend: "spotify" (the playing track's Spotify
+      // radio, see `SpotifyRadio`) or "mix" (a batch of this mix).
+      recommend: "spotify",
     };
     const PRESETS = [
       { id: "comfort", label: "Comfort", values: { familiar: 0.9, direct: 1, album: 0.5, artist: 0.2, sharpness: 2.5, cooldownHours: 12, cooldownStrength: 0.7 } },
@@ -6843,6 +6846,11 @@
             fmt: (v) => String(v),
             hint: "Auto-recommend adds 20 at a time with the same mix.",
           }),
+          el("div", { className: "mix-row" }, [
+            el("span", { className: "mix-label", text: "Auto-recommend" }),
+            el("span", {}, [seg("recommend", [["spotify", "Spotify radio"], ["mix", "This mix"]], "Auto-recommend")]),
+            el("span"),
+          ]),
         ]),
 
         group("Most likely familiar picks per batch", [refs.likely]),
@@ -7115,7 +7123,7 @@
     }
 
     updateRailButton();
-    return { generate, notePlayed, section, batchSize: () => settings.batch };
+    return { generate, notePlayed, section, batchSize: () => settings.batch, recommendSource: () => settings.recommend };
   })();
 
   // ---------- settings mode: playback source preference ----------
@@ -9942,6 +9950,8 @@
     // request. `items[i]` (`{ entry_id, source }`) plays as `ids[i]`, and
     // `idx` is the one playing now (see `spotifyRunFor`).
     let spotifyRun = null;
+    // The Spotify track id mounted now (see `holdSpotify`).
+    let spotifyMountedId = null;
     // The run item Spotify moved on to by itself, reported as the end of
     // the one before (`reportAdvanced`): once the server's snapshot names
     // it, the engine adopts what's already playing instead of remounting.
@@ -10706,6 +10716,7 @@
     // as the next of the current run, so nothing is sent at all.
     function mountSpotify(spotifyId, title, entryId, { startAt, autoplay, run = [], adopt = false }) {
       const token = mountToken;
+      spotifyMountedId = spotifyId;
       if (adopt && spotifyRun) spotifyRun.idx += 1;
       else if (run.length) {
         spotifyRun = {
@@ -12090,7 +12101,31 @@
 
     Remote.subscribe(onSnapshot);
 
+    // Spotify radio (`SpotifyRadio`) plays its station on the account's
+    // Soloist device, which takes the account's playback from this tab's
+    // Spotify engine. `holdSpotify` notes where the engine was; the function
+    // it resolves to puts the track back there, playing or paused as it was.
+    // An album run handed to Spotify ends (the rest plays track by track).
+    async function holdSpotify() {
+      if (provider !== "spotify" || spotifyPending || !spotifyMountedId) return null;
+      const token = mountToken;
+      const id = spotifyMountedId;
+      const state = await Spotify.getCurrentState().catch(() => null);
+      if (!state || token !== mountToken) return null;
+      const heldAt = performance.now();
+      return () => {
+        if (token !== mountToken) return;
+        spotifyRun = null;
+        if (state.paused) {
+          spotifyPending = { ids: [id], positionMs: state.position, token };
+        } else {
+          startSpotify([id], state.position + (performance.now() - heldAt), token);
+        }
+      };
+    }
+
     return {
+      holdSpotify,
       togglePlay,
       isPlayingEntry,
       openFinder,
@@ -12218,11 +12253,40 @@
     return playbackCommand({ type: "shuffle_library", items: tracks.map(queueItem) });
   }
 
+  // Spotify radio (`spotify_radio.rs`): library entries from the Spotify
+  // station of the track playing, or failing that of the latest queued
+  // track with a Spotify source, read off the account's Soloist device.
+  // The server imports station tracks missing from the library in the
+  // background; later stations include them. Null when no seed has a
+  // Spotify source.
+  const SpotifyRadio = (() => {
+    async function recommend(s, skip) {
+      const current = s.current?.entry_id;
+      const queued = s.queue.map((r) => r.entry_id).reverse();
+      const seeds = [...new Set([current, ...queued].filter((id) => id != null))];
+      if (!seeds.length) return null;
+      // A harvest takes the account's playback, this tab's Spotify engine
+      // included: take it back once the station has been read.
+      const resume = await Player.holdSpotify();
+      let res;
+      try {
+        res = await postJson("/api/radio/spotify", { seeds, skip, limit: 20 });
+      } finally {
+        if (resume && res?.harvested !== false) resume();
+      }
+      if (!res.seed) return null;
+      return res.entries.map((entry_id) => ({ entry_id }));
+    }
+    return { recommend };
+  })();
+
   // Auto-recommend: the server flags `wants_recommend` when fewer than a
-  // few tracks are left ahead (repeat off), and the active device answers
-  // with a shuffle-mix batch, since the mix's settings and play log live in
-  // this browser. One request at a time; after a failure or an empty batch,
-  // wait before asking again instead of retrying on every snapshot.
+  // few tracks are left ahead (repeat off), and the active device answers,
+  // since the mix's settings and play log live in this browser: with the
+  // Spotify radio of what's playing (the default), or a shuffle-mix batch
+  // when that's off, finds nothing or fails. One request at a time; after a
+  // failure or an empty batch, wait before asking again instead of retrying
+  // on every snapshot.
   const RECOMMEND_RETRY_MS = 15000;
   let recommendInFlight = false;
   let recommendFailedAt = -Infinity;
@@ -12232,7 +12296,14 @@
     recommendInFlight = true;
     try {
       const skip = s.queue.map((r) => r.entry_id);
-      const tracks = await ShuffleMix.generate(20, { skip });
+      let tracks = [];
+      if (ShuffleMix.recommendSource() === "spotify") {
+        tracks = (await SpotifyRadio.recommend(s, skip).catch((err) => {
+          console.warn("Spotify radio failed; using the shuffle mix", err);
+          return null;
+        })) ?? [];
+      }
+      if (!tracks.length) tracks = await ShuffleMix.generate(20, { skip });
       if (!tracks.length) throw new Error("nothing to recommend");
       await Remote.command({ type: "recommend", items: tracks.map(queueItem) });
     } catch {

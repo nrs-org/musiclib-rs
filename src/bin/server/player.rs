@@ -758,7 +758,6 @@ async fn ingest(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
         Arc::clone(&state.providers)
     };
 
-    let job_state = Arc::clone(state);
     let meta = crate::jobs::JobMeta {
         label: format!("Import {query}"),
         trigger: crate::jobs::Trigger::Manual,
@@ -771,7 +770,40 @@ async fn ingest(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
             "refresh": req.refresh,
         }),
     };
-    let job_id = state.jobs.spawn("ingest", meta, move |handle| async move {
+    let job_id = spawn_ingest_job(state, query, pool, options_id, providers, meta, None);
+
+    respond::json(
+        StatusCode::ACCEPTED,
+        json!({ "job_id": job_id, "op": "ingest", "status": "pending" }),
+    )
+}
+
+/// Runs `ingest_entry` for `query` as an `ingest` job; returns its id. The
+/// job succeeds with `{"entry_id"}`, or fails when no provider recognised
+/// the query. With a `gate`, the job waits for one of its permits before
+/// importing: imports sharing a one-permit gate run one at a time instead
+/// of all competing for the database and memory at once.
+pub(crate) fn spawn_ingest_job(
+    state: &Arc<AppState>,
+    query: String,
+    pool: Arc<musiclib_rs::providers::types::EntryFetchOptionsPool>,
+    options_id: musiclib_rs::providers::types::OptionsId,
+    providers: Arc<Vec<Arc<dyn musiclib_rs::providers::FetchProvider>>>,
+    meta: crate::jobs::JobMeta,
+    gate: Option<Arc<tokio::sync::Semaphore>>,
+) -> String {
+    let job_state = Arc::clone(state);
+    state.jobs.spawn("ingest", meta, move |handle| async move {
+        let _permit = match gate {
+            Some(gate) => {
+                handle.progress("queued", "waiting for earlier imports");
+                match gate.acquire_owned().await {
+                    Ok(permit) => Some(permit),
+                    Err(_) => return handle.fail("internal", "import queue closed"),
+                }
+            }
+            None => None,
+        };
         handle.progress("fetching", "running import pipeline");
         let usage = musiclib_rs::http::usage::Usage::new();
         let sink = crate::ingest_progress::JobProgressSink::new(handle.clone(), Arc::clone(&usage));
@@ -795,12 +827,7 @@ async fn ingest(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
             },
             Err(e) => handle.fail("provider_error", e.to_string()),
         }
-    });
-
-    respond::json(
-        StatusCode::ACCEPTED,
-        json!({ "job_id": job_id, "op": "ingest", "status": "pending" }),
-    )
+    })
 }
 
 async fn job_status(state: &Arc<AppState>, id: &str) -> HyperResponse {
