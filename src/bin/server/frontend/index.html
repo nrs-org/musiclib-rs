@@ -1109,9 +1109,122 @@
 
   .mix-row.is-off > label { color: var(--ink-faint); }
 
-  /* Recommendation sources: one bar split between them. */
-  .split-row .split-bar,
-  .split-row .split-chips { grid-column: 2 / -1; }
+  /* Recommendation profiles (`Recommend`). */
+  .profile-uses {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 22px;
+    margin: 0 0 16px;
+  }
+
+  .profile-uses label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--ink-soft);
+  }
+
+  .profile-uses input { width: 5em; }
+
+  .profile-uses select,
+  .profile-uses input,
+  .profile-add select,
+  .profile-head input,
+  .rail-select {
+    font: inherit;
+    font-size: 13px;
+    padding: 4px 6px;
+    border: 1px solid var(--rail);
+    background: var(--paper-deep);
+    color: var(--ink);
+  }
+
+  .profile-list {
+    list-style: none;
+    margin: 0 0 10px;
+    padding: 0;
+    border: 1px solid var(--rail);
+  }
+
+  .profile-list li + li { border-top: 1px solid var(--rail); }
+
+  .profile-list button {
+    all: unset;
+    box-sizing: border-box;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 10px minmax(0, 1fr) auto;
+    gap: 2px 10px;
+    align-items: baseline;
+    padding: 8px 10px;
+    cursor: pointer;
+    background: var(--paper-deep);
+  }
+
+  .profile-list button:hover { background: var(--paper-deeper); }
+  .profile-list button[aria-pressed="true"] {
+    background: var(--paper-deeper);
+    box-shadow: inset 3px 0 0 var(--brass);
+  }
+  .profile-list button:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }
+
+  .profile-list .swatch { width: 10px; height: 10px; border-radius: 2px; align-self: center; }
+  .profile-list .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .profile-list .type { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); }
+  .profile-list .summary {
+    grid-column: 2 / -1;
+    font-size: 12px;
+    color: var(--ink-faint);
+    overflow-wrap: anywhere;
+  }
+
+  .profile-add { margin: 0 0 12px; }
+
+  .profile-editor {
+    border: 1px solid var(--rail);
+    padding: 14px 16px 6px;
+    margin-top: 6px;
+  }
+
+  .profile-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .profile-head input {
+    flex: 1;
+    min-width: 10em;
+    font-family: var(--serif);
+    font-size: 17px;
+  }
+
+  .profile-head .ghost-btn:disabled { opacity: 0.45; cursor: default; }
+
+  .mix-editor .mix-head h3 {
+    font-family: var(--serif);
+    font-size: 16px;
+    font-weight: 500;
+    margin: 0;
+  }
+
+  .split-editor { margin: 0 0 10px; }
+
+  .split-chip .chip-x {
+    border: 0;
+    padding: 0 2px;
+    background: none;
+    font: inherit;
+    color: var(--ink-faint);
+    cursor: pointer;
+  }
+
+  .split-chip .chip-x:hover { color: var(--danger); }
+
+  .rail-select { max-width: 9em; padding: 2px 4px; font-size: 12px; text-overflow: ellipsis; }
 
   .split-bar {
     position: relative;
@@ -4723,7 +4836,8 @@
           </span>
           <span class="rail-head-actions">
             <button id="shuffle-library" class="ghost-btn" type="button" title="Play a shuffle of your library, mixing familiar and new tracks">Shuffle all</button>
-            <button id="shuffle-mix" class="ghost-btn" type="button" title="Shuffle mix settings" aria-label="Shuffle mix settings"></button>
+            <select id="shuffle-profile" class="rail-select" aria-label="Profile Shuffle all plays" title="Profile Shuffle all plays"></select>
+            <button id="shuffle-mix" class="ghost-btn" type="button" title="Recommendation settings" aria-label="Recommendation settings"></button>
           </span>
         </div>
         <nav class="mode-switcher" id="mode-switcher" aria-label="View">
@@ -6376,8 +6490,8 @@
     // Cooldown half-life choices in hours: a log-ish scale reads better on
     // one slider than linear hours.
     const HALF_LIVES = [0, 1, 2, 4, 6, 12, 24, 48, 72, 168, 336, 720];
-    // Choices for "Radio skips plays from the last", in hours (0: off).
-    const RADIO_SKIP_HOURS = [0, 1, 3, 6, 12, 24, 48, 72, 168, 336, 720];
+    // A mix profile's settings (see `Recommend`): every profile of type
+    // "mix" holds one of these.
     const DEFAULTS = {
       familiar: 0.7,
       directOn: true,
@@ -6396,13 +6510,6 @@
       perSourceCap: 4,
       placement: "spread",
       familiarFirst: true,
-      batch: 100,
-      // How auto-recommend splits each batch between this mix and the
-      // playing track's radios (`Radios`): Spotify, YouTube Music, and
-      // youtube.com's Mix. Shares summing to 1, set with the split bar.
-      sources: { mix: 0.25, spotify: 0.25, ytmusic: 0.25, youtube: 0.25 },
-      // The radios leave out tracks played within this many hours (0: off).
-      radioSkipHours: 48,
     };
     const PRESETS = [
       { id: "comfort", label: "Comfort", values: { familiar: 0.9, direct: 1, album: 0.5, artist: 0.2, sharpness: 2.5, cooldownHours: 12, cooldownStrength: 0.7 } },
@@ -6425,40 +6532,35 @@
       } catch {}
     }
 
-    function loadSettings() {
-      const saved = readJson(SETTINGS_KEY, {});
+    /// `saved` as mix settings: every DEFAULTS key, of its type.
+    function normalize(saved) {
       const out = { ...DEFAULTS };
       for (const k of Object.keys(DEFAULTS)) {
-        if (typeof saved[k] === typeof DEFAULTS[k]) out[k] = saved[k];
+        if (typeof saved?.[k] === typeof DEFAULTS[k]) out[k] = saved[k];
       }
-      // Before the split bar, a lone "Spotify radio share" (0.5 by default).
-      const legacy = saved.sources ? null : saved.spotifyShare;
-      if (typeof legacy === "number" && legacy !== 0.5) {
-        out.sources = { mix: 1 - legacy, spotify: legacy, ytmusic: 0, youtube: 0 };
-      }
-      // Briefly, "youtube" was YouTube Music and there was no youtube.com.
-      if (saved.sources && !("ytmusic" in saved.sources)) out.sources = { ...DEFAULTS.sources };
-      out.sources = normalizeSources(out.sources);
       return out;
     }
 
-    const SOURCE_KEYS = ["mix", "spotify", "ytmusic", "youtube"];
-
-    /// `sources` with every share a finite number >= 0 and the lot summing
-    /// to 1 (all mix when nothing is left).
-    function normalizeSources(sources) {
-      const out = {};
-      for (const k of SOURCE_KEYS) {
-        const v = Number(sources?.[k]);
-        out[k] = Number.isFinite(v) && v > 0 ? v : 0;
-      }
-      const total = SOURCE_KEYS.reduce((sum, k) => sum + out[k], 0);
-      if (!(total > 0)) return { mix: 1, spotify: 0, ytmusic: 0, youtube: 0 };
-      for (const k of SOURCE_KEYS) out[k] /= total;
-      return out;
+    /// What this browser kept before profiles lived on the server (the mix
+    /// settings, plus the old batch size, source split and radio skip
+    /// window), for `Recommend`'s one-time migration.
+    function legacySettings() {
+      return readJson(SETTINGS_KEY, null);
     }
 
-    let settings = loadSettings();
+    // The mix profile the settings page is editing (`edit`); until profiles
+    // load, this browser's old settings.
+    let settings = normalize(readJson(SETTINGS_KEY, {}));
+    let onEdit = null;
+
+    /// Points the settings controls at a mix profile's `values`; each
+    /// change is handed to `onChange` with the whole new settings.
+    function edit(values, onChange) {
+      settings = normalize(values);
+      onEdit = onChange;
+      syncControls();
+      schedule();
+    }
     // entry id -> last time it started a counted play (ms).
     let plays = {};
     let playsLoadedAt = 0;
@@ -6491,7 +6593,7 @@
 
     function set(patch) {
       settings = { ...settings, ...patch };
-      writeJson(SETTINGS_KEY, settings);
+      onEdit?.(settings);
       syncControls();
       schedule();
     }
@@ -6695,19 +6797,21 @@
         .map(([id]) => Number(id));
     }
 
-    /// What Spotify radio leaves out: entries played within the
-    /// "Radio skips plays from the last" setting, most recent first.
-    async function radioSkips() {
-      if (!(settings.radioSkipHours > 0)) return [];
+    /// Entries played within the last `hours`, most recent first (none
+    /// for 0): what a radio profile leaves out.
+    async function playedSince(hours) {
+      if (!(hours > 0)) return [];
       await loadPlays();
-      return playedWithin(settings.radioSkipHours * 3.6e6);
+      return playedWithin(hours * 3.6e6);
     }
 
     /// One batch of `n` queue items (`{entry_id, title, mix}`, `mix` being
     /// the tier or "new"), arranged per the settings. `skip` ids (already
     /// queued) are never drawn.
-    async function generate(n, { skip = [] } = {}) {
-      const s = settings;
+    /// A batch of `n` from mix settings `s` (by default, the ones being
+    /// edited).
+    async function generate(n, { skip = [], settings: s = settings } = {}) {
+      s = normalize(s);
       await Promise.all([loadPool(), loadPlays()]);
       const skipSet = new Set(skip.map(Number));
       const { rows } = weigh(s);
@@ -6737,28 +6841,21 @@
     let refs = {};
     let renderHandle = null;
     let previewItems = [];
+    const PREVIEW_BATCH = 50;
 
     function syncControls() {
       for (const sync of syncers) sync();
-      updateRailButton();
     }
 
     function schedule() {
-      if (!sectionEl || !sectionEl.isConnected) {
-        updateRailButton();
-        return;
-      }
+      if (!sectionEl || !sectionEl.isConnected) return;
       clearTimeout(renderHandle);
       renderHandle = setTimeout(renderDerived, 90);
     }
 
-    function updateRailButton() {
-      const pct = Math.round(settings.familiar * 100);
-      shuffleMixBtn.innerHTML = svgIcon("sliders", 13) + `<span>${pct}%</span>`;
-      shuffleMixBtn.title = `Shuffle mix: ${pct}% familiar, ${100 - pct}% new. Click to adjust.`;
-    }
 
     const fmtNum = (n) => Number(n).toLocaleString();
+    const fmtHours = (h) => (h === 0 ? "off" : h < 48 ? `${h} h` : `${Math.round(h / 24)} d`);
     const fmtPct = (x) => `${Math.round(x * 100)}%`;
 
     function slider(key, label, { min, max, step, fmt, hint, values, enabled }) {
@@ -6791,136 +6888,6 @@
         if (enabled) input.disabled = !enabled();
       });
       return row;
-    }
-
-    /// A bar split between `slots` (`{key, label, color}`), stored as
-    /// `settings[key]`: shares summing to 1 (`normalizeSources`). Dragging a
-    /// boundary (or arrowing it, 5% a step) trades share between its two
-    /// neighbours; typing a share takes it from (or gives it to) the others
-    /// in proportion. Each 5% is one track of a 20-track batch.
-    function splitRow(key, label, slots, hint) {
-      const STEP = 0.05;
-      const snap = (x) => Math.round(x / STEP) * STEP;
-      const shares = () => slots.map((slot) => settings[key][slot.key] ?? 0);
-      const commit = (values) =>
-        set({ [key]: normalizeSources(Object.fromEntries(slots.map((slot, i) => [slot.key, Math.max(0, values[i])]))) });
-      let live = null; // shares while dragging, committed on release
-
-      const segs = slots.map((slot) => el("span", { className: "split-seg" }));
-      segs.forEach((seg, i) => (seg.style.background = slots[i].color));
-      const handles = slots.slice(0, -1).map((_, i) => {
-        const handle = el("span", {
-          className: "split-handle",
-          role: "slider",
-          tabindex: "0",
-          "aria-label": `${slots[i].label} | ${slots[i + 1].label}`,
-        });
-        const bounds = (values) => {
-          const lower = values.slice(0, i).reduce((a, b) => a + b, 0);
-          return [lower, lower + values[i] + values[i + 1]];
-        };
-        const moveTo = (values, at) => {
-          const [lower, upper] = bounds(values);
-          const edge = Math.min(upper, Math.max(lower, at));
-          const next = [...values];
-          next[i] = edge - lower;
-          next[i + 1] = upper - edge;
-          return next;
-        };
-        handle.onpointerdown = (ev) => {
-          ev.preventDefault();
-          handle.setPointerCapture(ev.pointerId);
-          live = shares();
-          const rect = bar.getBoundingClientRect();
-          const onMove = (e) => {
-            live = moveTo(live, snap((e.clientX - rect.left) / rect.width));
-            paint(live);
-          };
-          const onUp = () => {
-            handle.removeEventListener("pointermove", onMove);
-            handle.removeEventListener("pointerup", onUp);
-            handle.removeEventListener("pointercancel", onUp);
-            const done = live;
-            live = null;
-            commit(done);
-          };
-          handle.addEventListener("pointermove", onMove);
-          handle.addEventListener("pointerup", onUp);
-          handle.addEventListener("pointercancel", onUp);
-        };
-        handle.onkeydown = (ev) => {
-          const dir = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[ev.key];
-          if (!dir) return;
-          ev.preventDefault();
-          const values = shares();
-          const edge = values.slice(0, i + 1).reduce((a, b) => a + b, 0);
-          commit(moveTo(values, snap(edge + dir * STEP)));
-        };
-        return handle;
-      });
-      const bar = el("div", { className: "split-bar" }, [...segs, ...handles]);
-
-      const inputs = slots.map((slot, i) => {
-        const input = el("input", {
-          type: "number",
-          min: "0",
-          max: "100",
-          step: "5",
-          "aria-label": `${slot.label} share in percent`,
-        });
-        input.onchange = () => {
-          const want = Math.min(1, Math.max(0, Number(input.value) / 100));
-          if (!Number.isFinite(want)) return syncControls();
-          const values = shares();
-          const rest = 1 - values[i];
-          // Others keep their proportions; if they're all at 0, they split evenly.
-          const next = values.map((v, j) =>
-            j === i ? want : rest > 0 ? (v / rest) * (1 - want) : (1 - want) / (slots.length - 1)
-          );
-          commit(next);
-        };
-        return input;
-      });
-      const chips = el("div", { className: "split-chips" }, [
-        ...slots.map((slot, i) => {
-          const swatch = el("span", { className: "split-swatch" });
-          swatch.style.background = slot.color;
-          return el("label", { className: "split-chip" }, [swatch, el("span", { text: slot.label }), inputs[i], el("span", { text: "%" })]);
-        }),
-        el("button", {
-          type: "button",
-          className: "split-even",
-          text: "split evenly",
-          onclick: () => commit(slots.map(() => 1 / slots.length)),
-        }),
-      ]);
-
-      function paint(values) {
-        let left = 0;
-        values.forEach((v, i) => {
-          segs[i].style.left = `${left * 100}%`;
-          segs[i].style.width = `${v * 100}%`;
-          const name = slots[i].short ?? slots[i].label;
-          segs[i].textContent = v >= 0.16 ? `${name} ${Math.round(v * 100)}%` : v >= 0.07 ? `${Math.round(v * 100)}%` : "";
-          segs[i].title = `${slots[i].label}: ${Math.round(v * 100)}%`;
-          left += v;
-          if (handles[i]) {
-            handles[i].style.left = `${left * 100}%`;
-            handles[i].setAttribute("aria-valuenow", String(Math.round(left * 100)));
-            handles[i].setAttribute("aria-valuetext", `${slots[i].label} ${Math.round(v * 100)}%, ${slots[i + 1].label} ${Math.round(values[i + 1] * 100)}%`);
-          }
-          if (document.activeElement !== inputs[i]) inputs[i].value = String(Math.round(v * 100));
-        });
-      }
-      syncers.push(() => {
-        if (!live) paint(shares());
-      });
-      return el("div", { className: "mix-row split-row" }, [
-        el("span", { className: "mix-label", text: label }),
-        bar,
-        chips,
-        hint ? el("span", { className: "mix-hint", text: hint }) : null,
-      ]);
     }
 
     function seg(key, options, label) {
@@ -7008,15 +6975,15 @@
         onclick: () => previewItems.length && playMixBatch(previewItems),
       });
 
-      sectionEl = el("div", { className: "settings-section", id: "shuffle-mix-settings" }, [
+      sectionEl = el("div", { className: "mix-editor" }, [
         el("div", { className: "mix-head" }, [
-          el("h2", { text: "Shuffle mix" }),
+          el("h3", { text: "Mix settings" }),
           el("span", { className: "mix-seg", role: "group", "aria-label": "Presets" }, presetButtons),
         ]),
         el("p", {
           className: "sub",
           text:
-            "Shuffle all and auto-recommend fill each batch with familiar tracks (ones NRS has scored, directly or through an album or artist) and new tracks from the rest of your library.",
+            "A shuffle mix fills its share with familiar tracks (ones NRS has scored, directly or through an album or artist) and new tracks from the rest of your library.",
         }),
         refs.pool,
         refs.bar,
@@ -7121,24 +7088,6 @@
             el("span", {}, [check("familiarFirst", "Start with a familiar track")]),
             el("span"),
           ]),
-          slider("batch", "Shuffle all batch", {
-            min: 20,
-            max: 300,
-            step: 10,
-            fmt: (v) => String(v),
-            hint: "Auto-recommend adds 20 at a time with the same mix.",
-          }),
-          splitRow("sources", "Recommendation sources", [
-            { key: "mix", label: "Shuffle mix", short: "Mix", color: "var(--brass)" },
-            { key: "spotify", label: "Spotify radio", short: "Spotify", color: "var(--verdigris)" },
-            { key: "ytmusic", label: "YouTube Music radio", short: "YT Music", color: "var(--type-artist)" },
-            { key: "youtube", label: "YouTube mix", short: "YouTube", color: "var(--danger)" },
-          ], "How auto-recommend splits each batch of 20. Drag a boundary or type a share. The radios follow the playing track; at 0% Spotify is left alone. A radio that comes up short leaves the rest to the mix."),
-          slider("radioSkipHours", "Radio skips plays from the last", {
-            values: RADIO_SKIP_HOURS,
-            fmt: (h) => (h === 0 ? "off" : h < 48 ? `${h} h` : `${Math.round(h / 24)} d`),
-            hint: "The radios leave out tracks played this recently. Off lets them bring back anything.",
-          }),
         ]),
 
         group("Most likely familiar picks per batch", [refs.likely]),
@@ -7151,7 +7100,7 @@
               text: "Preview a batch",
               onclick: async () => {
                 try {
-                  previewItems = await generate(settings.batch);
+                  previewItems = await generate(PREVIEW_BATCH);
                 } catch (err) {
                   setStatus(`Couldn't build a batch: ${err.message}`);
                   return;
@@ -7410,8 +7359,7 @@
       });
     }
 
-    updateRailButton();
-    return { generate, notePlayed, section, batchSize: () => settings.batch, sources: () => ({ ...settings.sources }), radioSkips };
+    return { generate, notePlayed, section, edit, normalize, legacySettings, playedSince, PRESETS, fmtHours };
   })();
 
   // ---------- settings mode: playback source preference ----------
@@ -7663,7 +7611,7 @@
 
       viewEl.appendChild(
         el("div", { className: "settings-view has-mix" }, [
-          ShuffleMix.section(),
+          Recommend.section(),
           LastFmSettings.section(),
           YouTubeAccountSettings.section(),
           el("div", { className: "settings-section" }, [
@@ -12639,13 +12587,14 @@
 
   /// "Shuffle all" in the rail header — there's no playlist concept yet, so
   /// this is the closest equivalent to Spotify's Liked-Songs shuffle: a
-  /// playable batch mixing familiar and new tracks (see `ShuffleMix`),
-  /// played on the shared session in the order the mix arranged it.
+  /// batch from the "Shuffle all" profile (see `Recommend`; the rail's
+  /// dropdown picks it), played on the shared session in its order.
   async function shuffleLibrary() {
     setStatus("Shuffling your library…");
     let tracks = [];
     try {
-      tracks = await ShuffleMix.generate(ShuffleMix.batchSize());
+      const d = await Recommend.load();
+      tracks = await Recommend.generate(d.shuffle, d.shuffleBatch);
     } catch (err) {
       setStatus(`Couldn't shuffle the library: ${err.message}`);
       return;
@@ -12663,52 +12612,9 @@
     return playbackCommand({ type: "shuffle_library", items: tracks.map(queueItem) });
   }
 
-  // Spotify radio (`spotify_radio.rs`): library entries from the Spotify
-  // station of the track playing, or failing that of the latest queued
-  // track with a Spotify source, read off the account's Soloist device.
-  // The server imports station tracks missing from the library in the
-  // background; later stations include them. Null when no seed has a
-  // Spotify source.
-  const SpotifyRadio = (() => {
-    async function recommend(s, skip, limit) {
-      const seeds = radioSeeds(s);
-      if (!seeds.length) return null;
-      // A harvest takes the account's playback, this tab's Spotify engine
-      // included: take it back once the station has been read.
-      const resume = await Player.holdSpotify();
-      let res;
-      try {
-        res = await postJson("/api/radio/spotify", { seeds, skip, limit });
-      } finally {
-        if (resume && res?.harvested !== false) resume();
-      }
-      if (!res.seed) return null;
-      return res.entries.map((entry_id) => ({ entry_id }));
-    }
-    return { recommend };
-  })();
-
-  // The YouTube radios of the track playing, or failing that of the latest
-  // queued track with a YouTube source, read through the server's
-  // ytmusicapi helper (nothing plays anywhere): YouTube Music's radio
-  // (`ytmusic`; with no seed, the signed-in account's Supermix) and
-  // youtube.com's Mix (`youtube`). Personalized when the helper is signed
-  // in. Null when there's no radio (no seed, signed out).
-  function youtubeRadio(name) {
-    async function recommend(s, skip, limit) {
-      const seeds = radioSeeds(s);
-      const res = await postJson(`/api/radio/${name}`, { seeds, skip, limit });
-      if (!res.seed) return null;
-      return res.entries.map((entry_id) => ({ entry_id }));
-    }
-    return { recommend };
-  }
-  const YouTubeMusicRadio = youtubeRadio("ytmusic");
-  const YouTubeMix = youtubeRadio("youtube");
-
   /// The radios' seeds: the playing track, then the queue from its end.
   function radioSeeds(s) {
-    const queued = s.queue.map((r) => r.entry_id).reverse();
+    const queued = (s.queue ?? []).map((r) => r.entry_id).reverse();
     return [...new Set([s.current?.entry_id, ...queued].filter((id) => id != null))];
   }
 
@@ -12734,15 +12640,756 @@
     return counts;
   }
 
+  // ---------- recommendation profiles ----------
+  //
+  // What auto-recommend and "Shuffle all" draw from, kept on the server
+  // (`recommend_profiles.rs`) so every device shares them. A profile is a
+  // named source of tracks with its own settings:
+  // - "mix": a shuffle mix (`ShuffleMix` settings);
+  // - "spotify", "ytmusic", "youtube": a radio of what's playing (see
+  //   `radio.rs`), skipping tracks played within `skipHours`, with the
+  //   radio's options (`import`, `signedIn`, `related`, `fallback`);
+  // - "blend": other profiles in proportions (`parts`), blends included, as
+  //   long as no blend ends up inside itself.
+  // The document's `auto` names the profile auto-recommend uses, `shuffle`
+  // the one "Shuffle all" plays (`shuffleBatch` tracks at a time).
+  //
+  // Edits apply here at once and reach the server after a short pause;
+  // when another device saved first (409), they're applied again on top of
+  // its version.
+  const Recommend = (() => {
+    const PATH = "/api/recommend/profiles";
+    const MAX_AGE_MS = 30 * 1000;
+    const SAVE_DELAY_MS = 500;
+    const RADIO_SKIP_HOURS = [0, 1, 3, 6, 12, 24, 48, 72, 168, 336, 720];
+    const TYPES = {
+      mix: "Shuffle mix",
+      spotify: "Spotify radio",
+      ytmusic: "YouTube Music radio",
+      youtube: "YouTube mix",
+      blend: "Blend",
+    };
+    const RADIO_DEFAULTS = {
+      spotify: { skipHours: 48, import: true },
+      ytmusic: { skipHours: 48, import: true, signedIn: true, fallback: true },
+      youtube: { skipHours: 48, import: true, signedIn: true, related: true },
+    };
+    const PALETTE = [
+      "var(--brass)",
+      "var(--verdigris)",
+      "var(--type-artist)",
+      "var(--danger)",
+      "var(--type-release-group)",
+      "var(--type-release)",
+      "var(--type-track)",
+      "var(--ink-soft)",
+    ];
+
+    let doc = null;
+    let loadedAt = 0;
+    let loading = null;
+    let pending = []; // edits not yet saved, oldest first
+    let saveTimer = null;
+    let saving = null;
+
+    const newId = () => `p_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    const byId = (d, id) => d?.profiles.find((p) => p.id === id) ?? null;
+
+    function normalizeSettings(type, v) {
+      if (type === "mix") return ShuffleMix.normalize(v);
+      if (type === "blend") {
+        const parts = Array.isArray(v?.parts) ? v.parts : [];
+        return {
+          parts: parts
+            .filter((pt) => typeof pt?.profile === "string")
+            .map((pt) => ({ profile: pt.profile, share: Math.max(0, Number(pt.share) || 0) })),
+        };
+      }
+      const out = { ...RADIO_DEFAULTS[type] };
+      for (const k of Object.keys(out)) if (typeof v?.[k] === typeof out[k]) out[k] = v[k];
+      return out;
+    }
+
+    function normalizeDoc(d) {
+      const profiles = (Array.isArray(d?.profiles) ? d.profiles : [])
+        .filter((p) => p && typeof p.id === "string" && TYPES[p.type])
+        .map((p) => ({
+          id: p.id,
+          name: String(p.name || TYPES[p.type]),
+          type: p.type,
+          settings: normalizeSettings(p.type, p.settings),
+        }));
+      const ids = new Set(profiles.map((p) => p.id));
+      for (const p of profiles) {
+        if (p.type !== "blend") continue;
+        const seen = new Set();
+        p.settings.parts = p.settings.parts.filter(
+          (pt) => ids.has(pt.profile) && pt.profile !== p.id && !seen.has(pt.profile) && seen.add(pt.profile)
+        );
+      }
+      const pick = (id) => (ids.has(id) ? id : profiles[0]?.id ?? null);
+      return {
+        revision: Number(d?.revision) || 0,
+        auto: pick(d?.auto),
+        shuffle: pick(d?.shuffle),
+        shuffleBatch: Math.min(300, Math.max(20, Math.round(Number(d?.shuffleBatch) || 100))),
+        profiles,
+      };
+    }
+
+    /// The first document, from what this browser kept before profiles
+    /// lived on the server: its mix, the three radios with its radio skip
+    /// window, and a blend of the four in its source split.
+    function migrate() {
+      const legacy = ShuffleMix.legacySettings() || {};
+      const mix = { id: newId(), name: "Shuffle mix", type: "mix", settings: ShuffleMix.normalize(legacy) };
+      const skipHours = typeof legacy.radioSkipHours === "number" ? legacy.radioSkipHours : 48;
+      const radios = ["spotify", "ytmusic", "youtube"].map((type) => ({
+        id: newId(),
+        name: TYPES[type],
+        type,
+        settings: { ...RADIO_DEFAULTS[type], skipHours },
+      }));
+      let shares = { mix: 0.25, spotify: 0.25, ytmusic: 0.25, youtube: 0.25 };
+      if (legacy.sources && "ytmusic" in legacy.sources) shares = legacy.sources;
+      else if (typeof legacy.spotifyShare === "number" && legacy.spotifyShare !== 0.5) {
+        shares = { mix: 1 - legacy.spotifyShare, spotify: legacy.spotifyShare, ytmusic: 0, youtube: 0 };
+      }
+      const blend = {
+        id: newId(),
+        name: "Auto-recommend",
+        type: "blend",
+        settings: {
+          parts: [mix, ...radios].map((p) => ({ profile: p.id, share: Number(shares[p.type]) || 0 })),
+        },
+      };
+      return {
+        revision: 0,
+        auto: blend.id,
+        shuffle: mix.id,
+        shuffleBatch: typeof legacy.batch === "number" ? legacy.batch : 100,
+        profiles: [mix, ...radios, blend],
+      };
+    }
+
+    /// The profiles document, fetched again once it's older than
+    /// MAX_AGE_MS (unless edits are on their way to the server).
+    async function load(force = false) {
+      const busy = pending.length || saving;
+      if (doc && (busy || (!force && Date.now() - loadedAt < MAX_AGE_MS))) return doc;
+      loading ??= (async () => {
+        try {
+          const d = await api(PATH);
+          if (pending.length || saving) return doc;
+          if (Array.isArray(d.profiles)) {
+            doc = normalizeDoc(d);
+          } else {
+            doc = normalizeDoc(migrate());
+            pending.push(() => {});
+            scheduleSave(0);
+          }
+          loadedAt = Date.now();
+          notify(true);
+          return doc;
+        } finally {
+          loading = null;
+        }
+      })();
+      return loading;
+    }
+
+    /// Applies `mutate` (which edits a document in place) here at once and
+    /// saves it shortly. `structural`: the profile list or its names
+    /// changed, so the settings page redraws.
+    function change(mutate, structural = false) {
+      if (!doc) return;
+      pending.push(mutate);
+      mutate(doc);
+      doc = normalizeDoc(doc);
+      notify(structural);
+      scheduleSave(SAVE_DELAY_MS);
+    }
+
+    function scheduleSave(delay) {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(save, delay);
+    }
+
+    async function save() {
+      if (saving) {
+        scheduleSave(SAVE_DELAY_MS);
+        return;
+      }
+      if (!pending.length) return;
+      const edits = pending;
+      pending = [];
+      saving = (async () => {
+        for (let attempt = 0; ; attempt++) {
+          const res = await fetch(PATH, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(doc),
+          });
+          const value = await res.json().catch(() => ({}));
+          if (res.ok) {
+            doc.revision = value.revision;
+            loadedAt = Date.now();
+            return;
+          }
+          if (res.status === 409 && attempt < 3) {
+            // Another device saved first: our edits again, on its version.
+            const base = normalizeDoc(value.current);
+            for (const edit of [...edits, ...pending]) edit(base);
+            doc = normalizeDoc(base);
+            notify(true);
+            continue;
+          }
+          throw new Error(value.message || res.statusText);
+        }
+      })();
+      try {
+        await saving;
+      } catch (err) {
+        setStatus(`Couldn't save the recommendation profiles: ${err.message}`);
+      } finally {
+        saving = null;
+      }
+    }
+
+    // ---------- generating ----------
+
+    /// A batch of `n` from profile `id`: `s` is the playback snapshot the
+    /// radios take their seeds from; `skip`, entries to leave out.
+    async function generate(id, n, { s = Remote.snapshot, skip = [] } = {}) {
+      const d = await load();
+      return produce(d, id, n, { s, skip: [...skip], path: [] });
+    }
+
+    async function produce(d, id, n, ctx) {
+      const p = byId(d, id);
+      if (!p || n <= 0 || ctx.path.includes(id)) return [];
+      if (p.type === "mix") return ShuffleMix.generate(n, { skip: ctx.skip, settings: p.settings });
+      if (p.type === "blend") return blend(d, p, n, { ...ctx, path: [...ctx.path, id] });
+      return radio(p, n, ctx);
+    }
+
+    /// A blend's batch: each part's share of `n`, asked in order, each
+    /// skipping what the ones before picked; a part that comes up short
+    /// leaves the rest to the parts that delivered in full, biggest share
+    /// first. The parts' tracks are spread through each other.
+    async function blend(d, p, n, ctx) {
+      const parts = p.settings.parts.filter((pt) => pt.share > 0 && byId(d, pt.profile));
+      if (!parts.length) return [];
+      const total = parts.reduce((sum, pt) => sum + pt.share, 0);
+      const counts = apportion(Object.fromEntries(parts.map((pt, i) => [i, pt.share / total])), n);
+      const lists = parts.map(() => []);
+      const taken = new Set(ctx.skip);
+      const run = async (i, k) => {
+        const got = await produce(d, parts[i].profile, k, { ...ctx, skip: [...taken] }).catch((err) => {
+          console.warn(`Recommendation profile "${byId(d, parts[i].profile)?.name}" failed`, err);
+          return [];
+        });
+        const fresh = got.filter((t) => !taken.has(t.entry_id)).slice(0, k);
+        for (const t of fresh) taken.add(t.entry_id);
+        lists[i].push(...fresh);
+        return fresh.length;
+      };
+      for (let i = 0; i < parts.length; i++) if (counts[i] > 0) await run(i, counts[i]);
+      let short = n - lists.reduce((sum, l) => sum + l.length, 0);
+      const byShare = parts.map((_, i) => i).sort((a, b) => parts[b].share - parts[a].share);
+      for (const i of byShare) {
+        if (short <= 0) break;
+        if (lists[i].length < counts[i]) continue;
+        short -= await run(i, short);
+      }
+      return interleave(...lists);
+    }
+
+    /// A radio profile's batch, as `{entry_id}`s: none when nothing seeds
+    /// it (only YouTube Music, with its Supermix fallback, goes without).
+    async function radio(p, n, { s, skip }) {
+      const seeds = s ? radioSeeds(s) : [];
+      if (!seeds.length && !(p.type === "ytmusic" && p.settings.fallback)) return [];
+      const recent = await ShuffleMix.playedSince(p.settings.skipHours).catch(() => []);
+      const body = {
+        seeds,
+        skip: [...new Set([...skip, ...recent])].slice(0, 400),
+        limit: n,
+        options: {
+          signed_in: p.settings.signedIn ?? true,
+          import: p.settings.import,
+          related: p.settings.related ?? true,
+          fallback: p.settings.fallback ?? true,
+        },
+      };
+      let res;
+      if (p.type === "spotify") {
+        // A harvest takes the account's playback, this tab's Spotify engine
+        // included: take it back once the station has been read.
+        const resume = await Player.holdSpotify();
+        try {
+          res = await postJson("/api/radio/spotify", body);
+        } finally {
+          if (resume && res?.harvested !== false) resume();
+        }
+      } else {
+        res = await postJson(`/api/radio/${p.type}`, body);
+      }
+      return res?.seed ? res.entries.map((entry_id) => ({ entry_id })) : [];
+    }
+
+    // ---------- settings page ----------
+
+    let root = null;
+    let selected = null;
+    let account = null; // the YouTube account, for radio profiles' text
+
+    /// Whether blend `from` reaches profile `to` through its parts.
+    function reaches(d, from, to, seen = new Set()) {
+      if (from === to) return true;
+      if (seen.has(from)) return false;
+      seen.add(from);
+      const p = byId(d, from);
+      return p?.type === "blend" && p.settings.parts.some((pt) => reaches(d, pt.profile, to, seen));
+    }
+
+    function summary(d, p) {
+      const s = p.settings;
+      if (p.type === "mix") return `${Math.round(s.familiar * 100)}% familiar · cooldown ${ShuffleMix.fmtHours(s.cooldownHours)}`;
+      if (p.type === "blend") {
+        const total = s.parts.reduce((sum, pt) => sum + pt.share, 0) || 1;
+        return s.parts.map((pt) => `${byId(d, pt.profile)?.name} ${Math.round((pt.share / total) * 100)}%`).join(" · ") || "empty";
+      }
+      const bits = [];
+      if (p.type !== "spotify") bits.push(s.signedIn ? "signed in" : "signed out");
+      bits.push(s.skipHours ? `skips plays from the last ${ShuffleMix.fmtHours(s.skipHours)}` : "repeats allowed");
+      if (!s.import) bits.push("library only");
+      return bits.join(" · ");
+    }
+
+    function notify(structural) {
+      renderRail();
+      if (structural && root?.isConnected) render();
+    }
+
+    function section() {
+      root ??= el("div", { className: "settings-section recommend-settings", id: "recommend-settings" });
+      render();
+      load(true).catch((err) => setStatus(`Couldn't load the recommendation profiles: ${err.message}`));
+      api("/api/youtube/account")
+        .then((a) => {
+          account = a;
+          if (root.isConnected) render();
+        })
+        .catch(() => {});
+      return root;
+    }
+
+    function render() {
+      root.replaceChildren(
+        el("h2", { text: "Recommendations" }),
+        el("p", {
+          className: "sub",
+          text: "Profiles are sources of tracks: a shuffle mix, a radio of what's playing, or a blend of other profiles in proportions. Auto-recommend and Shuffle all each draw from one.",
+        })
+      );
+      if (!doc) {
+        root.appendChild(el("p", { className: "sub", text: "Loading…" }));
+        return;
+      }
+      const d = doc;
+      if (!byId(d, selected)) selected = d.auto;
+
+      const options = (current) =>
+        d.profiles.map((p) => {
+          const o = el("option", { value: p.id, text: p.name });
+          o.selected = p.id === current;
+          return o;
+        });
+      const autoSel = el("select", { "aria-label": "Auto-recommend profile" }, options(d.auto));
+      autoSel.onchange = () => change((x) => (x.auto = autoSel.value), true);
+      const shuffleSel = el("select", { "aria-label": "Shuffle all profile" }, options(d.shuffle));
+      shuffleSel.onchange = () => change((x) => (x.shuffle = shuffleSel.value), true);
+      const batch = el("input", { type: "number", min: "20", max: "300", step: "10", "aria-label": "Shuffle all batch size" });
+      batch.value = String(d.shuffleBatch);
+      batch.onchange = () => change((x) => (x.shuffleBatch = Number(batch.value)), true);
+      root.appendChild(
+        el("div", { className: "profile-uses" }, [
+          el("label", {}, [el("span", { text: "Auto-recommend" }), autoSel]),
+          el("label", {}, [el("span", { text: "Shuffle all" }), shuffleSel]),
+          el("label", {}, [el("span", { text: "Shuffle all batch" }), batch]),
+        ])
+      );
+
+      root.appendChild(
+        el(
+          "ul",
+          { className: "profile-list" },
+          d.profiles.map((p, i) => {
+            const swatch = el("span", { className: "swatch" });
+            swatch.style.background = PALETTE[i % PALETTE.length];
+            const tags = [d.auto === p.id ? "auto" : null, d.shuffle === p.id ? "shuffle" : null].filter(Boolean);
+            return el("li", {}, [
+              el("button", {
+                type: "button",
+                "aria-pressed": String(p.id === selected),
+                onclick: () => {
+                  selected = p.id;
+                  render();
+                },
+              }, [
+                swatch,
+                el("span", { className: "name", text: p.name }),
+                el("span", { className: "type", text: [TYPES[p.type], ...tags].join(" · ") }),
+                el("span", { className: "summary", text: summary(d, p) }),
+              ]),
+            ]);
+          })
+        )
+      );
+
+      const add = el("select", { "aria-label": "New profile" }, [
+        el("option", { value: "", text: "+ New profile…" }),
+        ...Object.entries(TYPES).map(([type, label]) => el("option", { value: type, text: label })),
+      ]);
+      add.onchange = () => {
+        const type = add.value;
+        if (!type) return;
+        const id = newId();
+        const count = d.profiles.filter((p) => p.type === type).length;
+        change((x) => {
+          x.profiles.push({ id, name: count ? `${TYPES[type]} ${count + 1}` : TYPES[type], type, settings: normalizeSettings(type, {}) });
+        }, false);
+        selected = id;
+        render();
+      };
+      root.appendChild(el("div", { className: "profile-add" }, [add]));
+
+      const p = byId(d, selected);
+      if (p) root.appendChild(editor(d, p));
+    }
+
+    function editor(d, p) {
+      const name = el("input", { type: "text", "aria-label": "Profile name", value: p.name });
+      name.onchange = () => {
+        const v = name.value.trim();
+        if (v) change((x) => (byId(x, p.id).name = v), true);
+      };
+      const used = d.auto === p.id || d.shuffle === p.id;
+      const inBlends = d.profiles.filter((b) => b.type === "blend" && b.settings.parts.some((pt) => pt.profile === p.id));
+      const head = el("div", { className: "profile-head" }, [
+        name,
+        el("button", {
+          type: "button",
+          className: "ghost-btn",
+          text: "Duplicate",
+          onclick: () => {
+            const id = newId();
+            change((x) => {
+              const at = x.profiles.findIndex((q) => q.id === p.id);
+              x.profiles.splice(at + 1, 0, { ...structuredClone(byId(x, p.id)), id, name: `${p.name} copy` });
+            });
+            selected = id;
+            render();
+          },
+        }),
+        el("button", {
+          type: "button",
+          className: "ghost-btn",
+          text: "Delete",
+          disabled: used || d.profiles.length < 2,
+          title: used ? "Auto-recommend or Shuffle all uses it: pick another profile there first." : "",
+          onclick: () => {
+            change((x) => {
+              x.profiles = x.profiles.filter((q) => q.id !== p.id);
+            }, true);
+          },
+        }),
+      ]);
+      const note = inBlends.length
+        ? el("p", { className: "sub", text: `Part of ${inBlends.map((b) => b.name).join(", ")}${used ? "" : "; deleting it removes it there"}.` })
+        : null;
+      const body = el("div", { className: "profile-body" });
+      if (p.type === "mix") {
+        ShuffleMix.edit(p.settings, (next) => change((x) => (byId(x, p.id).settings = next)));
+        body.appendChild(ShuffleMix.section());
+      } else if (p.type === "blend") {
+        body.appendChild(blendEditor(d, p));
+      } else {
+        body.append(...radioEditor(p));
+      }
+      return el("div", { className: "profile-editor" }, [head, note, body]);
+    }
+
+    function setSetting(id, patch, structural = false) {
+      change((x) => Object.assign(byId(x, id).settings, patch), structural);
+    }
+
+    function row(label, control, hint) {
+      return el("div", { className: "mix-row" }, [
+        el("span", { className: "mix-label", text: label }),
+        control,
+        el("span"),
+        hint ? el("span", { className: "mix-hint", text: hint }) : null,
+      ]);
+    }
+
+    function check(label, value, onChange) {
+      const box = el("input", { type: "checkbox" });
+      box.checked = value;
+      box.onchange = () => onChange(box.checked);
+      return el("label", { className: "mix-check" }, [box, el("span", { text: label })]);
+    }
+
+    function radioEditor(p) {
+      const s = p.settings;
+      const rows = [];
+      const about = {
+        spotify: "The Spotify station of what's playing, read from your Soloist device. Reading a station briefly takes over Spotify playback.",
+        ytmusic: "YouTube Music's radio of what's playing (its Mix of the song).",
+        youtube: "youtube.com's Mix of what's playing (the Mix - song playlist), then its related videos.",
+      }[p.type];
+      rows.push(el("p", { className: "sub", text: about }));
+
+      const range = el("input", { type: "range", min: "0", max: String(RADIO_SKIP_HOURS.length - 1), step: "1", "aria-label": "Skip plays from the last" });
+      let at = RADIO_SKIP_HOURS.indexOf(s.skipHours);
+      if (at < 0) at = RADIO_SKIP_HOURS.findIndex((h) => h >= s.skipHours);
+      range.value = String(at < 0 ? RADIO_SKIP_HOURS.length - 1 : at);
+      const out = el("output", { text: ShuffleMix.fmtHours(s.skipHours) });
+      range.oninput = () => {
+        const h = RADIO_SKIP_HOURS[Number(range.value)];
+        out.textContent = ShuffleMix.fmtHours(h);
+        setSetting(p.id, { skipHours: h });
+      };
+      rows.push(el("div", { className: "mix-row" }, [
+        el("span", { className: "mix-label", text: "Skip plays from the last" }),
+        range,
+        out,
+        el("span", { className: "mix-hint", text: "Leaves out tracks played this recently. Off lets it bring back anything." }),
+      ]));
+
+      if (p.type !== "spotify") {
+        const who = account?.signed_in ? `${account.name || "your account"}` : null;
+        rows.push(row("Account", check(who ? `Signed in as ${who}` : "Signed in (when an account is set up)", s.signedIn, (v) => setSetting(p.id, { signedIn: v }, true)),
+          who
+            ? "Off asks YouTube signed out: the same for everyone, outside your listening history."
+            : "No YouTube account yet: sign in under YouTube account below."));
+      }
+      if (p.type === "ytmusic") {
+        rows.push(row("Nothing to seed", check("Play your Supermix", s.fallback, (v) => setSetting(p.id, { fallback: v }, true)),
+          "When nothing queued has a YouTube source, the signed-in account's Supermix (or first mix) instead."));
+      }
+      if (p.type === "youtube") {
+        rows.push(row("Related videos", check("Also take related videos", s.related, (v) => setSetting(p.id, { related: v }, true)),
+          "After the Mix, the watch page's related videos: only ones already in the library, since they aren't all music."));
+      }
+      rows.push(row("New tracks", check("Import tracks missing from the library", s.import, (v) => setSetting(p.id, { import: v }, true)),
+        "Off, it only recommends what the library already has."));
+      return rows;
+    }
+
+    function blendEditor(d, p) {
+      const parts = p.settings.parts;
+      const box = el("div", { className: "blend-editor" });
+      const colorOf = (i) => PALETTE[d.profiles.findIndex((q) => q.id === parts[i].profile) % PALETTE.length];
+      if (parts.length) {
+        box.appendChild(splitBar(parts.map((pt) => pt.share), {
+          names: parts.map((pt) => byId(d, pt.profile)?.name ?? "?"),
+          colorOf,
+          onChange: (values) =>
+            change((x) => {
+              byId(x, p.id).settings.parts.forEach((pt, i) => (pt.share = values[i]));
+            }),
+          onRemove: (i) =>
+            change((x) => {
+              byId(x, p.id).settings.parts.splice(i, 1);
+            }, true),
+        }));
+      } else {
+        box.appendChild(el("p", { className: "sub", text: "Empty: add profiles to blend." }));
+      }
+      const eligible = d.profiles.filter((q) => !parts.some((pt) => pt.profile === q.id) && !reaches(d, q.id, p.id));
+      if (eligible.length) {
+        const add = el("select", { "aria-label": "Add a profile to the blend" }, [
+          el("option", { value: "", text: "+ Add a profile…" }),
+          ...eligible.map((q) => el("option", { value: q.id, text: `${q.name} (${TYPES[q.type]})` })),
+        ]);
+        add.onchange = () => {
+          const id = add.value;
+          if (!id) return;
+          change((x) => {
+            const b = byId(x, p.id);
+            const n = b.settings.parts.length;
+            // The newcomer gets an even share; the rest keep their proportions.
+            const share = 1 / (n + 1);
+            const total = b.settings.parts.reduce((sum, pt) => sum + pt.share, 0) || 1;
+            b.settings.parts.forEach((pt) => (pt.share = (pt.share / total) * (1 - share)));
+            b.settings.parts.push({ profile: id, share });
+          }, true);
+        };
+        box.appendChild(el("div", { className: "profile-add" }, [add]));
+      }
+      box.appendChild(el("p", {
+        className: "sub",
+        text: "Each part is asked for its share in turn, skipping what the parts before it picked. A part that comes up short (no seed, a service down) leaves the rest to the others.",
+      }));
+      return box;
+    }
+
+    /// Shares summing to 1 (even when they're all 0).
+    function normalizeShares(values) {
+      const clean = values.map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
+      const total = clean.reduce((a, b) => a + b, 0);
+      return total > 0 ? clean.map((v) => v / total) : clean.map(() => 1 / clean.length);
+    }
+
+    /// A bar split between `names` by `shares`. Dragging a boundary (or
+    /// arrowing it, 5% a step) trades share between its two neighbours;
+    /// typing a share takes it from (or gives it to) the others in
+    /// proportion. `onChange` gets the new shares; `onRemove`, the index of
+    /// a part to drop.
+    function splitBar(shares, { names, colorOf, onChange, onRemove }) {
+      const STEP = 0.05;
+      const snap = (x) => Math.round(x / STEP) * STEP;
+      let values = normalizeShares(shares);
+      let live = null; // shares while dragging, committed on release
+      const commit = (next) => {
+        values = normalizeShares(next);
+        paint(values);
+        onChange(values);
+      };
+
+      const segs = names.map((_, i) => {
+        const seg = el("span", { className: "split-seg" });
+        seg.style.background = colorOf(i);
+        return seg;
+      });
+      const handles = names.slice(0, -1).map((_, i) => {
+        const handle = el("span", { className: "split-handle", role: "slider", tabindex: "0", "aria-label": `${names[i]} | ${names[i + 1]}` });
+        const bounds = (v) => {
+          const lower = v.slice(0, i).reduce((a, b) => a + b, 0);
+          return [lower, lower + v[i] + v[i + 1]];
+        };
+        const moveTo = (v, edgeAt) => {
+          const [lower, upper] = bounds(v);
+          const edge = Math.min(upper, Math.max(lower, edgeAt));
+          const next = [...v];
+          next[i] = edge - lower;
+          next[i + 1] = upper - edge;
+          return next;
+        };
+        handle.onpointerdown = (ev) => {
+          ev.preventDefault();
+          handle.setPointerCapture(ev.pointerId);
+          live = [...values];
+          const rect = bar.getBoundingClientRect();
+          const onMove = (e) => {
+            live = moveTo(live, snap((e.clientX - rect.left) / rect.width));
+            paint(live);
+          };
+          const onUp = () => {
+            handle.removeEventListener("pointermove", onMove);
+            handle.removeEventListener("pointerup", onUp);
+            handle.removeEventListener("pointercancel", onUp);
+            const done = live;
+            live = null;
+            commit(done);
+          };
+          handle.addEventListener("pointermove", onMove);
+          handle.addEventListener("pointerup", onUp);
+          handle.addEventListener("pointercancel", onUp);
+        };
+        handle.onkeydown = (ev) => {
+          const dir = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[ev.key];
+          if (!dir) return;
+          ev.preventDefault();
+          const edge = values.slice(0, i + 1).reduce((a, b) => a + b, 0);
+          commit(moveTo(values, snap(edge + dir * STEP)));
+        };
+        return handle;
+      });
+      const bar = el("div", { className: "split-bar" }, [...segs, ...handles]);
+
+      const inputs = names.map((name, i) => {
+        const input = el("input", { type: "number", min: "0", max: "100", step: "5", "aria-label": `${name} share in percent` });
+        input.onchange = () => {
+          const want = Math.min(1, Math.max(0, Number(input.value) / 100));
+          if (!Number.isFinite(want)) return paint(values);
+          const rest = 1 - values[i];
+          // Others keep their proportions; if they're all at 0, they split evenly.
+          commit(values.map((v, j) =>
+            j === i ? want : rest > 0 ? (v / rest) * (1 - want) : (1 - want) / Math.max(1, names.length - 1)
+          ));
+        };
+        return input;
+      });
+      const chips = el("div", { className: "split-chips" }, [
+        ...names.map((name, i) => {
+          const swatch = el("span", { className: "split-swatch" });
+          swatch.style.background = colorOf(i);
+          return el("span", { className: "split-chip" }, [
+            swatch,
+            el("span", { text: name }),
+            inputs[i],
+            el("span", { text: "%" }),
+            el("button", { type: "button", className: "chip-x", text: "×", "aria-label": `Remove ${name}`, onclick: () => onRemove(i) }),
+          ]);
+        }),
+        names.length > 1
+          ? el("button", { type: "button", className: "split-even", text: "split evenly", onclick: () => commit(names.map(() => 1)) })
+          : null,
+      ]);
+
+      function paint(v) {
+        let left = 0;
+        v.forEach((share, i) => {
+          segs[i].style.left = `${left * 100}%`;
+          segs[i].style.width = `${share * 100}%`;
+          const pct = Math.round(share * 100);
+          segs[i].textContent = share >= 0.2 ? `${names[i]} ${pct}%` : share >= 0.07 ? `${pct}%` : "";
+          segs[i].title = `${names[i]}: ${pct}%`;
+          left += share;
+          if (handles[i]) {
+            handles[i].style.left = `${left * 100}%`;
+            handles[i].setAttribute("aria-valuenow", String(Math.round(left * 100)));
+            handles[i].setAttribute("aria-valuetext", `${names[i]} ${pct}%, ${names[i + 1]} ${Math.round(v[i + 1] * 100)}%`);
+          }
+          if (document.activeElement !== inputs[i]) inputs[i].value = String(pct);
+        });
+      }
+      paint(values);
+      return el("div", { className: "split-editor" }, [bar, chips]);
+    }
+
+    // ---------- rail ----------
+
+    const railSelect = document.getElementById("shuffle-profile");
+
+    function renderRail() {
+      if (!railSelect || !doc) return;
+      if (document.activeElement === railSelect) return;
+      railSelect.replaceChildren(
+        ...doc.profiles.map((p) => {
+          const o = el("option", { value: p.id, text: p.name });
+          o.selected = p.id === doc.shuffle;
+          return o;
+        })
+      );
+      const name = byId(doc, doc.shuffle)?.name;
+      shuffleLibraryBtn.title = name ? `Play a batch from "${name}"` : "Play a shuffle of your library";
+    }
+
+    railSelect?.addEventListener("change", () => change((x) => (x.shuffle = railSelect.value), true));
+    shuffleMixBtn.innerHTML = svgIcon("sliders", 13);
+    load().catch(() => {});
+
+    return { load, generate, section };
+  })();
+
   // Auto-recommend: the server flags `wants_recommend` when fewer than a
-  // few tracks are left ahead (repeat off), and the active device answers,
-  // since the mix's settings and play log live in this browser. A batch
-  // splits between the YouTube Music, youtube.com and Spotify radios of
-  // what's playing and a shuffle-mix batch (the mix's "Recommendation
-  // sources"), spread through
-  // each other; the mix fills whatever a radio doesn't (no seed, Soloist
-  // down, helper signed out). The radios ask in turn, each skipping what
-  // the one before picked, so one song doesn't come from both. One
+  // few tracks are left ahead (repeat off), and the active device answers
+  // with a batch from the "Auto-recommend" profile (see `Recommend`): the
+  // play log and radios' playback takeover live in the browser. One
   // request at a time; after a failure or an empty batch, wait before
   // asking again instead of retrying on every snapshot.
   const RECOMMEND_BATCH = 20;
@@ -12754,37 +13401,13 @@
     if (recommendInFlight || performance.now() - recommendFailedAt < RECOMMEND_RETRY_MS) return;
     recommendInFlight = true;
     try {
+      const d = await Recommend.load();
       const skip = s.queue.map((r) => r.entry_id);
-      const wanted = apportion(ShuffleMix.sources(), RECOMMEND_BATCH);
-      const RADIOS = [
-        ["ytmusic", YouTubeMusicRadio, "YouTube Music"],
-        ["youtube", YouTubeMix, "YouTube"],
-        ["spotify", SpotifyRadio, "Spotify"],
-      ];
-      const radios = Object.fromEntries(RADIOS.map(([name]) => [name, []]));
-      if (RADIOS.some(([name]) => wanted[name] > 0)) {
-        // Like the mix's new tracks, the radios skip what was played lately.
-        const recent = await ShuffleMix.radioSkips().catch(() => []);
-        const taken = [...skip];
-        for (const [name, radio, label] of RADIOS) {
-          if (!(wanted[name] > 0)) continue;
-          const radioSkip = [...new Set([...taken, ...recent])].slice(0, 400);
-          radios[name] = (await radio.recommend(s, radioSkip, wanted[name]).catch((err) => {
-            console.warn(`${label} radio failed; using the shuffle mix`, err);
-            return null;
-          })) ?? [];
-          taken.push(...radios[name].map((t) => t.entry_id));
-        }
-      }
-      const fromRadios = Object.values(radios).flat();
-      const mixWanted = RECOMMEND_BATCH - fromRadios.length;
-      const mix = mixWanted > 0
-        ? await ShuffleMix.generate(mixWanted, { skip: [...skip, ...fromRadios.map((t) => t.entry_id)] })
-        : [];
-      const tracks = interleave(radios.spotify, radios.ytmusic, radios.youtube, mix);
+      const tracks = await Recommend.generate(d.auto, RECOMMEND_BATCH, { s, skip });
       if (!tracks.length) throw new Error("nothing to recommend");
       await Remote.command({ type: "recommend", items: tracks.map(queueItem) });
-    } catch {
+    } catch (err) {
+      console.warn("Auto-recommend failed", err);
       recommendFailedAt = performance.now();
     } finally {
       recommendInFlight = false;
@@ -13254,7 +13877,7 @@
   shuffleLibraryBtn.addEventListener("click", shuffleLibrary);
   shuffleMixBtn.addEventListener("click", () => {
     goToMode("settings");
-    document.getElementById("shuffle-mix-settings")?.scrollIntoView({ block: "start" });
+    document.getElementById("recommend-settings")?.scrollIntoView({ block: "start" });
   });
 
   // The rail collapses to a strip; remembered per browser.

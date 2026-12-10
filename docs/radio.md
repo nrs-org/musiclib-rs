@@ -1,22 +1,64 @@
-# Radio recommendations
+# Recommendation profiles and radios
 
-When the queue runs low, the player's auto-recommend continues with a batch of
-20 tracks drawn from four sources:
+Auto-recommend (when the queue runs low, a batch of 20) and **Shuffle all**
+each draw from a recommendation profile. A profile is a source of tracks with
+its own settings, of one of these types:
 
-- the shuffle mix;
-- the [Spotify radio](#spotify-radio) of the track that is playing;
-- the [YouTube Music radio](#youtube-music-radio) of that track;
-- the [YouTube mix](#youtube-mix) of that track, from youtube.com.
+- **Shuffle mix**: familiar and new tracks from the library, with the mix's
+  settings (familiar share, tiers, cooldown, order).
+- **Spotify radio**: the [Spotify station](#spotify-radio) of the track that
+  is playing.
+- **YouTube Music radio**: [YouTube Music's radio](#youtube-music-radio) of
+  that track.
+- **YouTube mix**: [youtube.com's Mix](#youtube-mix) of that track.
+- **Blend**: other profiles in proportions, blends included.
 
-**Shuffle all settings → Recommendation sources** is a bar split between the
-four. Drag a boundary (or focus it and use the arrow keys) to move share
-between its neighbours, or type a percentage; each 5% is one track of the
-batch. The default is an even split. The batch's tracks from each source are
-spread through each other.
+Any number of profiles of each type can exist: two shuffle mixes with
+different settings, a YouTube mix signed in and one signed out, a blend of
+blends. A blend can't contain itself, directly or through another blend.
 
-The radios are read in turn (YouTube Music, YouTube, Spotify), each skipping
-what the ones before picked; the mix fills whatever a radio does not deliver (no
-seed, Soloist down, the helper signed out). A source at 0% is never contacted.
+The profiles live on the server (`recommend_profiles.json` next to the
+database), so every device shares them. The first time the player loads them,
+it creates them from that browser's earlier settings: its shuffle mix, the
+three radios, and an "Auto-recommend" blend of the four in its old source
+split.
+
+## Settings
+
+**Settings → Recommendations** has:
+
+- **Auto-recommend** and **Shuffle all**: the profile each uses, and how many
+  tracks Shuffle all plays. The rail's dropdown next to **Shuffle all** picks
+  its profile too.
+- The profile list, and **+ New profile**. Select a profile to edit it:
+  rename, duplicate or delete it (not while auto-recommend or Shuffle all uses
+  it; deleting removes it from blends).
+
+A shuffle mix's editor is the mix's settings, with its preview. A radio's
+editor has:
+
+- **Skip plays from the last**: leaves out tracks played this recently (48
+  hours by default; off lets the radio bring back anything);
+- **Account** (YouTube types): signed in with the YouTube account, or signed
+  out, which gives what everyone gets, outside your listening history;
+- **Play your Supermix** (YouTube Music): with nothing to seed the radio, the
+  account's Supermix (or first mix) instead;
+- **Also take related videos** (YouTube mix);
+- **Import tracks missing from the library**: off, the radio recommends only
+  what the library already has.
+
+A blend's editor is a bar split between its parts. Drag a boundary (or focus
+it and use the arrow keys) to move share between its neighbours, or type a
+percentage; **split evenly** evens them, and **×** removes a part. Add parts
+with **+ Add a profile**.
+
+## How a blend fills a batch
+
+The parts are asked for their share in turn, in the blend's order, each
+skipping what the parts before it picked. A part that comes up short (no seed,
+Soloist down, a radio that runs out) leaves the rest to the parts that
+delivered in full, the biggest share first. The parts' tracks are spread
+through each other. A part at 0% is never asked.
 
 ## Seeds and results
 
@@ -25,12 +67,11 @@ with a live source of that radio's provider (a Spotify track, a YouTube video).
 Sources of soft-linked duplicates count.
 
 Radio tracks are matched to library entries by their source URL, in radio
-order. Each edition group appears once, and tracks already in the queue are
-skipped, as are tracks played recently: **Radio skips plays from the last**
-sets how recently (48 hours by default; off lets the radios bring back
-anything).
+order. Each edition group appears once, and tracks already in the queue or
+played within the profile's skip window are skipped.
 
-Radio tracks missing from the library are imported with the
+Unless the profile is library-only, radio tracks missing from the library are
+imported with the
 `no_fetch_discography` fetch options: the track, with its album and artists as
 stubs. A radio's missing tracks go to one `ingest` job, a single import run
 that shares fetches and one soft-dedup pass. Radio import jobs run one after
@@ -80,6 +121,10 @@ do not touch playback.
 
 ### API
 
+The radio endpoints take `{"seeds", "skip", "limit", "options"}`; `options`
+(all on by default) are a profile's `signed_in`, `import`, `related` and
+`fallback`.
+
 `POST /api/radio/spotify` with `{"seeds": [entry_id], "skip": [entry_id],
 "limit": 20}` returns:
 
@@ -109,10 +154,17 @@ YouTube seed gets the account's YouTube Music Supermix. Sign in under
 - **Paste cookies instead** takes a `cookies.txt` export, a `Cookie` header,
   or a request's headers copied from the browser's developer tools.
 
-The panel then shows the account's name and where the login came from.
-**Copy again** refreshes it when YouTube signs the copy out (Google rotates
-session cookies, and a browser that logs out ends them); **Sign out** deletes
-it.
+The panel then shows the account's name and where the login came from;
+**Sign out** deletes the copy.
+
+Google rotates session cookies, and a copy left behind is soon signed out. The
+helper keeps up: when a YouTube answer rotates cookies the copy holds, it saves
+the new values. And a login copied from a browser is checked every ten minutes
+(and whenever the settings page asks): once YouTube has signed it out, the
+helper copies it again from that browser, at most every five minutes. A pasted
+login can't be refreshed: paste it again, or use **Copy again**, when the panel
+says it no longer works. A browser that logs out of YouTube ends its login for
+good.
 
 The ytmusicapi helper keeps the login in
 `~/.config/musiclib-rs/youtube-cookies.txt` (owner-only; set
@@ -165,6 +217,16 @@ personalizes the Mix and the related videos.
 `POST /api/radio/youtube` takes the same body and answers like the YouTube
 Music endpoint, with no Supermix fallback: a request with no YouTube seed gets
 `seed: null`. Its `tracks` list the related videos after the Mix.
+
+## Profiles API
+
+`GET /api/recommend/profiles` returns the profiles document (`{"revision": 0}`
+before anything was saved). `PUT` replaces it; its `revision` must be the
+stored one, or the answer is `409` with `{"current": document}`, so a device
+editing an older copy doesn't overwrite another device's change. The player
+owns the document's shape: `auto`, `shuffle`, `shuffleBatch`, and `profiles`,
+each `{"id", "name", "type", "settings"}`; the server only checks that profile
+ids are unique strings.
 
 ## YouTube account API
 
