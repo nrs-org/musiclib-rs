@@ -6,7 +6,7 @@
 //! (YouTube and Spotify embeds, no persistence/dedup sidebar) except for the
 //! `ingest` job below, which the frontend uses as its "add a song" affordance
 //! instead of the `import` CLI. It reuses the exact same
-//! `pipeline::ingest::ingest_entry` call and `JobManager` machinery as
+//! `pipeline::ingest::ingest_entries` call and `JobManager` machinery as
 //! `store_protocol::ingest` — just under `/api` with a response shape that
 //! matches this module's other endpoints (numeric `entry_id`, not NRS's
 //! string `store_id`) rather than the store-protocol wire format. The
@@ -26,7 +26,7 @@ use musiclib_rs::{
         DERIVED_FROM, Error as DbError, IdentityJudgment, MusicDb, NewDedupFeedback, RowImage,
         SongEdit,
     },
-    pipeline::ingest::ingest_entry,
+    pipeline::ingest::ingest_entries,
     providers::backends::soundcloud,
 };
 use serde::{Deserialize, Serialize};
@@ -704,7 +704,7 @@ struct IngestRequest {
 }
 
 /// `POST /api/ingest` — the webapp's "add a song" affordance: runs
-/// `pipeline::ingest::ingest_entry` (the same fetch/flush/dedup sequence the
+/// `pipeline::ingest::ingest_entries` (the same fetch/flush/dedup sequence the
 /// `import` CLI and `store_protocol::ingest` use) as a background job against
 /// the shared `AppState`, so it competes for the same `MusicDb` connection
 /// and provider HTTP budget as everything else this process is doing — see
@@ -770,7 +770,7 @@ async fn ingest(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
             "refresh": req.refresh,
         }),
     };
-    let job_id = spawn_ingest_job(state, query, pool, options_id, providers, meta, None);
+    let job_id = spawn_ingest_job(state, vec![query], pool, options_id, providers, meta, None);
 
     respond::json(
         StatusCode::ACCEPTED,
@@ -778,14 +778,17 @@ async fn ingest(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
     )
 }
 
-/// Runs `ingest_entry` for `query` as an `ingest` job; returns its id. The
-/// job succeeds with `{"entry_id"}`, or fails when no provider recognised
-/// the query. With a `gate`, the job waits for one of its permits before
+/// Runs `ingest_entries` for `queries` as one `ingest` job; returns its id.
+/// Several queries share one run: one traversal (an entity reachable from
+/// several is fetched once), one flush, one soft-dedup pass. With one query
+/// the job succeeds with `{"entry_id"}`; with several, with `{"entry_ids"}`
+/// (per query, null where no provider recognised it). It fails when no
+/// provider recognised any query. With a `gate`, the job waits for one of its permits before
 /// importing: imports sharing a one-permit gate run one at a time instead
 /// of all competing for the database and memory at once.
 pub(crate) fn spawn_ingest_job(
     state: &Arc<AppState>,
-    query: String,
+    queries: Vec<String>,
     pool: Arc<musiclib_rs::providers::types::EntryFetchOptionsPool>,
     options_id: musiclib_rs::providers::types::OptionsId,
     providers: Arc<Vec<Arc<dyn musiclib_rs::providers::FetchProvider>>>,
@@ -808,22 +811,27 @@ pub(crate) fn spawn_ingest_job(
         let usage = musiclib_rs::http::usage::Usage::new();
         let sink = crate::ingest_progress::JobProgressSink::new(handle.clone(), Arc::clone(&usage));
         let result = crate::offload::run(musiclib_rs::http::usage::scope(usage, async move {
-            ingest_entry(
+            ingest_entries(
                 &job_state.db,
                 &providers,
                 &pool,
                 options_id,
                 job_state.soft_cfg.as_ref(),
-                query,
+                queries,
                 Some(sink),
+                None,
+                false,
             )
             .await
         }))
         .await;
         match result {
-            Ok(outcome) => match outcome.entry_id {
-                Some(id) => handle.succeed(json!({ "entry_id": id })),
-                None => handle.fail("not_found", "no provider recognised the query"),
+            Ok(outcome) => match outcome.entry_ids.as_slice() {
+                _ if outcome.entry_ids.iter().all(Option::is_none) => {
+                    handle.fail("not_found", "no provider recognised the query")
+                }
+                [Some(id)] => handle.succeed(json!({ "entry_id": id })),
+                ids => handle.succeed(json!({ "entry_ids": ids })),
             },
             Err(e) => handle.fail("provider_error", e.to_string()),
         }

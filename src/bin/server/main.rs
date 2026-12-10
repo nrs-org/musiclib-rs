@@ -56,6 +56,8 @@ mod plays;
 mod preferences;
 #[cfg(feature = "player")]
 mod privacy;
+#[cfg(feature = "player")]
+mod radio;
 mod respond;
 #[cfg(feature = "player")]
 mod roots;
@@ -70,6 +72,8 @@ mod store_protocol;
 mod unmerge;
 #[cfg(feature = "player")]
 mod update;
+#[cfg(feature = "player")]
+mod youtube_radio;
 
 use std::{
     net::SocketAddr,
@@ -203,6 +207,10 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
     #[cfg(feature = "player")]
     if spotify_radio::handles(&path) {
         return Ok(spotify_radio::route(&state, &method, body).await);
+    }
+    #[cfg(feature = "player")]
+    if youtube_radio::handles(&path) {
+        return Ok(youtube_radio::route(&state, &method, body).await);
     }
     #[cfg(feature = "player")]
     if playlists::handles(&path) {

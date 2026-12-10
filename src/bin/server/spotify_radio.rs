@@ -12,22 +12,11 @@
 //! had it (Spotify allows one stream per account), the player's own Spotify
 //! engine included: the frontend takes it back afterwards.
 //!
-//! - `POST /api/radio/spotify` `{"seeds": [entry_id], "skip"?: [entry_id],
-//!   "limit"?}`: the station of the first seed with a Spotify track source
-//!   in its identity component. Answers `{"seed", "entries", "tracks",
-//!   "importing"}`:
-//!   - `seed`: `{"entry_id", "url"}`, or null when no seed has a Spotify
-//!     source (and everything else is empty);
-//!   - `entries`: library entries in station order, at most `limit`, one
-//!     per edition group, none in the group of a `skip` entry or the seed;
-//!   - `tracks`: every station track, with its library `entry_id` or null;
-//!   - `harvested`: whether this request played the station on Soloist
-//!     (and so took the account's playback) rather than hitting the cache;
-//!   - `importing`: how many station tracks missing from the library were
-//!     sent to `ingest` jobs (`no_fetch_discography`) by this request. The
-//!     jobs run one at a time (all radio imports share one queue): a dozen
-//!     concurrent imports starve the database and memory. Once imported,
-//!     later requests for the station include them.
+//! - `POST /api/radio/spotify`: the station of the first seed with a
+//!   Spotify track source in its identity component, answered as `radio`
+//!   describes (`seed` is `{"entry_id", "url"}`), plus `harvested`: whether
+//!   this request played the station on Soloist (and so took the account's
+//!   playback) rather than hitting the cache.
 //!
 //! Configuration: `SOLOIST_BIN` (default `soloist`) and `SOLOIST_WS`
 //! (`ADDR:PORT`, passed as `ctl -w`; unset, ctl finds the daemon through
@@ -41,17 +30,14 @@ use std::{
 
 use anyhow::{Context as _, anyhow, bail};
 use bytes::Bytes;
-use hyper::{Method, StatusCode};
+use hyper::Method;
 use musiclib_rs::providers::backends::spotify::{self, canonicalize::match_track_url};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::{
-    entries::component_members,
-    jobs::{JobMeta, Trigger},
-    player::{fetch_options_dir, spawn_ingest_job},
-    respond::{self, HyperResponse},
+    radio::{self, RadioRequest, RadioTrack},
+    respond::HyperResponse,
     state::AppState,
 };
 
@@ -62,159 +48,61 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(300);
 const CTL_TIMEOUT: Duration = Duration::from_secs(8);
 const QUEUE_LIMIT: &str = "100";
-/// Fetch options for importing station tracks: the track, its album and
-/// artists as stubs, no discographies.
-const IMPORT_FETCH_OPTIONS: &str = "no_fetch_discography";
-const DEFAULT_LIMIT: usize = 20;
 
 pub fn handles(path: &str) -> bool {
     path == PATH
 }
 
 pub async fn route(state: &Arc<AppState>, method: &Method, body: Bytes) -> HyperResponse {
-    if *method != Method::POST {
-        return respond::method_not_allowed();
-    }
-    let req: RadioRequest = match serde_json::from_slice(&body) {
-        Ok(r) => r,
-        Err(e) => return respond::error(StatusCode::BAD_REQUEST, "invalid_input", &e.to_string()),
-    };
-    match recommend(state, req).await {
-        Ok(body) => respond::json(StatusCode::OK, body),
-        Err(e) => {
-            warn!("spotify radio: {e:#}");
-            respond::error(StatusCode::BAD_GATEWAY, "radio_failed", &format!("{e:#}"))
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct RadioRequest {
-    seeds: Vec<i64>,
-    #[serde(default)]
-    skip: Vec<i64>,
-    #[serde(default)]
-    limit: Option<usize>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-struct StationTrack {
-    url: String,
-    name: Option<String>,
-    artists: Vec<String>,
-    album: Option<String>,
+    radio::route("spotify", method, &body, |req| recommend(state, req)).await
 }
 
 /// Station tracks by seed track id, with when they were read.
-type StationCache = HashMap<String, (Instant, Arc<Vec<StationTrack>>)>;
+type StationCache = HashMap<String, (Instant, Arc<Vec<RadioTrack>>)>;
 
 struct Radio {
     /// Held for a whole harvest: Soloist plays one station at a time.
     harvest: tokio::sync::Mutex<()>,
     cache: Mutex<StationCache>,
-    /// Track URLs already sent to an ingest job by this process, so a
-    /// station asked for again doesn't import them twice.
-    imported: Mutex<HashSet<String>>,
-    /// One permit: radio imports run one after another.
-    import_gate: Arc<tokio::sync::Semaphore>,
 }
 
 static RADIO: LazyLock<Radio> = LazyLock::new(|| Radio {
     harvest: tokio::sync::Mutex::new(()),
     cache: Mutex::new(HashMap::new()),
-    imported: Mutex::new(HashSet::new()),
-    import_gate: Arc::new(tokio::sync::Semaphore::new(1)),
 });
 
 async fn recommend(state: &Arc<AppState>, req: RadioRequest) -> anyhow::Result<Value> {
-    let limit = req.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, 100);
-    let Some((seed_entry, seed_url, seed_id)) = find_seed(state, &req.seeds).await? else {
+    let seed = radio::find_seed(state, &req.seeds, spotify::SOURCE, |id| {
+        match_track_url(id).map(str::to_string)
+    })
+    .await?;
+    let Some((seed_entry, seed_url, seed_id)) = seed else {
         return Ok(json!({
             "seed": null, "entries": [], "tracks": [], "harvested": false, "importing": 0,
         }));
     };
     let (tracks, harvested) = station(&seed_id).await?;
-
-    let pairs: Vec<(String, String)> = tracks
-        .iter()
-        .map(|t| (spotify::SOURCE.to_string(), t.url.clone()))
-        .collect();
-    let in_library: HashMap<String, i64> = state
-        .db
-        .source_rows_for_pairs(&pairs)
-        .await?
-        .into_iter()
-        .filter(|r| r.gone_at.is_none())
-        .map(|r| (r.identifier, r.entry_id))
-        .collect();
-
-    let mut ids: Vec<i64> = in_library.values().copied().collect();
-    ids.extend(&req.skip);
-    ids.push(seed_entry);
-    let groups = state.db.display_groups(&ids).await?;
-    let mut taken: HashSet<i64> = req
-        .skip
-        .iter()
-        .chain([&seed_entry])
-        .map(|&id| groups.group_of(id))
-        .collect();
-    let entries: Vec<i64> = tracks
-        .iter()
-        .filter_map(|t| in_library.get(&t.url).copied())
-        .filter(|&id| taken.insert(groups.group_of(id)))
-        .take(limit)
-        .collect();
-
-    let missing: Vec<&StationTrack> = tracks
-        .iter()
-        .filter(|t| !in_library.contains_key(&t.url))
-        .collect();
-    let importing = import(state, &missing, &seed_url).await;
-
-    let tracks: Vec<Value> = tracks
-        .iter()
-        .map(|t| json!({ "entry_id": in_library.get(&t.url), "track": t }))
-        .collect();
-    Ok(json!({
-        "seed": { "entry_id": seed_entry, "url": seed_url },
-        "entries": entries,
-        "tracks": tracks,
-        "harvested": harvested,
-        "importing": importing,
-    }))
-}
-
-/// The first of `seeds` with a live Spotify track source in its identity
-/// component, preferring the seed's own sources: `(entry, url, track id)`.
-async fn find_seed(
-    state: &Arc<AppState>,
-    seeds: &[i64],
-) -> anyhow::Result<Option<(i64, String, String)>> {
-    for &seed in seeds {
-        let members = component_members(&state.db, seed).await?;
-        let pairs: Vec<(String, String)> = state
-            .db
-            .pairs_by_entry_ids(&members)
-            .await?
-            .into_iter()
-            .filter(|(source, id)| source == spotify::SOURCE && match_track_url(id).is_some())
-            .collect();
-        let mut rows = state.db.source_rows_for_pairs(&pairs).await?;
-        rows.retain(|r| r.gone_at.is_none());
-        rows.sort_by_key(|r| (r.entry_id != seed, r.identifier.clone()));
-        if let Some(row) = rows.into_iter().next() {
-            let id = match_track_url(&row.identifier)
-                .expect("filtered to track URLs")
-                .to_string();
-            return Ok(Some((seed, row.identifier, id)));
-        }
-    }
-    Ok(None)
+    radio::answer(
+        state,
+        &radio::Source {
+            provider: spotify::SOURCE,
+            label: "Spotify radio",
+        },
+        &tracks,
+        Some(seed_entry),
+        &seed_url,
+        &req,
+        json!({
+            "seed": { "entry_id": seed_entry, "url": seed_url },
+            "harvested": harvested,
+        }),
+    )
+    .await
 }
 
 /// The station of track `seed_id`, from the cache or a fresh harvest
 /// (`true`).
-async fn station(seed_id: &str) -> anyhow::Result<(Arc<Vec<StationTrack>>, bool)> {
+async fn station(seed_id: &str) -> anyhow::Result<(Arc<Vec<RadioTrack>>, bool)> {
     if let Some(hit) = cached(seed_id) {
         return Ok((hit, false));
     }
@@ -237,7 +125,7 @@ async fn station(seed_id: &str) -> anyhow::Result<(Arc<Vec<StationTrack>>, bool)
     Ok((tracks, true))
 }
 
-fn cached(seed_id: &str) -> Option<Arc<Vec<StationTrack>>> {
+fn cached(seed_id: &str) -> Option<Arc<Vec<RadioTrack>>> {
     let mut cache = RADIO.cache.lock().unwrap();
     cache.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);
     cache.get(seed_id).map(|(_, tracks)| Arc::clone(tracks))
@@ -245,13 +133,13 @@ fn cached(seed_id: &str) -> Option<Arc<Vec<StationTrack>>> {
 
 /// Plays the station, pauses it straight away, and reads its tracks once
 /// the queue has loaded: the same tracks on two polls in a row.
-async fn harvest(seed_id: &str) -> anyhow::Result<Vec<StationTrack>> {
+async fn harvest(seed_id: &str) -> anyhow::Result<Vec<RadioTrack>> {
     let uri = format!("spotify:station:track:{seed_id}");
     ctl(&["play", &uri]).await?;
     ctl(&["pause"]).await?;
 
     let deadline = Instant::now() + LOAD_TIMEOUT;
-    let mut last: Vec<StationTrack> = Vec::new();
+    let mut last: Vec<RadioTrack> = Vec::new();
     loop {
         let now = ctl_json(&["now"]).await?;
         if now.pointer("/context/uri").and_then(Value::as_str) == Some(uri.as_str()) {
@@ -275,7 +163,7 @@ async fn harvest(seed_id: &str) -> anyhow::Result<Vec<StationTrack>> {
 /// The station's tracks: the one it started on (unless it's the seed), then
 /// what's coming up from the station itself (`context`) or autoplay, not
 /// tracks someone queued by hand.
-fn station_tracks(now: &Value, queue: &Value, seed_id: &str) -> Vec<StationTrack> {
+fn station_tracks(now: &Value, queue: &Value, seed_id: &str) -> Vec<RadioTrack> {
     let current = now.get("item").into_iter();
     let upcoming = queue
         .get("upcoming")
@@ -299,7 +187,7 @@ fn station_tracks(now: &Value, queue: &Value, seed_id: &str) -> Vec<StationTrack
 }
 
 /// A Soloist entity, when it's a Spotify track.
-fn station_track(item: &Value) -> Option<StationTrack> {
+fn station_track(item: &Value) -> Option<RadioTrack> {
     if item.get("entity_type").and_then(Value::as_str) != Some("track") {
         return None;
     }
@@ -312,7 +200,7 @@ fn station_track(item: &Value) -> Option<StationTrack> {
             .map(str::to_string)
     };
     let deco = item.get("decorations");
-    Some(StationTrack {
+    Some(RadioTrack {
         name: name_of(item),
         artists: deco
             .and_then(|d| d.get("creators"))
@@ -326,59 +214,6 @@ fn station_track(item: &Value) -> Option<StationTrack> {
             .and_then(name_of),
         url,
     })
-}
-
-/// Sends each of `tracks` not imported before to an ingest job; returns
-/// how many it sent.
-async fn import(state: &Arc<AppState>, tracks: &[&StationTrack], seed_url: &str) -> usize {
-    let fresh: Vec<&StationTrack> = {
-        let mut imported = RADIO.imported.lock().unwrap();
-        tracks
-            .iter()
-            .copied()
-            .filter(|t| imported.insert(t.url.clone()))
-            .collect()
-    };
-    if fresh.is_empty() {
-        return 0;
-    }
-    let Some((pool, options_id)) =
-        musiclib_rs::fetch_presets::resolve(&fetch_options_dir(), IMPORT_FETCH_OPTIONS, "main")
-            .await
-    else {
-        warn!("spotify radio: fetch options {IMPORT_FETCH_OPTIONS:?} missing; not importing");
-        let mut imported = RADIO.imported.lock().unwrap();
-        for t in &fresh {
-            imported.remove(&t.url);
-        }
-        return 0;
-    };
-    for t in &fresh {
-        let meta = JobMeta {
-            label: format!(
-                "Import {} – {} (Spotify radio)",
-                t.artists.join(", "),
-                t.name.as_deref().unwrap_or(&t.url)
-            ),
-            trigger: Trigger::Manual,
-            params: json!({
-                "query": t.url,
-                "fetch_options": { "file": IMPORT_FETCH_OPTIONS, "entry_point": "main" },
-                "refresh": false,
-                "radio_seed": seed_url,
-            }),
-        };
-        spawn_ingest_job(
-            state,
-            t.url.clone(),
-            Arc::clone(&pool),
-            options_id,
-            Arc::clone(&state.providers),
-            meta,
-            Some(Arc::clone(&RADIO.import_gate)),
-        );
-    }
-    fresh.len()
 }
 
 async fn ctl_json(args: &[&str]) -> anyhow::Result<Value> {
