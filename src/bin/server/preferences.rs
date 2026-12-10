@@ -413,6 +413,7 @@ mod tests {
             release_id,
             release_pos: None,
             source: None,
+            origin: None,
         }
     }
 

@@ -75,6 +75,20 @@ pub struct QueueItem {
     /// pick by its own provider preference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Where a recommendation came from, as the player shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+}
+
+/// Where a queued recommendation came from: the use and the profiles it
+/// went through (`["Auto-recommend", "Main blend", "YouTube Music radio"]`)
+/// and a detail (`"radio of 言って。"`, `"Scored album"`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Origin {
+    #[serde(default)]
+    pub path: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -1575,7 +1589,31 @@ mod tests {
             release_id: None,
             release_pos: None,
             source: None,
+            origin: None,
         }
+    }
+
+    #[test]
+    fn queue_items_keep_their_origin() {
+        let sent = json!({
+            "entry_id": 7, "title": null,
+            "origin": { "path": ["Auto-recommend", "YouTube mix"], "detail": "Mix - X" }
+        });
+        let item: QueueItem = serde_json::from_value(sent).unwrap();
+        let origin = item.origin.clone().unwrap();
+        assert_eq!(origin.path, ["Auto-recommend", "YouTube mix"]);
+        assert_eq!(origin.detail.as_deref(), Some("Mix - X"));
+        let back = serde_json::to_value(&item).unwrap();
+        assert_eq!(back["origin"]["detail"], "Mix - X");
+        // Hand-queued tracks have none, and the snapshot doesn't mention it.
+        let plain: QueueItem =
+            serde_json::from_value(json!({ "entry_id": 8, "origin": null })).unwrap();
+        assert!(
+            serde_json::to_value(&plain)
+                .unwrap()
+                .get("origin")
+                .is_none()
+        );
     }
 
     fn album_track(id: i64, release_id: i64, pos: u32) -> QueueItem {

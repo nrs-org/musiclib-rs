@@ -3850,6 +3850,17 @@
 
   .player-stage-wrap[hidden] { display: none; }
 
+  /* Where the playing recommendation came from (`Recommend`). */
+  .player-origin {
+    margin: 0 0 -10px;
+    font-size: 12px;
+    color: var(--ink-faint);
+    overflow-wrap: anywhere;
+  }
+
+  .player-origin b { font-weight: 500; color: var(--ink-soft); }
+  .player-origin[hidden] { display: none; }
+
   /* Still `position: fixed` in stage mode — see `syncStagePosition` in
      `Player` for why the dock is never actually reparented into
      `#player-stage-mount`, only overlaid on top of it. */
@@ -4891,6 +4902,7 @@
       <div id="view-graph" hidden></div>
       <div id="view-player" hidden>
         <div class="player-stage-wrap" id="player-stage-wrap" hidden>
+          <p class="player-origin" id="player-origin" hidden></p>
           <div id="player-stage-mount"></div>
         </div>
         <div class="player-stage-empty" id="player-stage-empty">
@@ -7379,7 +7391,7 @@
       });
     }
 
-    return { generate, notePlayed, section, edit, normalize, legacySettings, playedSince, PRESETS, fmtHours };
+    return { generate, notePlayed, section, edit, normalize, legacySettings, playedSince, PRESETS, fmtHours, TIER_LABEL };
   })();
 
   // ---------- settings mode: playback source preference ----------
@@ -12232,9 +12244,29 @@
       if (!devicesEl.hidden && !devicesEl.contains(e.target)) closeDevices();
     });
 
+    // The player view's line on where the playing recommendation came from
+    // (`Recommend` tags each one): "From Auto-recommend › YouTube Music
+    // radio · radio of …". Hidden for tracks queued by hand.
+    const originEl = document.getElementById("player-origin");
+    let originKey = null;
+    function showOrigin(origin) {
+      const key = origin ? JSON.stringify(origin) : null;
+      if (key === originKey) return;
+      originKey = key;
+      const path = (origin?.path ?? []).filter(Boolean);
+      originEl.hidden = !path.length;
+      if (!path.length) return originEl.replaceChildren();
+      originEl.replaceChildren(
+        document.createTextNode("From "),
+        ...path.flatMap((name, i) => [i ? document.createTextNode(" › ") : null, el("b", { text: name })]).filter(Boolean),
+        ...(origin.detail ? [document.createTextNode(` · ${origin.detail}`)] : [])
+      );
+    }
+
     function onSnapshot(s) {
       snap = s;
       currentTitle = s.current?.title || "";
+      showOrigin(s.current?.origin);
       if (s.volume) {
         if (performance.now() - volumeEditedAt > 600) {
           volumeGlobal = s.volume.global;
@@ -12580,6 +12612,7 @@
       title: t.title ?? null,
       release_id: t.release_id ?? null,
       release_pos: t.release_pos ?? null,
+      origin: t.origin ?? null,
     };
   }
 
@@ -12614,7 +12647,7 @@
     let tracks = [];
     try {
       const d = await Recommend.load();
-      tracks = await Recommend.generate(d.shuffle, d.shuffleBatch);
+      tracks = await Recommend.generate(d.shuffle, d.shuffleBatch, { use: "Shuffle all" });
     } catch (err) {
       setStatus(`Couldn't shuffle the library: ${err.message}`);
       return;
@@ -12879,18 +12912,25 @@
     // ---------- generating ----------
 
     /// A batch of `n` from profile `id`: `s` is the playback snapshot the
-    /// radios take their seeds from; `skip`, entries to leave out.
-    async function generate(id, n, { s = Remote.snapshot, skip = [] } = {}) {
+    /// radios take their seeds from; `skip`, entries to leave out; `use`,
+    /// what it's for ("Auto-recommend"). Each track carries its `origin`:
+    /// the use and the profiles it came through, and a detail (the mix
+    /// tier, the radio's seed), which the player view shows.
+    async function generate(id, n, { s = Remote.snapshot, skip = [], use = null } = {}) {
       const d = await load();
-      return produce(d, id, n, { s, skip: [...skip], path: [] });
+      return produce(d, id, n, { s, skip: [...skip], path: [], names: use ? [use] : [] });
     }
 
     async function produce(d, id, n, ctx) {
       const p = byId(d, id);
       if (!p || n <= 0 || ctx.path.includes(id)) return [];
-      if (p.type === "mix") return ShuffleMix.generate(n, { skip: ctx.skip, settings: p.settings });
-      if (p.type === "blend") return blend(d, p, n, { ...ctx, path: [...ctx.path, id] });
-      return radio(p, n, ctx);
+      const names = [...ctx.names, p.name].filter((name, i, all) => name !== all[i - 1]);
+      if (p.type === "mix") {
+        const tracks = await ShuffleMix.generate(n, { skip: ctx.skip, settings: p.settings });
+        return tracks.map((t) => ({ ...t, origin: { path: names, detail: ShuffleMix.TIER_LABEL[t.mix] ?? null } }));
+      }
+      if (p.type === "blend") return blend(d, p, n, { ...ctx, path: [...ctx.path, id], names });
+      return radio(p, n, { ...ctx, names });
     }
 
     /// A blend's batch: each part's share of `n`, asked in order, each
@@ -12927,7 +12967,7 @@
 
     /// A radio profile's batch, as `{entry_id}`s: none when nothing seeds
     /// it (only YouTube Music, with its Supermix fallback, goes without).
-    async function radio(p, n, { s, skip }) {
+    async function radio(p, n, { s, skip, names }) {
       const seeds = s ? radioSeeds(s) : [];
       if (!seeds.length && !(p.type === "ytmusic" && p.settings.fallback)) return [];
       const recent = await ShuffleMix.playedSince(p.settings.skipHours).catch(() => []);
@@ -12955,7 +12995,20 @@
       } else {
         res = await postJson(`/api/radio/${p.type}`, body);
       }
-      return res?.seed ? res.entries.map((entry_id) => ({ entry_id })) : [];
+      if (!res?.seed) return [];
+      const origin = { path: names, detail: radioDetail(p.type, res.seed, s) };
+      return res.entries.map((entry_id) => ({ entry_id, origin }));
+    }
+
+    /// What a radio answer was seeded by, in words.
+    function radioDetail(type, seed, s) {
+      const titleOf = (id) =>
+        (s?.current?.entry_id === id ? s.current.title : (s?.queue ?? []).find((r) => r.entry_id === id)?.title) ||
+        `#${id}`;
+      if (seed.entry_id == null) return seed.title || "your mix"; // the YouTube Music Supermix
+      if (type === "youtube") return seed.title || `Mix - ${titleOf(seed.entry_id)}`;
+      if (type === "ytmusic") return `radio of ${titleOf(seed.entry_id)}`;
+      return `station of ${titleOf(seed.entry_id)}`;
     }
 
     // ---------- settings page ----------
@@ -13424,7 +13477,7 @@
     try {
       const d = await Recommend.load();
       const skip = s.queue.map((r) => r.entry_id);
-      const tracks = await Recommend.generate(d.auto, RECOMMEND_BATCH, { s, skip });
+      const tracks = await Recommend.generate(d.auto, RECOMMEND_BATCH, { s, skip, use: "Auto-recommend" });
       if (!tracks.length) throw new Error("nothing to recommend");
       await Remote.command({ type: "recommend", items: tracks.map(queueItem) });
     } catch (err) {

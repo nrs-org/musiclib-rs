@@ -60,6 +60,14 @@ Soloist down, a radio that runs out) leaves the rest to the parts that
 delivered in full, the biggest share first. The parts' tracks are spread
 through each other. A part at 0% is never asked.
 
+## Where a track came from
+
+Each recommended track remembers its origin: what queued it (auto-recommend or
+Shuffle all), the profiles it came through, and a detail, such as the mix's
+tier or the track a radio was seeded by. The player view shows it above the
+playing track: *From Auto-recommend › Main blend › YouTube Music radio · radio
+of …*. Tracks queued by hand have no origin and show nothing.
+
 ## Seeds and results
 
 A radio's seed is the playing track, or failing that the latest queued track
