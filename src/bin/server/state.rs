@@ -79,4 +79,7 @@ pub struct AppState {
     pub spotify: crate::spotify_auth::SpotifyAuth,
     #[cfg(feature = "player")]
     pub lastfm: crate::lastfm::LastFm,
+    /// The player's recommendation profiles — see `recommend_profiles`.
+    #[cfg(feature = "player")]
+    pub recommend_profiles: crate::recommend_profiles::Store,
 }

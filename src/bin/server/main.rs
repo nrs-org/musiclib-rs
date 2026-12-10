@@ -58,6 +58,8 @@ mod preferences;
 mod privacy;
 #[cfg(feature = "player")]
 mod radio;
+#[cfg(feature = "player")]
+mod recommend_profiles;
 mod respond;
 #[cfg(feature = "player")]
 mod roots;
@@ -197,6 +199,10 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
     #[cfg(feature = "nrs")]
     if nrs_bridge::handles(&path) {
         return Ok(nrs_bridge::route(&state, &method, &path, &query, body).await);
+    }
+    #[cfg(feature = "player")]
+    if recommend_profiles::handles(&path) {
+        return Ok(recommend_profiles::route(&state, &method, body).await);
     }
     #[cfg(feature = "player")]
     if lastfm::handles(&path) {
@@ -407,6 +413,10 @@ async fn main() -> anyhow::Result<()> {
         spotify: spotify_auth::SpotifyAuth::load(db_path.with_file_name("spotify.json")),
         #[cfg(feature = "player")]
         lastfm: lastfm::LastFm::load(db_path.with_file_name("lastfm.json")),
+        #[cfg(feature = "player")]
+        recommend_profiles: recommend_profiles::Store::new(
+            db_path.with_file_name("recommend_profiles.json"),
+        ),
         #[cfg(feature = "nrs")]
         nrs_bridge: Default::default(),
     });

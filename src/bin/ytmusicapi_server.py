@@ -14,7 +14,7 @@ Endpoints:
   GET /search?q=<query>[&limit=<n>]
     Songs, then videos, matching <query>, flattened to the fields the player's
     source finder shows (see musiclib-rs's `find_source`).
-  GET /radio/<video_id>[?limit=<n>]
+  GET /radio/<video_id>[?limit=<n>][&signed_out=1]
     The video's radio (YouTube Music's "Start radio"), as
     {"playlist_id", "title", "personalized", "tracks": [track]}, the seed
     left out. A track is {"video_id", "title", "artists", "album",
@@ -27,7 +27,7 @@ Endpoints:
     A mix's tracks, in the /radio shape. <playlist_id> may be "supermix":
     the account's own Supermix (or else its first mix).
 
-  GET /youtube/next/<video_id>
+  GET /youtube/next/<video_id>[?signed_out=1]
     youtube.com's (not YouTube Music's) watch page for the video, read from
     the InnerTube API: {"playlist_id", "title", "personalized", "tracks",
     "related"}. "tracks" is the video's Mix (the RD<video_id> playlist the
@@ -173,14 +173,15 @@ def ytcfg(cookie: "str | None") -> tuple:
         if hit and time.time() - hit[0] < YTCFG_TTL:
             return hit[1], hit[2]
     headers = {"Cookie": cookie} if cookie else {}
-    html = web_session().get(f"{YT_ORIGIN}/", headers=headers, cookies={"CONSENT": "YES+1"}, timeout=20).text
+    resp = web_session().get(f"{YT_ORIGIN}/", headers=headers, cookies={"CONSENT": "YES+1"}, timeout=20)
+    absorb_cookies(resp, cookie)
+    html = resp.text
     version = re.search(r'"INNERTUBE_CLIENT_VERSION":"([^"]+)"', html)
     visitor = re.search(r'"VISITOR_DATA":"([^"]+)"', html)
     if not version:
         raise RuntimeError("youtube.com's page has no INNERTUBE_CLIENT_VERSION")
     out = (version.group(1), visitor.group(1) if visitor else None)
     with _ytcfg_lock:
-        _ytcfg.clear()  # one live session at a time
         _ytcfg[key] = (time.time(), *out)
     return out
 
@@ -248,22 +249,118 @@ def profile_glob(root: str, pattern: str) -> list:
     return glob.glob(os.path.join(glob.escape(root), pattern))
 
 
-def write_youtube_cookies(cookies: list, source: dict) -> None:
-    """Saves `cookies` ([(domain, name, value, path, secure, expiry)]) as
-    the cookies file (owner-only), and where they came from."""
-    os.makedirs(os.path.dirname(cookies_file()), exist_ok=True)
+_cookie_lock = threading.Lock()
+
+
+def write_private(target: str, text: str) -> None:
+    tmp = target + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, target)
+
+
+def cookie_lines(cookies: list) -> str:
     lines = ["# Netscape HTTP Cookie File", "# youtube.com cookies for musiclib's ytmusicapi helper. Private."]
     for domain, name, value, path, secure, expiry in cookies:
         lines.append("\t".join([domain, "TRUE" if domain.startswith(".") else "FALSE", path or "/",
                                  "TRUE" if secure else "FALSE", str(int(expiry or 0)), name, value]))
-    for target, text in ((cookies_file(), "\n".join(lines) + "\n"), (account_meta_file(), json.dumps(source))):
-        tmp = target + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.replace(tmp, target)
+    return "\n".join(lines) + "\n"
+
+
+def absorb_cookies(resp, sent_cookie: "str | None") -> None:
+    """Google rotates session cookies (the *PSIDTS ones): when a response
+    to a signed-in request sets new values for cookies the file holds,
+    write them there, so the copy keeps up instead of being signed out."""
+    if not sent_cookie or not os.path.isfile(cookies_file()):
+        return
+    updates = {c.name: c for c in resp.cookies if c.domain.lstrip(".").endswith("youtube.com") and c.value}
+    if not updates:
+        return
+    with _cookie_lock:
+        jar = http.cookiejar.MozillaCookieJar(cookies_file())
+        try:
+            jar.load(ignore_discard=True, ignore_expires=True)
+        except (OSError, http.cookiejar.LoadError):
+            return
+        rows, changed = [], False
+        for c in jar:
+            new = updates.get(c.name)
+            if new is not None and new.value != c.value:
+                rows.append((c.domain, c.name, new.value, c.path, c.secure, new.expires or c.expires))
+                changed = True
+            else:
+                rows.append((c.domain, c.name, c.value, c.path, c.secure, c.expires))
+        if changed:
+            write_private(cookies_file(), cookie_lines(rows))
+            print(f"[ytmusicapi_server] kept {', '.join(sorted(n for n in updates if n in {r[1] for r in rows}))} YouTube rotated",
+                  file=sys.stderr)
+
+
+def read_meta() -> dict:
+    try:
+        with open(account_meta_file()) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def logged_out(d: dict) -> bool:
+    return d.get("responseContext", {}).get("mainAppWebResponseContext", {}).get("loggedOut", True)
+
+
+_fresh_lock = threading.Lock()
+_fresh = {"checked": 0.0, "copied": 0.0}
+# How often a login copied from a browser is checked, and how soon after
+# one re-copy another may run.
+FRESH_CHECK_EVERY = 600
+RECOPY_GAP = 300
+
+
+def fresh_cookie(force_check: bool = False) -> "str | None":
+    """youtube_cookie(), but a login copied from a browser that YouTube
+    has signed out (its copy went stale) is copied again from that browser,
+    which keeps its own session current. Checked at most every
+    FRESH_CHECK_EVERY seconds unless `force_check`."""
+    cookie = youtube_cookie()
+    if not cookie:
+        return None
+    meta = read_meta()
+    if meta.get("source") != "browser" or not meta.get("browser"):
+        return cookie
+    with _fresh_lock:
+        now = time.time()
+        if not force_check and now - _fresh["checked"] < FRESH_CHECK_EVERY:
+            return cookie
+        _fresh["checked"] = now
+        try:
+            if not logged_out(innertube("account/account_menu", {}, cookie)):
+                return youtube_cookie()
+        except Exception as exc:
+            print(f"[ytmusicapi_server] checking the YouTube login: {exc}", file=sys.stderr)
+            return cookie
+        if now - _fresh["copied"] < RECOPY_GAP:
+            return cookie
+        _fresh["copied"] = now
+        try:
+            import_from_browser(meta["browser"])
+            print(f"[ytmusicapi_server] YouTube signed the login out; copied it again from {meta.get('label')}",
+                  file=sys.stderr)
+        except Exception as exc:
+            print(f"[ytmusicapi_server] copying the YouTube login again: {exc}", file=sys.stderr)
+        return youtube_cookie()
+
+
+def write_youtube_cookies(cookies: list, source: dict) -> None:
+    """Saves `cookies` ([(domain, name, value, path, secure, expiry)]) as
+    the cookies file (owner-only), and where they came from."""
+    os.makedirs(os.path.dirname(cookies_file()), exist_ok=True)
+    with _cookie_lock:
+        write_private(cookies_file(), cookie_lines(cookies))
+        write_private(account_meta_file(), json.dumps(source))
     with _ytcfg_lock:
         _ytcfg.clear()
+    _fresh["checked"] = time.time()
 
 
 def import_from_browser(spec: str) -> None:
@@ -334,11 +431,10 @@ def account_status() -> dict:
               "ytmusic_auth_file": os.path.isfile(auth_file())}
     if os.path.isfile(cookies_file()):
         status["source"], status["label"] = "file", cookies_file()
-        if os.path.isfile(account_meta_file()):
-            with open(account_meta_file()) as f:
-                meta = json.load(f)
+        meta = read_meta()
+        if meta:
             status["source"], status["label"] = meta.get("source"), meta.get("label")
-    cookie = youtube_cookie()
+    cookie = fresh_cookie(force_check=True)
     if not cookie:
         return status
     d = innertube("account/account_menu", {}, cookie)
@@ -346,7 +442,7 @@ def account_status() -> dict:
     for action in d.get("actions") or []:
         popup = action.get("openPopupAction", {}).get("popup", {}).get("multiPageMenuRenderer", {})
         header = popup.get("header", {}).get("activeAccountHeaderRenderer", {}) or header
-    status["signed_in"] = not d.get("responseContext", {}).get("mainAppWebResponseContext", {}).get("loggedOut", True)
+    status["signed_in"] = not logged_out(d)
     status["name"] = text_of(header.get("accountName"))
     status["handle"] = text_of(header.get("channelHandle"))
     thumbs = header.get("accountPhoto", {}).get("thumbnails") or []
@@ -380,6 +476,7 @@ def innertube(endpoint: str, body: dict, cookie: "str | None") -> dict:
         timeout=20,
     )
     r.raise_for_status()
+    absorb_cookies(r, cookie)
     return r.json()
 
 
@@ -400,11 +497,11 @@ def channel_name(name: "str | None") -> list:
     return [name[: -len(" - Topic")] if name.endswith(" - Topic") else name]
 
 
-def youtube_next(video_id: str) -> dict:
+def youtube_next(video_id: str, signed_out: bool = False) -> dict:
     """youtube.com's watch-next answer for `video_id` in its Mix."""
     playlist_id = "RD" + video_id
-    d = innertube("next", {"videoId": video_id, "playlistId": playlist_id}, youtube_cookie())
-    logged_out = d.get("responseContext", {}).get("mainAppWebResponseContext", {}).get("loggedOut", True)
+    cookie = None if signed_out else fresh_cookie()
+    d = innertube("next", {"videoId": video_id, "playlistId": playlist_id}, cookie)
     watch = d.get("contents", {}).get("twoColumnWatchNextResults", {})
     mix = watch.get("playlist", {}).get("playlist", {})
     tracks, seen = [], {video_id}
@@ -440,7 +537,7 @@ def youtube_next(video_id: str) -> dict:
     return {
         "playlist_id": playlist_id,
         "title": text_of(mix.get("title")) if isinstance(mix.get("title"), dict) else mix.get("title"),
-        "personalized": not logged_out,
+        "personalized": not logged_out(d),
         "tracks": tracks,
         "related": related,
     }
@@ -454,7 +551,7 @@ def account() -> "ytmusicapi.YTMusic | None":
         key = ("file", os.path.getmtime(path))
         make = lambda: ytmusicapi.YTMusic(path)  # noqa: E731
     else:
-        cookie = youtube_cookie()
+        cookie = fresh_cookie()
         if not cookie or "__Secure-3PAPISID=" not in cookie:
             return None
         key = ("cookie", cookie)
@@ -543,7 +640,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_error(400, "missing video_id")
                 return
             try:
-                self._send_json(200, json.dumps(youtube_next(video_id)).encode())
+                signed_out = bool(query.get("signed_out"))
+                self._send_json(200, json.dumps(youtube_next(video_id, signed_out)).encode())
             except Exception as exc:
                 self._send_error(500, str(exc))
         elif path.startswith("/radio/"):
@@ -552,7 +650,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_error(400, "missing video_id")
                 return
             try:
-                signed_in = account()
+                signed_in = None if query.get("signed_out") else account()
                 watch = (signed_in or yt).get_watch_playlist(
                     videoId=video_id, radio=True, limit=query_limit(query, 50))
                 self._send_json(200, json.dumps({

@@ -16,8 +16,10 @@
 //!
 //! `seed` is `{"entry_id", "url", "playlist_id", "title"}`, and
 //! `personalized` says whether YouTube shaped the answer for the account
-//! (see the helper's docs for signing in). Signed out, a seed without a
-//! video gets nothing.
+//! (see the helper's docs for signing in). Signed out (or with the
+//! `signed_in` option off), a seed without a video gets nothing. The
+//! `related` option off drops youtube.com's related videos; `fallback` off,
+//! the Supermix.
 //!
 //! Answers are cached per radio and seed for `CACHE_TTL`. Nothing plays
 //! anywhere: the helper only reads what YouTube would play.
@@ -46,6 +48,8 @@ use crate::{
 };
 
 const CACHE_TTL: Duration = Duration::from_secs(3600);
+/// How long an answer read signed out, though asked signed in, is kept.
+const SIGNED_OUT_TTL: Duration = Duration::from_secs(120);
 const HELPER_TIMEOUT: Duration = Duration::from_secs(30);
 /// Tracks asked of the helper per radio.
 const RADIO_LENGTH: usize = 50;
@@ -82,12 +86,18 @@ impl Flavor {
         }
     }
 
-    /// The helper path for seed `key` (a video id, or `SUPERMIX`).
-    fn helper_path(self, key: &str) -> String {
-        match (self, key) {
+    /// The helper path for seed `key` (a video id, or `SUPERMIX`), signed
+    /// out when `signed_in` is false.
+    fn helper_path(self, key: &str, signed_in: bool) -> String {
+        let path = match (self, key) {
             (Self::Music, SUPERMIX) => format!("/mixes/{SUPERMIX}?limit={RADIO_LENGTH}"),
             (Self::Music, video) => format!("/radio/{video}?limit={RADIO_LENGTH}"),
-            (Self::Web, video) => format!("/youtube/next/{video}"),
+            (Self::Web, video) => format!("/youtube/next/{video}?"),
+        };
+        if signed_in {
+            path
+        } else {
+            format!("{path}&signed_out=1")
         }
     }
 }
@@ -148,9 +158,9 @@ impl Watch {
     }
 }
 
-/// Answers by radio and seed video id (or `SUPERMIX`), with when they
-/// were read.
-type WatchCache = HashMap<(Flavor, String), (Instant, Arc<Watch>)>;
+/// Answers by radio, seed video id (or `SUPERMIX`) and whether signed in,
+/// with when they were read.
+type WatchCache = HashMap<(Flavor, String, bool), (Instant, Arc<Watch>)>;
 
 static CACHE: LazyLock<Mutex<WatchCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -159,14 +169,20 @@ async fn recommend(
     flavor: Flavor,
     req: RadioRequest,
 ) -> anyhow::Result<Value> {
+    let signed_in = req.options.signed_in;
     let seed = radio::find_seed(state, &req.seeds, youtube_api::SOURCE, |id| {
         match_video_url(id).map(str::to_string)
     })
     .await?;
     let (seed_entry, seed_url, watch) = match seed {
-        Some((entry, url, video_id)) => (Some(entry), url, fetch(flavor, &video_id).await?),
-        None if flavor == Flavor::Web => return Ok(no_seed()),
-        None => match fetch(flavor, SUPERMIX).await {
+        Some((entry, url, video_id)) => {
+            (Some(entry), url, fetch(flavor, &video_id, signed_in).await?)
+        }
+        // The Supermix is the account's: no fallback signed out.
+        None if flavor == Flavor::Web || !req.options.fallback || !signed_in => {
+            return Ok(no_seed());
+        }
+        None => match fetch(flavor, SUPERMIX, true).await {
             Ok(watch) => {
                 let url = watch.playlist_id.as_deref().map_or_else(
                     || "supermix".to_string(),
@@ -178,7 +194,10 @@ async fn recommend(
             Err(e) => return Err(e),
         },
     };
-    let tracks = watch.radio_tracks();
+    let mut tracks = watch.radio_tracks();
+    if !req.options.related {
+        tracks.retain(|t| t.import);
+    }
     radio::answer(
         state,
         &radio::Source {
@@ -227,8 +246,8 @@ pub(crate) fn clear_cache() {
 
 /// `flavor`'s answer for video `key` (or the Supermix when `key` is
 /// `SUPERMIX`), from the cache or the helper.
-async fn fetch(flavor: Flavor, key: &str) -> anyhow::Result<Arc<Watch>> {
-    let cache_key = (flavor, key.to_string());
+async fn fetch(flavor: Flavor, key: &str, signed_in: bool) -> anyhow::Result<Arc<Watch>> {
+    let cache_key = (flavor, key.to_string(), signed_in);
     {
         let mut cache = CACHE.lock().unwrap();
         cache.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);
@@ -237,7 +256,7 @@ async fn fetch(flavor: Flavor, key: &str) -> anyhow::Result<Arc<Watch>> {
         }
     }
     let base = helper_url()?;
-    let url = format!("{base}{}", flavor.helper_path(key));
+    let url = format!("{base}{}", flavor.helper_path(key, signed_in));
     let resp = http()
         .get(&url)
         .send()
@@ -260,10 +279,17 @@ async fn fetch(flavor: Flavor, key: &str) -> anyhow::Result<Arc<Watch>> {
         personalized = watch.personalized,
         "youtube radio read"
     );
+    // Asked signed in but answered signed out: no account, or the helper's
+    // login went stale (it copies it again), so keep this one only briefly.
+    let read_at = if signed_in && !watch.personalized {
+        Instant::now() - (CACHE_TTL - SIGNED_OUT_TTL)
+    } else {
+        Instant::now()
+    };
     CACHE
         .lock()
         .unwrap()
-        .insert(cache_key, (Instant::now(), Arc::clone(&watch)));
+        .insert(cache_key, (read_at, Arc::clone(&watch)));
     Ok(watch)
 }
 

@@ -3,8 +3,13 @@
 //! the ones the library lacks.
 //!
 //! A source answers `POST /api/radio/<source>` `{"seeds": [entry_id],
-//! "skip"?: [entry_id], "limit"?}` with `{"seed", "entries", "tracks",
-//! "importing", ...}`:
+//! "skip"?: [entry_id], "limit"?, "options"?}` with `{"seed", "entries",
+//! "tracks", "importing", ...}`. `options` (all on by default):
+//! `signed_in` (use the account the source is signed in with, where that
+//! changes anything), `import` (import missing tracks; off, a radio counts
+//! only tracks already in the library), `related` (youtube.com's related
+//! videos) and `fallback` (YouTube Music's Supermix when no seed fits).
+//! The answer:
 //! - `seed`: what the radio was started from, or null when no seed fits
 //!   (and everything else is empty);
 //! - `entries`: library entries in radio order, at most `limit`, one per
@@ -47,6 +52,29 @@ pub struct RadioRequest {
     pub skip: Vec<i64>,
     #[serde(default)]
     limit: Option<usize>,
+    #[serde(default)]
+    pub options: RadioOptions,
+}
+
+/// A profile's choices for its radio; see the module docs.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default)]
+pub struct RadioOptions {
+    pub signed_in: bool,
+    pub import: bool,
+    pub related: bool,
+    pub fallback: bool,
+}
+
+impl Default for RadioOptions {
+    fn default() -> Self {
+        Self {
+            signed_in: true,
+            import: true,
+            related: true,
+            fallback: true,
+        }
+    }
 }
 
 impl RadioRequest {
@@ -171,7 +199,7 @@ pub async fn answer(
 
     let missing: Vec<&RadioTrack> = tracks
         .iter()
-        .filter(|t| t.import && !in_library.contains_key(&t.url))
+        .filter(|t| req.options.import && t.import && !in_library.contains_key(&t.url))
         .collect();
     let importing = import(state, source.label, &missing, seed_url).await;
 
