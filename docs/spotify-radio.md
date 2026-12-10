@@ -54,7 +54,8 @@ live Spotify track source. Sources of soft-linked duplicates count.
 
 Station tracks are matched to library entries by their Spotify URL, in station
 order. Each edition group appears once, and tracks already in the queue are
-skipped. The player asks for the radio's share of the batch and keeps the
+skipped, as are tracks played recently: **Radio skips plays from the last**
+sets how recently (48 hours by default; off lets the radio bring back anything). The player asks for the radio's share of the batch and keeps the
 station's order.
 
 Station tracks missing from the library are imported with the

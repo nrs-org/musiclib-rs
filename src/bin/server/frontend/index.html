@@ -6265,6 +6265,8 @@
     // Cooldown half-life choices in hours: a log-ish scale reads better on
     // one slider than linear hours.
     const HALF_LIVES = [0, 1, 2, 4, 6, 12, 24, 48, 72, 168, 336, 720];
+    // Choices for "Radio skips plays from the last", in hours (0: off).
+    const RADIO_SKIP_HOURS = [0, 1, 3, 6, 12, 24, 48, 72, 168, 336, 720];
     const DEFAULTS = {
       familiar: 0.7,
       directOn: true,
@@ -6287,6 +6289,8 @@
       // Share of each auto-recommend batch taken from the playing track's
       // Spotify radio (see `SpotifyRadio`); the rest is a batch of this mix.
       spotifyShare: 0.5,
+      // Spotify radio leaves out tracks played within this many hours (0: off).
+      radioSkipHours: 48,
     };
     const PRESETS = [
       { id: "comfort", label: "Comfort", values: { familiar: 0.9, direct: 1, album: 0.5, artist: 0.2, sharpness: 2.5, cooldownHours: 12, cooldownStrength: 0.7 } },
@@ -6543,12 +6547,24 @@
     // Recently started tracks, newest first, within two cooldown half-lives
     // (a day when the cooldown is off): the new sampler skips these.
     function recentPlays(s) {
-      const windowMs = (s.cooldownHours > 0 ? 2 * s.cooldownHours : 24) * 3.6e6;
+      return playedWithin((s.cooldownHours > 0 ? 2 * s.cooldownHours : 24) * 3.6e6);
+    }
+
+    /// Entries played within the last `windowMs`, most recent first.
+    function playedWithin(windowMs) {
       const now = Date.now();
       return Object.entries(plays)
         .filter(([, at]) => now - at < windowMs)
         .sort((a, b) => b[1] - a[1])
         .map(([id]) => Number(id));
+    }
+
+    /// What Spotify radio leaves out: entries played within the
+    /// "Radio skips plays from the last" setting, most recent first.
+    async function radioSkips() {
+      if (!(settings.radioSkipHours > 0)) return [];
+      await loadPlays();
+      return playedWithin(settings.radioSkipHours * 3.6e6);
     }
 
     /// One batch of `n` queue items (`{entry_id, title, mix}`, `mix` being
@@ -6853,6 +6869,11 @@
             fmt: fmtPct,
             hint: "Auto-recommend takes this share of each batch from the playing track's Spotify radio and the rest from this mix. At 0% Spotify is left alone.",
           }),
+          slider("radioSkipHours", "Radio skips plays from the last", {
+            values: RADIO_SKIP_HOURS,
+            fmt: (h) => (h === 0 ? "off" : h < 48 ? `${h} h` : `${Math.round(h / 24)} d`),
+            hint: "Spotify radio leaves out tracks played this recently. Off lets it bring back anything.",
+          }),
         ]),
 
         group("Most likely familiar picks per batch", [refs.likely]),
@@ -7125,7 +7146,7 @@
     }
 
     updateRailButton();
-    return { generate, notePlayed, section, batchSize: () => settings.batch, spotifyShare: () => settings.spotifyShare };
+    return { generate, notePlayed, section, batchSize: () => settings.batch, spotifyShare: () => settings.spotifyShare, radioSkips };
   })();
 
   // ---------- settings mode: playback source preference ----------
@@ -12310,7 +12331,10 @@
       const radioWanted = Math.round(RECOMMEND_BATCH * ShuffleMix.spotifyShare());
       let radio = [];
       if (radioWanted > 0) {
-        radio = (await SpotifyRadio.recommend(s, skip, radioWanted).catch((err) => {
+        // Like the mix's new tracks, the radio skips what was played lately.
+        const recent = await ShuffleMix.radioSkips().catch(() => []);
+        const radioSkip = [...new Set([...skip, ...recent])].slice(0, 400);
+        radio = (await SpotifyRadio.recommend(s, radioSkip, radioWanted).catch((err) => {
           console.warn("Spotify radio failed; using the shuffle mix", err);
           return null;
         })) ?? [];
