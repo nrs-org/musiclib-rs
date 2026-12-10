@@ -361,7 +361,26 @@
 
   .ghost-btn:hover { border-color: var(--brass); color: var(--brass-ink); }
 
-  .rail-head-actions { display: inline-flex; gap: 4px; }
+  .rail-head-actions { display: inline-flex; flex: none; gap: 4px; }
+  .rail-head-title .wordmark { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* "Shuffle all"'s profile: a chevron over an invisible native select. */
+  .rail-pick {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 5px;
+  }
+
+  .rail-pick select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .rail-pick:focus-within { border-color: var(--brass); }
 
   #shuffle-mix {
     display: inline-flex;
@@ -1130,8 +1149,7 @@
   .profile-uses select,
   .profile-uses input,
   .profile-add select,
-  .profile-head input,
-  .rail-select {
+  .profile-head input {
     font: inherit;
     font-size: 13px;
     padding: 4px 6px;
@@ -1224,7 +1242,6 @@
 
   .split-chip .chip-x:hover { color: var(--danger); }
 
-  .rail-select { max-width: 9em; padding: 2px 4px; font-size: 12px; text-overflow: ellipsis; }
 
   .split-bar {
     position: relative;
@@ -4836,7 +4853,10 @@
           </span>
           <span class="rail-head-actions">
             <button id="shuffle-library" class="ghost-btn" type="button" title="Play a shuffle of your library, mixing familiar and new tracks">Shuffle all</button>
-            <select id="shuffle-profile" class="rail-select" aria-label="Profile Shuffle all plays" title="Profile Shuffle all plays"></select>
+            <span class="rail-pick ghost-btn" id="shuffle-profile-pick">
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" stroke="currentColor" stroke-width="1.4"/></svg>
+              <select id="shuffle-profile" aria-label="Profile for Shuffle all"></select>
+            </span>
             <button id="shuffle-mix" class="ghost-btn" type="button" title="Recommendation settings" aria-label="Recommendation settings"></button>
           </span>
         </div>
@@ -13377,6 +13397,7 @@
       );
       const name = byId(doc, doc.shuffle)?.name;
       shuffleLibraryBtn.title = name ? `Play a batch from "${name}"` : "Play a shuffle of your library";
+      railSelect.parentElement.title = name ? `Shuffle all plays "${name}": pick another profile` : "Pick the profile Shuffle all plays";
     }
 
     railSelect?.addEventListener("change", () => change((x) => (x.shuffle = railSelect.value), true));
