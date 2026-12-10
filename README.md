@@ -3,8 +3,8 @@
 Metadata storage for music.
 
 The player supports [Last.fm scrobbling](docs/lastfm.md), configured in Settings.
-Its auto-recommend mixes the shuffle mix with the playing track's
-[Spotify radio](docs/spotify-radio.md), read from a Spotify Soloist daemon.
+Its auto-recommend splits each batch between the shuffle mix and the playing
+track's [Spotify and YouTube Music radios](docs/radio.md).
 
 ## Motivation
 

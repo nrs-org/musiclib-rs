@@ -1,19 +1,49 @@
-# Spotify radio recommendations
+# Radio recommendations
 
 When the queue runs low, the player's auto-recommend continues with a batch of
-20 tracks that mixes the Spotify radio of the track that is playing, like
-YouTube's "Up next", with the shuffle mix. **Shuffle all settings → Spotify
-radio share** sets the radio's part of each batch (50% by default); radio and
-mix tracks are spread through each other. The mix fills whatever the radio
-doesn't: when no queued track has a Spotify source or Soloist is unreachable,
-the whole batch is the mix. At 0% the player never contacts Soloist.
+20 tracks drawn from three sources:
+
+- the shuffle mix;
+- the [Spotify radio](#spotify-radio) of the track that is playing;
+- the [YouTube Music radio](#youtube-music-radio) of that track.
+
+**Shuffle all settings → Recommendation sources** is a bar split between the
+three. Drag a boundary (or focus it and use the arrow keys) to move share
+between its neighbours, or type a percentage; each 5% is one track of the
+batch. The default is an even split. The batch's tracks from each source are
+spread through each other.
+
+The YouTube radio is read first, then the Spotify radio, each skipping what
+the one before picked; the mix fills whatever a radio does not deliver (no
+seed, Soloist down, the helper signed out). A source at 0% is never contacted.
+
+## Seeds and results
+
+A radio's seed is the playing track, or failing that the latest queued track
+with a live source of that radio's provider (a Spotify track, a YouTube video).
+Sources of soft-linked duplicates count.
+
+Radio tracks are matched to library entries by their source URL, in radio
+order. Each edition group appears once, and tracks already in the queue are
+skipped, as are tracks played recently: **Radio skips plays from the last**
+sets how recently (48 hours by default; off lets the radios bring back
+anything).
+
+Radio tracks missing from the library are imported with the
+`no_fetch_discography` fetch options: the track, with its album and artists as
+stubs. A radio's missing tracks go to one `ingest` job, a single import run
+that shares fetches and one soft-dedup pass. Radio import jobs run one after
+another, and later radios include the imported tracks. A track is sent to
+import at most once per server run.
+
+## Spotify radio
 
 Spotify's Web API recommendations endpoint is closed to new applications. The
 recommendations are instead read from a [Spotify Soloist][soloist] daemon, a
 headless Spotify Connect client: a Connect device can play a track's station
 (`spotify:station:track:<id>`), and Soloist shows its queue.
 
-## Setup
+### Setup
 
 1. Install Soloist and generate an API key in the [Soloist dashboard][key]. A
    Spotify Premium account must generate the key. Soloist builds stop working
@@ -34,7 +64,7 @@ The server runs `soloist ctl`, which finds the daemon through its data
 directory. Set `SOLOIST_BIN` when `soloist` is not on the server's `PATH`, and
 `SOLOIST_WS` (`ADDR:PORT`) when the daemon uses another data directory.
 
-## How a station is read
+### How a station is read
 
 The server plays the station on Soloist, pauses it at once and reads the
 queue: about 50 tracks, ready within a second. Nothing is heard. Only one
@@ -47,24 +77,7 @@ restarts where it was, after a short gap. An album run handed to Spotify ends,
 and the rest of the album plays track by track. Stations served from the cache
 do not touch playback.
 
-## Seeds and results
-
-The seed is the playing track, or failing that the latest queued track with a
-live Spotify track source. Sources of soft-linked duplicates count.
-
-Station tracks are matched to library entries by their Spotify URL, in station
-order. Each edition group appears once, and tracks already in the queue are
-skipped, as are tracks played recently: **Radio skips plays from the last**
-sets how recently (48 hours by default; off lets the radio bring back anything). The player asks for the radio's share of the batch and keeps the
-station's order.
-
-Station tracks missing from the library are imported with the
-`no_fetch_discography` fetch options: the track, with its album and artists as
-stubs. The imports run as `ingest` jobs, one after another, and later stations
-include the imported tracks. A track is sent to import at most once per server
-run.
-
-## API
+### API
 
 `POST /api/radio/spotify` with `{"seeds": [entry_id], "skip": [entry_id],
 "limit": 20}` returns:
@@ -79,6 +92,49 @@ run.
 
 When Soloist is unreachable or the station does not load, the endpoint answers
 `502` with the `soloist ctl` error.
+
+## YouTube Music radio
+
+The YouTube radio is YouTube Music's "Start radio" for the seed's video, read
+through the ytmusicapi helper (`YTMUSICAPI_SERVER_URL`), which speaks YouTube
+Music's InnerTube API. Nothing plays anywhere: the helper reads the watch
+queue YouTube would play, about 50 tracks. Each radio is cached for an hour.
+
+Signed out, the radio is the same for everyone. Signed in, YouTube
+personalizes it for the account, and a batch with no YouTube seed gets the
+account's Supermix instead of nothing.
+
+### Signing in
+
+The helper signs in with request headers copied from a logged-in
+music.youtube.com session:
+
+1. Open <https://music.youtube.com> in a browser, logged in, with the
+   developer tools' Network tab open.
+2. Filter for `/browse` and click a request with status 200 (scroll or open
+   Library to make one).
+3. Copy its request headers (Firefox: Request Headers → Raw; Chrome: Copy →
+   Copy request headers).
+4. Run `ytmusicapi browser --file ~/.config/musiclib-rs/ytmusic-auth.json`
+   and paste them, then press Enter and Ctrl-D.
+
+The helper reads that file on the next request; no restart is needed. Set
+`YTMUSIC_AUTH_FILE` for another path. The file holds the session's cookies:
+keep it private. The session lasts as long as the browser's (until it logs
+out). The helper's other endpoints (search, artists, albums) stay signed out.
+
+### API
+
+`POST /api/radio/youtube` takes the same body as the Spotify endpoint and
+returns:
+
+- `seed`: `{"entry_id", "url", "playlist_id", "title"}` (`entry_id` is `null`
+  for the Supermix), or `null` when no seed has a YouTube source and the helper
+  is signed out;
+- `entries`, `tracks`, `importing`: as for Spotify;
+- `personalized`: whether the helper was signed in.
+
+When the helper fails, the endpoint answers `502` with its error.
 
 [soloist]: https://developer.spotify.com/documentation/soloist
 [key]: https://developer.spotify.com/dashboard/soloist
