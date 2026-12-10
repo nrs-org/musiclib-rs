@@ -3789,6 +3789,22 @@
 
   .player-dock-queue-jump:hover { text-decoration: underline; }
 
+  /* Where a recommended track came from (`originTag`). */
+  .queue-origin {
+    flex: none;
+    max-width: 9em;
+    padding: 1px 5px;
+    border: 1px solid var(--rail);
+    border-radius: 3px;
+    font-family: var(--mono);
+    font-size: 9px;
+    color: var(--ink-faint);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: default;
+  }
+
   /* Divider between the explicitly-queued layer and Post-queue (the
      background playlist — shuffle-all/tracklist continuation/auto-recommend
      filler) in the "up next" panel — see `renderDockQueue`. */
@@ -12194,6 +12210,7 @@
               text: item.title || "(untitled)",
               onclick: () => Remote.command({ type: "jump", order_index: item.order_index }).catch(() => {}),
             }),
+            originTag(item.origin),
             removeBtn,
           ])
         );
@@ -12248,6 +12265,20 @@
     // (`Recommend` tags each one): "From Auto-recommend › YouTube Music
     // radio · radio of …". Hidden for tracks queued by hand.
     const originEl = document.getElementById("player-origin");
+    /// "From Auto-recommend › YouTube mix · Mix - …", or null.
+    function originText(origin) {
+      const path = (origin?.path ?? []).filter(Boolean);
+      if (!path.length) return null;
+      return `From ${path.join(" › ")}` + (origin.detail ? ` · ${origin.detail}` : "");
+    }
+    /// A queue row's short tag: the profile the track came from (the full
+    /// origin in its tooltip); nothing for tracks queued by hand.
+    function originTag(origin) {
+      const text = originText(origin);
+      if (!text) return null;
+      const leaf = origin.path.filter(Boolean).at(-1);
+      return el("span", { className: "queue-origin", text: leaf, title: text, "aria-label": text });
+    }
     let originKey = null;
     function showOrigin(origin) {
       const key = origin ? JSON.stringify(origin) : null;

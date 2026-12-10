@@ -351,6 +351,7 @@ impl Queue {
                     "order_index": i,
                     "is_current": i == self.pos,
                     "is_post_queue": i >= self.queue_end,
+                    "origin": it.origin,
                 })
             })
             .collect()
