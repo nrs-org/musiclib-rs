@@ -94,6 +94,38 @@ do not touch playback.
 When Soloist is unreachable or the station does not load, the endpoint answers
 `502` with the `soloist ctl` error.
 
+## Signing in to YouTube
+
+Signed in, YouTube personalizes both YouTube sources, and a batch with no
+YouTube seed gets the account's YouTube Music Supermix. Sign in under
+**Settings → YouTube account**:
+
+- **Sign in with this browser's login** copies the YouTube login of a
+  browser profile on the server's computer (Firefox, Zen, LibreWolf, Chrome,
+  Chromium, Brave, Vivaldi, Edge, Opera), the most recently used first. The
+  list marks profiles not logged in to YouTube. Log in to YouTube in that
+  browser first. Chrome-family browsers encrypt their cookies with the
+  desktop keyring, which may ask to be unlocked.
+- **Paste cookies instead** takes a `cookies.txt` export, a `Cookie` header,
+  or a request's headers copied from the browser's developer tools.
+
+The panel then shows the account's name and where the login came from.
+**Copy again** refreshes it when YouTube signs the copy out (Google rotates
+session cookies, and a browser that logs out ends them); **Sign out** deletes
+it.
+
+The ytmusicapi helper keeps the login in
+`~/.config/musiclib-rs/youtube-cookies.txt` (owner-only; set
+`YOUTUBE_COOKIES_FILE` for another path), with only youtube.com's cookies:
+copying runs `yt-dlp --cookies-from-browser` into a private temporary
+directory and drops everything else. The cookies are your Google session:
+keep the file private. The helper answers its account endpoints only on its
+own machine, and the server never sends cookies to the player.
+
+YouTube Music uses `~/.config/musiclib-rs/ytmusic-auth.json` instead when that
+file exists (made with `ytmusicapi browser --file <path>` from a logged-in
+music.youtube.com request's headers; `YTMUSIC_AUTH_FILE` sets another path).
+
 ## YouTube Music radio
 
 The YouTube Music radio is YouTube Music's "Start radio" for the seed's video, read
@@ -101,28 +133,8 @@ through the ytmusicapi helper (`YTMUSICAPI_SERVER_URL`), which speaks YouTube
 Music's InnerTube API. Nothing plays anywhere: the helper reads the watch
 queue YouTube would play, about 50 tracks. Each radio is cached for an hour.
 
-Signed out, the radio is the same for everyone. Signed in, YouTube
-personalizes it for the account, and a batch with no YouTube seed gets the
-account's Supermix instead of nothing.
-
-### Signing in
-
-The helper signs in with request headers copied from a logged-in
-music.youtube.com session:
-
-1. Open <https://music.youtube.com> in a browser, logged in, with the
-   developer tools' Network tab open.
-2. Filter for `/browse` and click a request with status 200 (scroll or open
-   Library to make one).
-3. Copy its request headers (Firefox: Request Headers → Raw; Chrome: Copy →
-   Copy request headers).
-4. Run `ytmusicapi browser --file ~/.config/musiclib-rs/ytmusic-auth.json`
-   and paste them, then press Enter and Ctrl-D.
-
-The helper reads that file on the next request; no restart is needed. Set
-`YTMUSIC_AUTH_FILE` for another path. The file holds the session's cookies:
-keep it private. The session lasts as long as the browser's (until it logs
-out). The helper's other endpoints (search, artists, albums) stay signed out.
+Signed out, the radio is the same for everyone; see
+[Signing in to YouTube](#signing-in-to-youtube).
 
 ### API
 
@@ -145,30 +157,22 @@ InnerTube API by the same helper. The watch page's related videos follow the
 Mix, but they are not all music (clips, streams), so they count only when the
 library already has them and are never imported.
 
-Signed out, the Mix is the same for everyone. Signed in with your YouTube
-cookies, YouTube personalizes the Mix and the related videos.
-
-### Signing in with cookies
-
-The helper reads youtube.com cookies from
-`~/.config/musiclib-rs/youtube-cookies.txt` (set `YOUTUBE_COOKIES_FILE` for
-another path), in the Netscape `cookies.txt` format that yt-dlp also reads.
-Export it from a browser logged in to YouTube with a cookies.txt extension,
-or with `yt-dlp --cookies-from-browser firefox --cookies <path> --skip-download
-<any video URL>`. Without that file the helper uses the cookie line of the
-YouTube Music sign-in file, which holds the same Google session.
-
-The helper reads the cookies on every request; no restart is needed. Answers
-read while signed out stay cached for up to an hour. The cookies are your
-Google session: keep the file private. A browser that logs out, or rotates
-the cookies, ends the session; export them again then. `personalized` in the
-answer says whether YouTube treated the request as signed in.
+Signed out, the Mix is the same for everyone. Signed in, YouTube
+personalizes the Mix and the related videos.
 
 ### API
 
 `POST /api/radio/youtube` takes the same body and answers like the YouTube
 Music endpoint, with no Supermix fallback: a request with no YouTube seed gets
 `seed: null`. Its `tracks` list the related videos after the Mix.
+
+## YouTube account API
+
+`/api/youtube/account` (`GET` status, `DELETE` signs out),
+`/api/youtube/account/browsers` (`GET`), and `/api/youtube/account/import`
+`{"browser": id}` and `/api/youtube/account/paste` `{"text"}` (`POST`) back the
+settings panel. Status is `{"signed_in", "name", "handle", "photo", "source",
+"label", "ytmusic_auth_file"}`; no answer carries cookies.
 
 [soloist]: https://developer.spotify.com/documentation/soloist
 [key]: https://developer.spotify.com/dashboard/soloist

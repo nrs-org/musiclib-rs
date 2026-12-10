@@ -73,6 +73,8 @@ mod unmerge;
 #[cfg(feature = "player")]
 mod update;
 #[cfg(feature = "player")]
+mod youtube_account;
+#[cfg(feature = "player")]
 mod youtube_radio;
 
 use std::{
@@ -207,6 +209,10 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
     #[cfg(feature = "player")]
     if spotify_radio::handles(&path) {
         return Ok(spotify_radio::route(&state, &method, body).await);
+    }
+    #[cfg(feature = "player")]
+    if youtube_account::handles(&path) {
+        return Ok(youtube_account::route(&method, &path, body).await);
     }
     #[cfg(feature = "player")]
     if youtube_radio::handles(&path) {

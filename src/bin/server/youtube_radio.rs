@@ -220,6 +220,11 @@ impl std::fmt::Display for NotSignedIn {
 
 impl std::error::Error for NotSignedIn {}
 
+/// Forgets every cached answer: the account they were read with changed.
+pub(crate) fn clear_cache() {
+    CACHE.lock().unwrap().clear();
+}
+
 /// `flavor`'s answer for video `key` (or the Supermix when `key` is
 /// `SUPERMIX`), from the cache or the helper.
 async fn fetch(flavor: Flavor, key: &str) -> anyhow::Result<Arc<Watch>> {
@@ -262,7 +267,7 @@ async fn fetch(flavor: Flavor, key: &str) -> anyhow::Result<Arc<Watch>> {
     Ok(watch)
 }
 
-fn helper_url() -> anyhow::Result<String> {
+pub(crate) fn helper_url() -> anyhow::Result<String> {
     std::env::var("YTMUSICAPI_SERVER_URL")
         .ok()
         .filter(|u| !u.is_empty())
@@ -270,7 +275,7 @@ fn helper_url() -> anyhow::Result<String> {
         .ok_or_else(|| anyhow!("YTMUSICAPI_SERVER_URL isn't set"))
 }
 
-fn http() -> &'static reqwest::Client {
+pub(crate) fn http() -> &'static reqwest::Client {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     HTTP.get_or_init(|| {
         reqwest::Client::builder()

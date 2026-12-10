@@ -36,12 +36,31 @@ Endpoints:
     shape, "artists" being the channel. Personalized when signed in with
     YouTube cookies (below).
 
+  GET /account
+    The YouTube account the helper is signed in with: {"signed_in", "name",
+    "handle", "photo", "source", "label", "ytmusic_auth_file"}. "source" is
+    "browser" (copied from a browser profile, named by "label"), "pasted",
+    "file" (a cookies file put there by hand) or null.
+  GET /account/browsers
+    Browser profiles on this machine to copy the YouTube login from, most
+    recently used first: [{"id", "label", "youtube_login"}], where
+    "youtube_login" says whether the profile has a YouTube session cookie.
+  POST /account/import {"browser": id}
+    Copies the profile's youtube.com cookies (only those) into the cookies
+    file, through `yt-dlp --cookies-from-browser`; answers like /account.
+  POST /account/paste {"text"}
+    Saves pasted cookies: a cookies.txt, a Cookie header, or a request's
+    headers copied from the browser. Answers like /account.
+  DELETE /account
+    Signs out: deletes the cookies file. (Not YTMUSIC_AUTH_FILE.)
+  The /account endpoints answer only clients on this machine.
+
 Signing in: the radio and mixes endpoints use the YouTube Music account
 whose request headers are in YTMUSIC_AUTH_FILE (default
 $XDG_CONFIG_HOME/musiclib-rs/ytmusic-auth.json), made with
 `ytmusicapi browser --file <path>` from a logged-in music.youtube.com
-request. Without that file they work signed out (radio is then not
-personalized). /youtube/next signs in with the cookies in YOUTUBE_COOKIES_FILE
+request, or failing that the YouTube cookies below. Without either they work
+signed out (radio is then not personalized). /youtube/next signs in with the cookies in YOUTUBE_COOKIES_FILE
 (default $XDG_CONFIG_HOME/musiclib-rs/youtube-cookies.txt, Netscape
 cookies.txt format), or failing that the cookie header of the YouTube Music
 auth file: the same Google session. The other endpoints always run signed out.
@@ -65,7 +84,11 @@ import http.cookiejar
 import json
 import os
 import re
+import shutil
+import sqlite3
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -96,10 +119,14 @@ YT_ORIGIN = "https://www.youtube.com"
 YT_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
 
 
+def cookies_file() -> str:
+    return os.environ.get("YOUTUBE_COOKIES_FILE") or os.path.join(config_dir(), "youtube-cookies.txt")
+
+
 def youtube_cookie() -> "str | None":
     """The Cookie header for youtube.com: YOUTUBE_COOKIES_FILE, else the
     YouTube Music auth file's cookie, else None (signed out)."""
-    path = os.environ.get("YOUTUBE_COOKIES_FILE") or os.path.join(config_dir(), "youtube-cookies.txt")
+    path = cookies_file()
     if os.path.isfile(path):
         jar = http.cookiejar.MozillaCookieJar(path)
         jar.load(ignore_discard=True, ignore_expires=True)
@@ -158,6 +185,204 @@ def ytcfg(cookie: "str | None") -> tuple:
     return out
 
 
+# ---------- signing in from the settings page ----------
+
+# Where the cookies came from, next to the cookies file.
+def account_meta_file() -> str:
+    return cookies_file() + ".source.json"
+
+
+FIREFOX_ROOTS = [("Firefox", "~/.mozilla/firefox"), ("Zen", "~/.zen"), ("LibreWolf", "~/.librewolf"),
+                 ("Floorp", "~/.floorp"), ("Waterfox", "~/.waterfox")]
+CHROMIUM_ROOTS = [("chrome", "Chrome", "~/.config/google-chrome"), ("chromium", "Chromium", "~/.config/chromium"),
+                  ("brave", "Brave", "~/.config/BraveSoftware/Brave-Browser"), ("vivaldi", "Vivaldi", "~/.config/vivaldi"),
+                  ("edge", "Edge", "~/.config/microsoft-edge"), ("opera", "Opera", "~/.config/opera")]
+
+
+def has_youtube_login(db: str, firefox: bool) -> bool:
+    """Whether the cookie database has a YouTube session cookie (by name:
+    values aren't read)."""
+    table, host = ("moz_cookies", "host") if firefox else ("cookies", "host_key")
+    try:
+        con = sqlite3.connect(f"file:{db}?immutable=1", uri=True)
+        try:
+            row = con.execute(
+                f"SELECT 1 FROM {table} WHERE {host} LIKE '%youtube.com' AND name IN ('SAPISID', '__Secure-3PAPISID') LIMIT 1"
+            ).fetchone()
+        finally:
+            con.close()
+        return row is not None
+    except sqlite3.Error:
+        return False
+
+
+def browser_profiles() -> list:
+    """Cookie-holding browser profiles here, most recently used first:
+    [{"id" (a yt-dlp --cookies-from-browser spec), "label", "youtube_login"}]."""
+    found = []
+    for name, root in FIREFOX_ROOTS:
+        root = os.path.expanduser(root)
+        for db in sorted(profile_glob(root, "*/cookies.sqlite")):
+            profile = os.path.dirname(db)
+            pname = os.path.basename(profile).split(".", 1)[-1]
+            found.append((os.path.getmtime(db), {"id": f"firefox:{profile}", "label": f"{name} ({pname})",
+                                                 "youtube_login": has_youtube_login(db, True)}))
+    for key, name, root in CHROMIUM_ROOTS:
+        root = os.path.expanduser(root)
+        for db in sorted(profile_glob(root, "*/Cookies") + profile_glob(root, "*/Network/Cookies")):
+            profile = db.split("/Network/Cookies")[0] if db.endswith("/Network/Cookies") else os.path.dirname(db)
+            found.append((os.path.getmtime(db), {"id": f"{key}:{profile}", "label": f"{name} ({os.path.basename(profile)})",
+                                                 "youtube_login": has_youtube_login(db, False)}))
+    found.sort(key=lambda f: -f[0])
+    seen, out = set(), []
+    for _, b in found:
+        if b["id"] not in seen:
+            seen.add(b["id"])
+            out.append(b)
+    return out
+
+
+def profile_glob(root: str, pattern: str) -> list:
+    import glob
+
+    return glob.glob(os.path.join(glob.escape(root), pattern))
+
+
+def write_youtube_cookies(cookies: list, source: dict) -> None:
+    """Saves `cookies` ([(domain, name, value, path, secure, expiry)]) as
+    the cookies file (owner-only), and where they came from."""
+    os.makedirs(os.path.dirname(cookies_file()), exist_ok=True)
+    lines = ["# Netscape HTTP Cookie File", "# youtube.com cookies for musiclib's ytmusicapi helper. Private."]
+    for domain, name, value, path, secure, expiry in cookies:
+        lines.append("\t".join([domain, "TRUE" if domain.startswith(".") else "FALSE", path or "/",
+                                 "TRUE" if secure else "FALSE", str(int(expiry or 0)), name, value]))
+    for target, text in ((cookies_file(), "\n".join(lines) + "\n"), (account_meta_file(), json.dumps(source))):
+        tmp = target + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, target)
+    with _ytcfg_lock:
+        _ytcfg.clear()
+
+
+def import_from_browser(spec: str) -> None:
+    """Copies the youtube.com cookies of browser profile `spec` (one of
+    browser_profiles()) through yt-dlp, which decrypts Chromium's."""
+    known = {b["id"]: b for b in browser_profiles()}
+    if spec not in known:
+        raise ValueError(f"unknown browser profile: {spec}")
+    ytdlp = os.environ.get("YTDLP_PATH") or shutil.which("yt-dlp")
+    if not ytdlp:
+        raise RuntimeError("yt-dlp isn't on the helper's PATH (or YTDLP_PATH)")
+    # yt-dlp exports the whole browser's cookies: keep that in a private
+    # directory, take the youtube.com ones and delete the rest.
+    with tempfile.TemporaryDirectory(prefix="ytcookies-") as tmp:
+        out = os.path.join(tmp, "all.txt")
+        # No URL: yt-dlp saves the cookies, then stops with a usage error.
+        proc = subprocess.run([ytdlp, "--ignore-config", "--no-warnings", "--cookies-from-browser", spec, "--cookies", out],
+                              capture_output=True, text=True, timeout=60)
+        if not os.path.isfile(out):
+            err = [l for l in proc.stderr.splitlines() if "provide at least one URL" not in l and "--help" not in l]
+            raise RuntimeError("yt-dlp couldn't read the browser's cookies: " + (" ".join(err).strip() or f"exit {proc.returncode}"))
+        jar = http.cookiejar.MozillaCookieJar(out)
+        jar.load(ignore_discard=True, ignore_expires=True)
+        cookies = [(c.domain, c.name, c.value, c.path, c.secure, c.expires) for c in jar
+                   if c.domain.lstrip(".").endswith("youtube.com")]
+    if not any(c[1] in ("SAPISID", "__Secure-3PAPISID") for c in cookies):
+        raise RuntimeError(f"{known[spec]['label']} isn't logged in to YouTube: log in there first")
+    write_youtube_cookies(cookies, {"source": "browser", "browser": spec, "label": known[spec]["label"]})
+
+
+def save_pasted(text: str) -> None:
+    """Saves pasted cookies: cookies.txt lines, a Cookie header, or a
+    request's headers (a "cookie:" line among them)."""
+    text = text.strip()
+    cookies = []
+    tab_lines = [l for l in text.splitlines() if l.count("\t") >= 6 and not l.startswith("#")]
+    if tab_lines:
+        for l in tab_lines:
+            domain, _, path, secure, expiry, name, value = l.split("\t")[:7]
+            if domain.lstrip(".").endswith("youtube.com"):
+                cookies.append((domain, name, value, path, secure == "TRUE", int(expiry or 0)))
+    else:
+        header = text
+        for line in text.splitlines():
+            if line.lower().startswith("cookie:"):
+                header = line.split(":", 1)[1]
+                break
+        for part in header.split(";"):
+            if "=" in part:
+                name, value = part.strip().split("=", 1)
+                cookies.append((".youtube.com", name, value, "/", True, 0))
+    if not any(c[1] in ("SAPISID", "__Secure-3PAPISID") for c in cookies):
+        raise ValueError("no YouTube login in that text: paste youtube.com's cookies (SAPISID among them)")
+    write_youtube_cookies(cookies, {"source": "pasted", "label": "pasted cookies"})
+
+
+def sign_out() -> None:
+    for path in (cookies_file(), account_meta_file()):
+        if os.path.isfile(path):
+            os.remove(path)
+    with _ytcfg_lock:
+        _ytcfg.clear()
+
+
+def account_status() -> dict:
+    """Who the helper is signed in as on youtube.com."""
+    status = {"signed_in": False, "name": None, "handle": None, "photo": None, "source": None, "label": None,
+              "ytmusic_auth_file": os.path.isfile(auth_file())}
+    if os.path.isfile(cookies_file()):
+        status["source"], status["label"] = "file", cookies_file()
+        if os.path.isfile(account_meta_file()):
+            with open(account_meta_file()) as f:
+                meta = json.load(f)
+            status["source"], status["label"] = meta.get("source"), meta.get("label")
+    cookie = youtube_cookie()
+    if not cookie:
+        return status
+    d = innertube("account/account_menu", {}, cookie)
+    header = {}
+    for action in d.get("actions") or []:
+        popup = action.get("openPopupAction", {}).get("popup", {}).get("multiPageMenuRenderer", {})
+        header = popup.get("header", {}).get("activeAccountHeaderRenderer", {}) or header
+    status["signed_in"] = not d.get("responseContext", {}).get("mainAppWebResponseContext", {}).get("loggedOut", True)
+    status["name"] = text_of(header.get("accountName"))
+    status["handle"] = text_of(header.get("channelHandle"))
+    thumbs = header.get("accountPhoto", {}).get("thumbnails") or []
+    status["photo"] = thumbs[0]["url"] if thumbs else None
+    return status
+
+
+def innertube(endpoint: str, body: dict, cookie: "str | None") -> dict:
+    """POSTs `body` to youtube.com's InnerTube `endpoint` as the WEB client,
+    signed in with `cookie` when given."""
+    version, visitor = ytcfg(cookie)
+    headers = {
+        "Origin": YT_ORIGIN,
+        "X-Origin": YT_ORIGIN,
+        "X-Youtube-Client-Name": "1",
+        "X-Youtube-Client-Version": version,
+    }
+    if cookie:
+        headers["Cookie"] = cookie
+        auth = sapisid_hash(cookie)
+        if auth:
+            headers["Authorization"] = auth
+            headers["X-Goog-AuthUser"] = "0"
+    client = {"clientName": "WEB", "clientVersion": version, "hl": "en"}
+    if visitor:
+        client["visitorData"] = visitor
+    r = web_session().post(
+        f"{YT_ORIGIN}/youtubei/v1/{endpoint}?prettyPrint=false",
+        json={"context": {"client": client}, **body},
+        headers=headers,
+        timeout=20,
+    )
+    r.raise_for_status()
+    return r.json()
+
+
 def text_of(v) -> "str | None":
     if not isinstance(v, dict):
         return None
@@ -177,32 +402,8 @@ def channel_name(name: "str | None") -> list:
 
 def youtube_next(video_id: str) -> dict:
     """youtube.com's watch-next answer for `video_id` in its Mix."""
-    cookie = youtube_cookie()
-    version, visitor = ytcfg(cookie)
-    headers = {
-        "Origin": YT_ORIGIN,
-        "X-Origin": YT_ORIGIN,
-        "X-Youtube-Client-Name": "1",
-        "X-Youtube-Client-Version": version,
-    }
-    if cookie:
-        headers["Cookie"] = cookie
-        auth = sapisid_hash(cookie)
-        if auth:
-            headers["Authorization"] = auth
-            headers["X-Goog-AuthUser"] = "0"
-    client = {"clientName": "WEB", "clientVersion": version, "hl": "en"}
-    if visitor:
-        client["visitorData"] = visitor
     playlist_id = "RD" + video_id
-    r = web_session().post(
-        f"{YT_ORIGIN}/youtubei/v1/next?prettyPrint=false",
-        json={"context": {"client": client}, "videoId": video_id, "playlistId": playlist_id},
-        headers=headers,
-        timeout=20,
-    )
-    r.raise_for_status()
-    d = r.json()
+    d = innertube("next", {"videoId": video_id, "playlistId": playlist_id}, youtube_cookie())
     logged_out = d.get("responseContext", {}).get("mainAppWebResponseContext", {}).get("loggedOut", True)
     watch = d.get("contents", {}).get("twoColumnWatchNextResults", {})
     mix = watch.get("playlist", {}).get("playlist", {})
@@ -246,14 +447,29 @@ def youtube_next(video_id: str) -> dict:
 
 
 def account() -> "ytmusicapi.YTMusic | None":
-    """This thread's signed-in client, or None without an auth file."""
+    """This thread's signed-in YouTube Music client: from the auth file, or
+    else the YouTube cookies; None when there's neither."""
     path = auth_file()
-    if not os.path.isfile(path):
-        return None
-    mtime = os.path.getmtime(path)
-    if getattr(_local, "account_mtime", None) != mtime:
-        _local.account = ytmusicapi.YTMusic(path)
-        _local.account_mtime = mtime
+    if os.path.isfile(path):
+        key = ("file", os.path.getmtime(path))
+        make = lambda: ytmusicapi.YTMusic(path)  # noqa: E731
+    else:
+        cookie = youtube_cookie()
+        if not cookie or "__Secure-3PAPISID=" not in cookie:
+            return None
+        key = ("cookie", cookie)
+        make = lambda: ytmusicapi.YTMusic({  # noqa: E731
+            "cookie": cookie,
+            # ytmusicapi takes browser auth for what it is by this marker;
+            # it computes the real header itself on each request.
+            "authorization": "SAPISIDHASH 0_0",
+            "x-goog-authuser": "0",
+            "origin": "https://music.youtube.com",
+            "x-origin": "https://music.youtube.com",
+        })
+    if getattr(_local, "account_key", None) != key:
+        _local.account = make()
+        _local.account_key = key
     return _local.account
 
 
@@ -319,7 +535,9 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
 
-        if path.startswith("/youtube/next/"):
+        if path == "/account" or path.startswith("/account/"):
+            self._account_get(path)
+        elif path.startswith("/youtube/next/"):
             video_id = urllib.parse.unquote(path[len("/youtube/next/"):])
             if not video_id:
                 self._send_error(400, "missing video_id")
@@ -466,6 +684,69 @@ class Handler(BaseHTTPRequestHandler):
 
         else:
             self._send_error(404, f"unknown path: {path}")
+
+    def _local_only(self) -> bool:
+        """The /account endpoints handle the account's cookies: only for
+        clients on this machine (the musiclib server)."""
+        if self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            return True
+        self._send_error(403, "account endpoints answer only local clients")
+        return False
+
+    def _account_get(self, path: str):
+        if not self._local_only():
+            return
+        try:
+            if path == "/account":
+                self._send_json(200, json.dumps(account_status()).encode())
+            elif path == "/account/browsers":
+                self._send_json(200, json.dumps(browser_profiles()).encode())
+            else:
+                self._send_error(404, f"unknown path: {path}")
+        except Exception as exc:
+            self._send_error(500, str(exc))
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path not in ("/account/import", "/account/paste"):
+            self._send_error(404, f"unknown path: {path}")
+            return
+        if not self._local_only():
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            self._send_error(400, "body must be JSON")
+            return
+        try:
+            if path == "/account/import":
+                import_from_browser(str(body.get("browser") or ""))
+            else:
+                save_pasted(str(body.get("text") or ""))
+        except ValueError as exc:
+            self._send_error(400, str(exc))
+            return
+        except Exception as exc:
+            self._send_error(502, str(exc))
+            return
+        try:
+            self._send_json(200, json.dumps(account_status()).encode())
+        except Exception as exc:
+            self._send_error(500, str(exc))
+
+    def do_DELETE(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path != "/account":
+            self._send_error(404, f"unknown path: {path}")
+            return
+        if not self._local_only():
+            return
+        sign_out()
+        try:
+            self._send_json(200, json.dumps(account_status()).encode())
+        except Exception as exc:
+            self._send_error(500, str(exc))
 
     def _send_json(self, status: int, body: bytes):
         self.send_response(status)

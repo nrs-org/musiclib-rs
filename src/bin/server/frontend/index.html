@@ -838,11 +838,34 @@
     margin: 0 0 16px;
   }
 
-  .lastfm-settings .ghost-btn { margin: 0 8px 12px 0; }
-  .lastfm-settings details { margin-bottom: 16px; }
-  .lastfm-settings summary { cursor: pointer; }
-  .lastfm-settings form { margin-top: 16px; }
+  .lastfm-settings .ghost-btn,
+  .youtube-settings .ghost-btn { margin: 0 8px 12px 0; }
+  .lastfm-settings details,
+  .youtube-settings details { margin-bottom: 16px; }
+  .lastfm-settings summary,
+  .youtube-settings summary { cursor: pointer; }
+  .lastfm-settings form,
+  .youtube-settings form { margin-top: 16px; }
   .lastfm-settings label { display: grid; gap: 6px; }
+  .youtube-settings select,
+  .youtube-settings textarea {
+    width: 100%;
+    max-width: 420px;
+    padding: 8px 10px;
+    border: 1px solid var(--rail);
+    background: var(--paper-deep);
+    color: var(--ink);
+  }
+  .youtube-settings select { margin: 0 0 10px; font: inherit; }
+  .youtube-settings textarea { display: block; min-height: 6em; margin-bottom: 10px; font-family: var(--mono); font-size: 12px; }
+  .youtube-account {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 12px;
+  }
+  .youtube-account img { width: 36px; height: 36px; border-radius: 50%; }
+  .youtube-account p { margin: 0; }
   .lastfm-settings input {
     width: 100%;
     max-width: 420px;
@@ -7472,6 +7495,127 @@
     return { section };
   })();
 
+  // ---------- settings mode: YouTube account ----------
+  //
+  // The YouTube login the radios use (`/api/youtube/account`, kept by the
+  // ytmusicapi helper): copied from a browser profile on the server's
+  // machine, or pasted. Signed in, YouTube personalizes the YouTube Music
+  // radio and the YouTube mix.
+  const YouTubeAccountSettings = (() => {
+    async function send(method, path, payload) {
+      const response = await fetch(`/api/youtube/account${path}`, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: payload === undefined ? undefined : JSON.stringify(payload),
+      });
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.message || response.statusText);
+      return value;
+    }
+
+    function section() {
+      const box = el("div", { className: "settings-section youtube-settings" }, [
+        el("h2", { text: "YouTube account" }),
+        el("p", { className: "sub", text: "Signed in, YouTube personalizes the YouTube Music radio and the YouTube mix in auto-recommend. The player copies your YouTube login from a browser on the server's computer, keeping only youtube.com's cookies." }),
+      ]);
+      const content = el("div");
+      const message = el("p", { className: "sub", role: "status", "aria-live": "polite" });
+      box.append(content, message);
+      let busy = false;
+      async function act(action, pending) {
+        if (busy) return;
+        busy = true;
+        content.querySelectorAll("button, select, textarea").forEach((node) => (node.disabled = true));
+        message.textContent = pending || "";
+        try {
+          await action();
+          message.textContent = "";
+          await refresh();
+        } catch (error) {
+          message.textContent = error.message;
+        } finally {
+          busy = false;
+          content.querySelectorAll("button, select, textarea").forEach((node) => (node.disabled = false));
+        }
+      }
+
+      async function refresh() {
+        const [status, browsers] = await Promise.all([
+          send("GET", ""),
+          send("GET", "/browsers").catch(() => []),
+        ]);
+        content.replaceChildren();
+
+        if (status.signed_in) {
+          const who = status.handle ? `${status.name || "?"} (${status.handle})` : status.name || "a YouTube account";
+          content.appendChild(el("div", { className: "youtube-account" }, [
+            status.photo ? el("img", { src: status.photo, alt: "", referrerpolicy: "no-referrer" }) : null,
+            el("div", {}, [
+              el("p", { text: `Signed in as ${who}` }),
+              status.label ? el("p", { className: "sub", text: `From ${status.label}` }) : null,
+            ]),
+          ]));
+        } else if (status.source) {
+          content.appendChild(el("p", { text: `The saved login (${status.label}) no longer works: YouTube signed it out. Copy it again below.` }));
+        } else {
+          content.appendChild(el("p", { text: "Signed out: YouTube recommendations aren't personalized." }));
+        }
+        if (status.ytmusic_auth_file) {
+          content.appendChild(el("p", { className: "sub", text: "YouTube Music uses its own sign-in file (ytmusic-auth.json) instead of this login." }));
+        }
+
+        const buttons = el("div");
+        const browser = status.source === "browser" && browsers.find((b) => b.label === status.label);
+        if (browser) {
+          buttons.appendChild(el("button", {
+            type: "button",
+            className: "ghost-btn",
+            text: `Copy again from ${browser.label}`,
+            onclick: () => act(() => send("POST", "/import", { browser: browser.id }), "Copying the login…"),
+          }));
+        }
+        if (status.source) {
+          buttons.appendChild(el("button", { type: "button", className: "ghost-btn", text: "Sign out", onclick: () => act(() => send("DELETE", "")) }));
+        }
+        content.appendChild(buttons);
+
+        if (browsers.length) {
+          const select = el("select", { "aria-label": "Browser profile" }, browsers.map((b) =>
+            el("option", { value: b.id, text: `${b.label}${b.youtube_login ? "" : " (not logged in to YouTube)"}` })
+          ));
+          select.value = (browsers.find((b) => b.youtube_login) || browsers[0]).id;
+          const pick = el("div", {}, [
+            el("p", { className: "sub", text: "Use the YouTube login of a browser profile on this computer (most recently used first):" }),
+            select,
+            el("div", {}, [el("button", {
+              type: "button",
+              className: "ghost-btn",
+              text: status.signed_in ? "Switch to this browser's login" : "Sign in with this browser's login",
+              onclick: () => act(() => send("POST", "/import", { browser: select.value }), "Copying the login… (Chrome-family browsers may ask to unlock the keyring)"),
+            })]),
+          ]);
+          content.appendChild(status.signed_in ? el("details", {}, [el("summary", { text: "Use another browser" }), pick]) : pick);
+        } else {
+          content.appendChild(el("p", { className: "sub", text: "No browser profiles found on the server's computer: paste cookies instead." }));
+        }
+
+        const text = el("textarea", { "aria-label": "YouTube cookies", spellcheck: "false", autocomplete: "off", placeholder: "cookies.txt, a Cookie header, or a request's headers" });
+        const form = el("form", { onsubmit: (event) => {
+          event.preventDefault();
+          act(async () => { await send("POST", "/paste", { text: text.value }); text.value = ""; });
+        } }, [
+          el("p", { className: "sub", text: "From a browser's developer tools (any youtube.com request's Cookie header) or a cookies.txt export. Only youtube.com's cookies are kept." }),
+          text,
+          el("button", { type: "submit", className: "ghost-btn", text: "Save cookies" }),
+        ]);
+        content.appendChild(el("details", { open: !browsers.length }, [el("summary", { text: "Paste cookies instead" }), form]));
+      }
+      refresh().catch((error) => (message.textContent = error.message));
+      return box;
+    }
+    return { section };
+  })();
+
   const Settings = (() => {
     const viewEl = document.getElementById("view-settings");
 
@@ -7521,6 +7665,7 @@
         el("div", { className: "settings-view has-mix" }, [
           ShuffleMix.section(),
           LastFmSettings.section(),
+          YouTubeAccountSettings.section(),
           el("div", { className: "settings-section" }, [
             el("h2", { text: "Playback source" }),
             el("p", {
