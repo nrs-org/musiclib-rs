@@ -213,6 +213,7 @@ fn station_track(item: &Value) -> Option<RadioTrack> {
             .and_then(|d| d.pointer("/parent/entity"))
             .and_then(name_of),
         url,
+        import: true,
     })
 }
 

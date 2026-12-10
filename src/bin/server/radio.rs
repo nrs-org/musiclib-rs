@@ -69,6 +69,11 @@ pub struct RadioTrack {
     pub name: Option<String>,
     pub artists: Vec<String>,
     pub album: Option<String>,
+    /// Whether to import it when the library lacks it. Off for tracks that
+    /// only count once in the library (youtube.com's related videos, which
+    /// aren't all music).
+    #[serde(skip)]
+    pub import: bool,
 }
 
 /// The POST handler around `recommend`, for source `name`.
@@ -166,7 +171,7 @@ pub async fn answer(
 
     let missing: Vec<&RadioTrack> = tracks
         .iter()
-        .filter(|t| !in_library.contains_key(&t.url))
+        .filter(|t| t.import && !in_library.contains_key(&t.url))
         .collect();
     let importing = import(state, source.label, &missing, seed_url).await;
 

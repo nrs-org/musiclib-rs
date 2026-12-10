@@ -1,18 +1,26 @@
-//! YouTube Music radio as the player's recommendations, read through the
-//! ytmusicapi helper (`YTMUSICAPI_SERVER_URL`, `src/bin/ytmusicapi_server.py`),
-//! which speaks YouTube Music's InnerTube API.
+//! YouTube recommendations, read through the ytmusicapi helper
+//! (`YTMUSICAPI_SERVER_URL`, `src/bin/ytmusicapi_server.py`), which speaks
+//! InnerTube, YouTube's own API. Two radios, each answered as `radio`
+//! describes, from the first seed with a YouTube video source in its
+//! identity component:
 //!
-//! - `POST /api/radio/youtube`: the radio ("Start radio") of the first seed
-//!   with a YouTube video source in its identity component, answered as
-//!   `radio` describes. When no seed has one, the signed-in account's
-//!   Supermix instead (`seed.entry_id` is then null). `seed` is
-//!   `{"entry_id", "url", "playlist_id", "title"}`, and `personalized` says
-//!   whether YouTube shaped it for the account: the helper is signed in
-//!   when it has `YTMUSIC_AUTH_FILE` (see its docs). Signed out, a seed
-//!   without a video gets no radio.
+//! - `POST /api/radio/ytmusic`: YouTube Music's radio ("Start radio") of the
+//!   seed's video. When no seed has one, the signed-in account's Supermix
+//!   instead (`seed.entry_id` is then null). Signed in when the helper has
+//!   `YTMUSIC_AUTH_FILE`.
+//! - `POST /api/radio/youtube`: youtube.com's Mix of the seed's video (the
+//!   playlist its watch page autoplays), then the watch page's related
+//!   videos. Those aren't all music, so they count only when the library
+//!   has them and are never imported. Signed in with the helper's YouTube
+//!   cookies (`YOUTUBE_COOKIES_FILE`).
 //!
-//! Radios are cached per seed for `CACHE_TTL`. Nothing plays anywhere: the
-//! helper only reads the watch queue YouTube would play.
+//! `seed` is `{"entry_id", "url", "playlist_id", "title"}`, and
+//! `personalized` says whether YouTube shaped the answer for the account
+//! (see the helper's docs for signing in). Signed out, a seed without a
+//! video gets nothing.
+//!
+//! Answers are cached per radio and seed for `CACHE_TTL`. Nothing plays
+//! anywhere: the helper only reads what YouTube would play.
 
 use std::{
     collections::HashMap,
@@ -37,7 +45,6 @@ use crate::{
     state::AppState,
 };
 
-const PATH: &str = "/api/radio/youtube";
 const CACHE_TTL: Duration = Duration::from_secs(3600);
 const HELPER_TIMEOUT: Duration = Duration::from_secs(30);
 /// Tracks asked of the helper per radio.
@@ -45,15 +52,64 @@ const RADIO_LENGTH: usize = 50;
 /// The cache key (and helper path) for the account's Supermix.
 const SUPERMIX: &str = "supermix";
 
+/// Which YouTube.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Flavor {
+    Music,
+    Web,
+}
+
+impl Flavor {
+    fn of(path: &str) -> Option<Self> {
+        match path {
+            "/api/radio/ytmusic" => Some(Self::Music),
+            "/api/radio/youtube" => Some(Self::Web),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Music => "ytmusic",
+            Self::Web => "youtube",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Music => "YouTube Music radio",
+            Self::Web => "YouTube mix",
+        }
+    }
+
+    /// The helper path for seed `key` (a video id, or `SUPERMIX`).
+    fn helper_path(self, key: &str) -> String {
+        match (self, key) {
+            (Self::Music, SUPERMIX) => format!("/mixes/{SUPERMIX}?limit={RADIO_LENGTH}"),
+            (Self::Music, video) => format!("/radio/{video}?limit={RADIO_LENGTH}"),
+            (Self::Web, video) => format!("/youtube/next/{video}"),
+        }
+    }
+}
+
 pub fn handles(path: &str) -> bool {
-    path == PATH
+    Flavor::of(path).is_some()
 }
 
-pub async fn route(state: &Arc<AppState>, method: &Method, body: Bytes) -> HyperResponse {
-    radio::route("youtube", method, &body, |req| recommend(state, req)).await
+pub async fn route(
+    state: &Arc<AppState>,
+    path: &str,
+    method: &Method,
+    body: Bytes,
+) -> HyperResponse {
+    let flavor = Flavor::of(path).expect("handles() checked the path");
+    radio::route(flavor.name(), method, &body, |req| {
+        recommend(state, flavor, req)
+    })
+    .await
 }
 
-/// The helper's `/radio` and `/mixes/<id>` answer.
+/// The helper's `/radio`, `/mixes/<id>` and `/youtube/next` answer.
 #[derive(Clone, Debug, Deserialize)]
 struct Watch {
     playlist_id: Option<String>,
@@ -61,6 +117,9 @@ struct Watch {
     #[serde(default)]
     personalized: bool,
     tracks: Vec<WatchTrack>,
+    /// youtube.com's related videos: counted, never imported.
+    #[serde(default)]
+    related: Vec<WatchTrack>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -74,31 +133,40 @@ struct WatchTrack {
 
 impl Watch {
     fn radio_tracks(&self) -> Vec<RadioTrack> {
+        let track = |t: &WatchTrack, import| RadioTrack {
+            url: video_url(&t.video_id),
+            name: t.title.clone(),
+            artists: t.artists.clone(),
+            album: t.album.clone(),
+            import,
+        };
         self.tracks
             .iter()
-            .map(|t| RadioTrack {
-                url: video_url(&t.video_id),
-                name: t.title.clone(),
-                artists: t.artists.clone(),
-                album: t.album.clone(),
-            })
+            .map(|t| track(t, true))
+            .chain(self.related.iter().map(|t| track(t, false)))
             .collect()
     }
 }
 
-/// Radios by seed video id (or `SUPERMIX`), with when they were read.
-type WatchCache = HashMap<String, (Instant, Arc<Watch>)>;
+/// Answers by radio and seed video id (or `SUPERMIX`), with when they
+/// were read.
+type WatchCache = HashMap<(Flavor, String), (Instant, Arc<Watch>)>;
 
 static CACHE: LazyLock<Mutex<WatchCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-async fn recommend(state: &Arc<AppState>, req: RadioRequest) -> anyhow::Result<Value> {
+async fn recommend(
+    state: &Arc<AppState>,
+    flavor: Flavor,
+    req: RadioRequest,
+) -> anyhow::Result<Value> {
     let seed = radio::find_seed(state, &req.seeds, youtube_api::SOURCE, |id| {
         match_video_url(id).map(str::to_string)
     })
     .await?;
     let (seed_entry, seed_url, watch) = match seed {
-        Some((entry, url, video_id)) => (Some(entry), url, fetch(&video_id).await?),
-        None => match fetch(SUPERMIX).await {
+        Some((entry, url, video_id)) => (Some(entry), url, fetch(flavor, &video_id).await?),
+        None if flavor == Flavor::Web => return Ok(no_seed()),
+        None => match fetch(flavor, SUPERMIX).await {
             Ok(watch) => {
                 let url = watch.playlist_id.as_deref().map_or_else(
                     || "supermix".to_string(),
@@ -106,12 +174,7 @@ async fn recommend(state: &Arc<AppState>, req: RadioRequest) -> anyhow::Result<V
                 );
                 (None, url, watch)
             }
-            Err(e) if e.downcast_ref::<NotSignedIn>().is_some() => {
-                return Ok(json!({
-                    "seed": null, "entries": [], "tracks": [], "importing": 0,
-                    "personalized": false,
-                }));
-            }
+            Err(e) if e.downcast_ref::<NotSignedIn>().is_some() => return Ok(no_seed()),
             Err(e) => return Err(e),
         },
     };
@@ -120,7 +183,7 @@ async fn recommend(state: &Arc<AppState>, req: RadioRequest) -> anyhow::Result<V
         state,
         &radio::Source {
             provider: youtube_api::SOURCE,
-            label: "YouTube radio",
+            label: flavor.label(),
         },
         &tracks,
         seed_entry,
@@ -139,6 +202,12 @@ async fn recommend(state: &Arc<AppState>, req: RadioRequest) -> anyhow::Result<V
     .await
 }
 
+fn no_seed() -> Value {
+    json!({
+        "seed": null, "entries": [], "tracks": [], "importing": 0, "personalized": false,
+    })
+}
+
 /// The helper answered 404 for the Supermix: it has no account.
 #[derive(Debug)]
 struct NotSignedIn;
@@ -151,22 +220,19 @@ impl std::fmt::Display for NotSignedIn {
 
 impl std::error::Error for NotSignedIn {}
 
-/// The radio of video `key`, or the Supermix when `key` is `SUPERMIX`,
-/// from the cache or the helper.
-async fn fetch(key: &str) -> anyhow::Result<Arc<Watch>> {
+/// `flavor`'s answer for video `key` (or the Supermix when `key` is
+/// `SUPERMIX`), from the cache or the helper.
+async fn fetch(flavor: Flavor, key: &str) -> anyhow::Result<Arc<Watch>> {
+    let cache_key = (flavor, key.to_string());
     {
         let mut cache = CACHE.lock().unwrap();
         cache.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);
-        if let Some((_, hit)) = cache.get(key) {
+        if let Some((_, hit)) = cache.get(&cache_key) {
             return Ok(Arc::clone(hit));
         }
     }
     let base = helper_url()?;
-    let url = if key == SUPERMIX {
-        format!("{base}/mixes/{SUPERMIX}?limit={RADIO_LENGTH}")
-    } else {
-        format!("{base}/radio/{key}?limit={RADIO_LENGTH}")
-    };
+    let url = format!("{base}{}", flavor.helper_path(key));
     let resp = http()
         .get(&url)
         .send()
@@ -182,15 +248,17 @@ async fn fetch(key: &str) -> anyhow::Result<Arc<Watch>> {
     }
     let watch: Arc<Watch> = Arc::new(resp.json().await.context("ytmusicapi helper: bad JSON")?);
     info!(
+        radio = flavor.name(),
         seed = key,
         tracks = watch.tracks.len(),
+        related = watch.related.len(),
         personalized = watch.personalized,
         "youtube radio read"
     );
     CACHE
         .lock()
         .unwrap()
-        .insert(key.to_string(), (Instant::now(), Arc::clone(&watch)));
+        .insert(cache_key, (Instant::now(), Arc::clone(&watch)));
     Ok(watch)
 }
 
@@ -232,5 +300,26 @@ mod tests {
         assert_eq!(tracks[0].url, "https://youtu.be/_2vmbQVLNjc");
         assert_eq!(match_video_url(&tracks[0].url), Some("_2vmbQVLNjc"));
         assert_eq!(tracks[0].artists, ["Yorushika"]);
+    }
+
+    #[test]
+    fn related_videos_follow_the_mix_and_are_never_imported() {
+        let watch: Watch = serde_json::from_value(json!({
+            "playlist_id": "RDCox0e2IbeGg", "title": "Mix", "personalized": true,
+            "tracks": [{ "video_id": "UPazVxsOvZI", "title": "UIKOUSEN", "artists": ["しぐれうい"] }],
+            "related": [{ "video_id": "B9fiH0r6GDs", "title": "a clip", "artists": [] }]
+        }))
+        .unwrap();
+        let tracks = watch.radio_tracks();
+        assert_eq!(
+            tracks
+                .iter()
+                .map(|t| (t.url.as_str(), t.import))
+                .collect::<Vec<_>>(),
+            [
+                ("https://youtu.be/UPazVxsOvZI", true),
+                ("https://youtu.be/B9fiH0r6GDs", false)
+            ]
+        );
     }
 }

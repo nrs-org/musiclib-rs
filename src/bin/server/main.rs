@@ -210,7 +210,7 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
     }
     #[cfg(feature = "player")]
     if youtube_radio::handles(&path) {
-        return Ok(youtube_radio::route(&state, &method, body).await);
+        return Ok(youtube_radio::route(&state, &path, &method, body).await);
     }
     #[cfg(feature = "player")]
     if playlists::handles(&path) {
