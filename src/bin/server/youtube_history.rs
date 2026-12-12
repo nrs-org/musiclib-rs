@@ -15,7 +15,7 @@
 //! - `PUT /api/youtube/history` `{"enabled"}`: turns reporting on or off
 //!   (on unless turned off).
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context as _, bail};
 use hyper::{Method, StatusCode};
@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use tracing::{debug, info, warn};
 
 use crate::{
+    playback::YoutubeList,
     radio,
     respond::{self, HyperResponse},
     state::AppState,
@@ -81,33 +82,54 @@ async fn enabled(state: &AppState) -> bool {
     }
 }
 
-/// Play `play_id` of `entry_id` started (or resumed on another device).
-pub fn play_started(state: &Arc<AppState>, play_id: i64, entry_id: i64) {
+/// What a play's progress report says of the watching, for YouTube's watch
+/// time (see `plays`).
+#[derive(Debug, Default, Deserialize)]
+pub struct Watch {
+    /// `[from, to]` positions heard since the last report; `None` from a
+    /// client that doesn't say (the helper then counts the time heard).
+    #[serde(default)]
+    pub segments: Option<Vec<[f64; 2]>>,
+    #[serde(default)]
+    pub position: Option<f64>,
+    /// The play's last report: it ended, was skipped or stopped.
+    #[serde(default, rename = "final")]
+    pub is_final: bool,
+}
+
+/// Play `play_id` of `entry_id` started (or resumed on another device),
+/// queued from `list` if a YouTube playlist.
+pub fn play_started(state: &Arc<AppState>, play_id: i64, entry_id: i64, list: Option<YoutubeList>) {
     let state = Arc::clone(state);
     tokio::spawn(async move {
         if !enabled(&state).await {
             return;
         }
-        if let Err(e) = start(&state, play_id, entry_id).await {
+        if let Err(e) = start(&state, play_id, entry_id, list).await {
             warn!(play_id, entry_id, "youtube history: {e:#}");
         }
     });
 }
 
 /// Play `play_id` reported more listening.
-pub fn play_progressed(state: &Arc<AppState>, play_id: i64) {
+pub fn play_progressed(state: &Arc<AppState>, play_id: i64, watch: Watch) {
     let state = Arc::clone(state);
     tokio::spawn(async move {
         if !enabled(&state).await {
             return;
         }
-        if let Err(e) = progress(&state, play_id).await {
+        if let Err(e) = progress(&state, play_id, watch).await {
             warn!(play_id, "youtube history: {e:#}");
         }
     });
 }
 
-async fn start(state: &Arc<AppState>, play_id: i64, entry_id: i64) -> anyhow::Result<()> {
+async fn start(
+    state: &Arc<AppState>,
+    play_id: i64,
+    entry_id: i64,
+    list: Option<YoutubeList>,
+) -> anyhow::Result<()> {
     let seed = radio::find_seed(state, &[entry_id], youtube_api::SOURCE, |id| {
         match_video_url(id).map(str::to_string)
     })
@@ -117,7 +139,7 @@ async fn start(state: &Arc<AppState>, play_id: i64, entry_id: i64) -> anyhow::Re
     };
     let answer = post(
         "/history/start",
-        json!({ "key": play_id.to_string(), "video_id": video_id }),
+        json!({ "key": play_id.to_string(), "video_id": video_id, "list": list }),
     )
     .await?;
     match answer {
@@ -135,7 +157,7 @@ async fn start(state: &Arc<AppState>, play_id: i64, entry_id: i64) -> anyhow::Re
     Ok(())
 }
 
-async fn progress(state: &Arc<AppState>, play_id: i64) -> anyhow::Result<()> {
+async fn progress(state: &Arc<AppState>, play_id: i64, watch: Watch) -> anyhow::Result<()> {
     let Some(listened) = state.db.play_listened(play_id).await? else {
         return Ok(());
     };
@@ -143,7 +165,13 @@ async fn progress(state: &Arc<AppState>, play_id: i64) -> anyhow::Result<()> {
     // restarted since).
     post(
         "/history/progress",
-        json!({ "key": play_id.to_string(), "listened_seconds": listened }),
+        json!({
+            "key": play_id.to_string(),
+            "listened_seconds": listened,
+            "segments": watch.segments,
+            "position": watch.position,
+            "final": watch.is_final,
+        }),
     )
     .await?;
     Ok(())
@@ -154,6 +182,8 @@ async fn post(path: &str, body: Value) -> anyhow::Result<Option<Value>> {
     let url = format!("{}{path}", youtube_radio::helper_url()?);
     let resp = youtube_radio::http()
         .post(&url)
+        // A progress report may wait on its start (`START_WAIT` there).
+        .timeout(Duration::from_secs(60))
         .json(&body)
         .send()
         .await
@@ -169,4 +199,26 @@ async fn post(path: &str, body: Value) -> anyhow::Result<Option<Value>> {
     Ok(Some(
         resp.json().await.context("ytmusicapi helper: bad JSON")?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watch_reports_parse_with_and_without_details() {
+        let w: Watch = serde_json::from_str(
+            r#"{"segments": [[0, 10.5], [42, 50]], "position": 50, "final": true}"#,
+        )
+        .unwrap();
+        assert_eq!(w.segments, Some(vec![[0.0, 10.5], [42.0, 50.0]]));
+        assert_eq!(w.position, Some(50.0));
+        assert!(w.is_final);
+
+        // An older client's report says nothing of the watching.
+        let w: Watch = serde_json::from_str("{}").unwrap();
+        assert_eq!(w.segments, None);
+        assert_eq!(w.position, None);
+        assert!(!w.is_final);
+    }
 }

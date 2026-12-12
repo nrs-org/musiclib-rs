@@ -4,7 +4,11 @@
 //! - `POST /api/plays` `{"entry_id"}` starts a play: `{"play_id", "started_at"}`.
 //! - `POST /api/plays/{id}` `{"listened_seconds"}` reports how much of it has
 //!   been heard so far (POST rather than PATCH so `navigator.sendBeacon` can
-//!   send the last report as the page closes).
+//!   send the last report as the page closes). Optional for YouTube's watch
+//!   time: `"segments"` (`[[from, to]]` positions heard since the last
+//!   report), `"position"` and `"final"` (the play's last report). The
+//!   start's optional `"youtube_list"` (`{"id", "history"}`) is the YouTube
+//!   playlist it was queued from.
 //! - `GET /api/plays/last?since=` is each entry's latest counted play (skips
 //!   under `MIN_COUNTED_PLAY_SECONDS` aren't plays), for the shuffle
 //!   cooldown: `{"plays": [[entry_id, started_at], ...]}`, unix seconds.
@@ -27,6 +31,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
+    playback::YoutubeList,
     respond::{self, HyperResponse, parse_query},
     state::AppState,
     youtube_history,
@@ -80,12 +85,15 @@ struct StartBody {
     entry_id: i64,
     #[serde(default)]
     session_key: Option<String>,
+    #[serde(default)]
+    youtube_list: Option<YoutubeList>,
 }
 
 async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
     let Ok(StartBody {
         entry_id,
         session_key,
+        youtube_list,
     }) = serde_json::from_slice(body)
     else {
         return bad_request("expected {\"entry_id\": <number>}");
@@ -103,7 +111,7 @@ async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
             .await
         {
             Ok(play) => {
-                youtube_history::play_started(state, play.id, entry_id);
+                youtube_history::play_started(state, play.id, entry_id, youtube_list);
                 respond::json(
                     StatusCode::OK,
                     json!({
@@ -116,7 +124,7 @@ async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
     }
     match state.db.start_play(entry_id, started_at).await {
         Ok(play_id) => {
-            youtube_history::play_started(state, play_id, entry_id);
+            youtube_history::play_started(state, play_id, entry_id, youtube_list);
             respond::json(
                 StatusCode::OK,
                 json!({ "play_id": play_id, "started_at": started_at }),
@@ -131,6 +139,8 @@ struct ProgressBody {
     listened_seconds: f64,
     #[serde(default)]
     reporter: Option<String>,
+    #[serde(flatten)]
+    watch: youtube_history::Watch,
 }
 
 async fn progress(state: &Arc<AppState>, id: &str, body: &[u8]) -> HyperResponse {
@@ -140,6 +150,7 @@ async fn progress(state: &Arc<AppState>, id: &str, body: &[u8]) -> HyperResponse
     let Ok(ProgressBody {
         listened_seconds,
         reporter,
+        watch,
     }) = serde_json::from_slice(body)
     else {
         return bad_request("expected {\"listened_seconds\": <number>}");
@@ -155,7 +166,7 @@ async fn progress(state: &Arc<AppState>, id: &str, body: &[u8]) -> HyperResponse
     };
     match result {
         Ok(true) => {
-            youtube_history::play_progressed(state, play_id);
+            youtube_history::play_progressed(state, play_id, watch);
             respond::json(StatusCode::OK, json!({ "ok": true }))
         }
         Ok(false) => respond::not_found(),

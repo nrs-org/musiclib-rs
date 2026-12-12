@@ -8967,19 +8967,45 @@
   // listening, when the track changes, and by beacon when the page closes.
   // A play under MIN_COUNTED_S is a skip: logged, not noted for the shuffle
   // cooldown. The server owns the log; the NRS extension reads it there.
+  //
+  // Each report also carries the stretches of the track heard since the
+  // last one (`segments`, [from, to] positions in seconds: a seek or a pause
+  // ends one) and the current position, and the last report of a play is
+  // `final`: the server passes them on as YouTube watch time
+  // (`youtube_history.rs`).
   const PlayLog = (() => {
     const MIN_COUNTED_S = 10;
     const REPORT_EVERY_S = 30;
     let cur = null;
     const listeners = new Set();
+    const round = (s) => Math.round(s * 10) / 10;
 
-    function report(play, useBeacon) {
-      if (!play || play.playId == null || play.listened <= play.reported) return;
-      const listened = Math.round(play.listened * 10) / 10;
-      const body = JSON.stringify({ listened_seconds: listened, reporter: play.reporter });
+    /// The stretches heard since the last report; an open one carries on
+    /// from where it was cut.
+    function drainSegments(play) {
+      const segments = play.segments;
+      if (play.segStart != null && play.lastPos > play.segStart) {
+        segments.push([play.segStart, play.lastPos]);
+        play.segStart = play.lastPos;
+      }
+      play.segments = [];
+      return segments.map(([from, to]) => [round(from), round(to)]);
+    }
+
+    function report(play, useBeacon, final = false) {
+      if (!play || play.playId == null || (play.listened <= play.reported && !final) || play.sentFinal) return;
+      const segments = drainSegments(play);
+      const body = JSON.stringify({
+        listened_seconds: round(play.listened),
+        reporter: play.reporter,
+        segments,
+        position: play.lastPos == null ? undefined : round(play.lastPos),
+        final: final || undefined,
+      });
       const url = `/api/plays/${play.playId}`;
       const previous = play.reported;
       play.reported = play.listened;
+      if (final) play.sentFinal = true;
       if (useBeacon && navigator.sendBeacon) {
         navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
         return;
@@ -8990,22 +9016,36 @@
         })
         .catch(() => {
           play.reported = previous;
+          play.segments = segments.concat(play.segments);
+          play.sentFinal = false;
         });
     }
 
-    function start(entryId, sessionKey) {
+    /// `youtubeList`: the YouTube playlist the track was queued from (a
+    /// radio's), `{id, history}`, or null.
+    function start(entryId, sessionKey, youtubeList) {
       finish();
       const reporter = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-      const play = { entryId, reporter, playId: null, listened: 0, base: 0, reported: 0, lastPos: null, lastAt: 0, counted: false };
+      const play = {
+        entryId, reporter, playId: null, listened: 0, base: 0, reported: 0, lastPos: null, lastAt: 0, counted: false,
+        segments: [], segStart: null, finished: false, sentFinal: false,
+      };
       cur = play;
-      postJson("/api/plays", { entry_id: entryId, session_key: sessionKey || undefined })
+      postJson("/api/plays", { entry_id: entryId, session_key: sessionKey || undefined, youtube_list: youtubeList || undefined })
         .then((res) => {
           play.playId = res.play_id;
           play.base = res.listened_seconds || 0;
           // Heard before the id arrived, or already replaced: report now.
-          if (play !== cur || play.listened - play.reported >= REPORT_EVERY_S) report(play);
+          if (play.finished) report(play, false, true);
+          else if (play.listened - play.reported >= REPORT_EVERY_S) report(play);
         })
         .catch(() => {});
+    }
+
+    /// Ends the stretch being heard, if any.
+    function cut(play) {
+      if (play.segStart != null && play.lastPos > play.segStart) play.segments.push([play.segStart, play.lastPos]);
+      play.segStart = null;
     }
 
     /// Fed every progress poll of whichever provider is mounted.
@@ -9016,7 +9056,12 @@
       if (play.lastPos != null) {
         const step = position - play.lastPos;
         const wall = now - play.lastAt;
-        if (step > 0 && step <= wall * 1.5 + 1) play.listened += step;
+        if (step > 0 && step <= wall * 1.5 + 1) {
+          play.listened += step;
+          if (play.segStart == null) play.segStart = play.lastPos;
+        } else if (step !== 0 || play.segStart != null) {
+          cut(play);
+        }
       }
       play.lastPos = position;
       play.lastAt = now;
@@ -9031,15 +9076,22 @@
     /// A different source of the same track was mounted: its position
     /// starts over, which isn't a step.
     function sourceChanged() {
-      if (cur) cur.lastPos = null;
+      if (!cur) return;
+      cut(cur);
+      cur.lastPos = null;
     }
 
     function finish() {
-      if (cur) report(cur);
+      if (cur) {
+        cut(cur);
+        cur.finished = true;
+        report(cur, false, true);
+      }
       cur = null;
     }
 
-    window.addEventListener("pagehide", () => report(cur, true));
+    // A page kept for the back/forward cache may play on: not final then.
+    window.addEventListener("pagehide", (e) => report(cur, true, !e.persisted));
 
     return {
       start,
@@ -11516,7 +11568,7 @@
     // it, as the next track of a run (`reportAdvanced`).
     function mountEngine(s, key, adopt = false) {
       clearSurface(adopt);
-      if (s.track_seq !== mountedTrackSeq) PlayLog.start(s.current.entry_id, s.play_key);
+      if (s.track_seq !== mountedTrackSeq) PlayLog.start(s.current.entry_id, s.play_key, s.current.origin?.youtube_list);
       mountedKey = key;
       mountedTrackSeq = s.track_seq;
       lastSeekSeq = s.seek_seq;
@@ -13062,6 +13114,10 @@
       }
       if (!res?.seed) return [];
       const origin = { path: names, detail: radioDetail(p.type, res.seed, s) };
+      // The YouTube playlist the radio is, passed on with each play of it
+      // to the history it belongs to (`youtube_history.rs`).
+      const history = { youtube: "youtube", ytmusic: "music" }[p.type];
+      if (history && res.seed.playlist_id) origin.youtube_list = { id: res.seed.playlist_id, history };
       // Tracks just saved as stubs play the URL the radio named; the server
       // also follows that URL if their import merges the entry away.
       const stubUrl = new Map((res.tracks ?? []).filter((t) => t.stub).map((t) => [t.entry_id, t.track.url]));

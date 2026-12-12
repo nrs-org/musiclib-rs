@@ -89,6 +89,18 @@ pub struct Origin {
     pub path: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The YouTube playlist a radio's track came from, which its plays
+    /// report to YouTube (`youtube_history`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub youtube_list: Option<YoutubeList>,
+}
+
+/// A YouTube playlist (a radio or mix) and the history it belongs to:
+/// `"youtube"` (youtube.com) or `"music"` (YouTube Music).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct YoutubeList {
+    pub id: String,
+    pub history: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
