@@ -56,13 +56,16 @@ Endpoints:
   The /account endpoints answer only clients on this machine.
 
   POST /history/start {"key", "video_id"}
-    Adds the video to the signed-in account's YouTube watch history, the way
-    youtube.com's player does: reads the video's playback tracking URLs
-    (InnerTube /player) and sends the "playback started" ping. Keeps the
-    session under "key" (the musiclib play id); a key already started is
-    left alone. {"recorded", "resumed"}, or {"recorded": false, "reason"}.
+    Adds the video to the signed-in account's youtube.com and YouTube Music
+    histories (kept apart, each feeding its own recommendations), the way
+    their web players do: reads each player's playback tracking URLs
+    (InnerTube /player, WEB and WEB_REMIX) and sends the "playback started"
+    ping. Keeps the session under "key" (the musiclib play id); a key
+    already started is left alone. {"recorded", "resumed", "histories":
+    ["youtube", "music"], "reasons": {history: why it wasn't recorded}}.
   POST /history/progress {"key", "listened_seconds"}
-    Sends the watch-time ping for the part heard since the last report.
+    Sends each history the watch-time ping for the part heard since the
+    last report.
     {"reported"}; 404 for an unknown key (the helper restarted).
   Sessions are kept in memory, HISTORY_TTL after their last report. The
   /history endpoints also answer only clients on this machine.
@@ -558,8 +561,10 @@ def youtube_next(video_id: str, signed_out: bool = False) -> dict:
 # ---------- watch history: the player's plays, reported to YouTube ----------
 
 # One per play the musiclib server reports, by its key (the play id):
-# {"video_id", "watchtime", "length", "params", "started", "touched",
-# "heard"}.
+# {"video_id", "length", "started", "touched", "heard", "targets"}, a
+# target being one history the play goes to: {"client", "watchtime",
+# "params"}. youtube.com ("WEB") and YouTube Music ("WEB_REMIX") keep
+# separate histories, and each recommends from its own.
 _history_lock = threading.Lock()
 _history: dict = {}
 # A session not reported to for this long is dropped.
@@ -567,59 +572,113 @@ HISTORY_TTL = 6 * 3600
 CPN_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
 
 
-def history_ping(url: str, params: dict, cookie: str, video_id: str) -> None:
-    r = web_session().get(url, params=params, timeout=20, headers={
-        "Cookie": cookie, "Origin": YT_ORIGIN, "Referer": f"{YT_ORIGIN}/watch?v={video_id}"})
-    r.raise_for_status()
-    absorb_cookies(r, cookie)
+def new_cpn() -> str:
+    return "".join(CPN_ALPHABET[b & 63] for b in os.urandom(16))
+
+
+def history_ping(client: str, url: str, params: dict, video_id: str) -> None:
+    """Sends a tracking ping signed in: with the youtube.com cookies for
+    "WEB", through the YouTube Music client (its own auth) otherwise."""
+    if client == "WEB":
+        cookie = fresh_cookie()
+        if not cookie:
+            raise RuntimeError("not signed in")
+        r = web_session().get(url, params=params, timeout=20, headers={
+            "Cookie": cookie, "Origin": YT_ORIGIN, "Referer": f"{YT_ORIGIN}/watch?v={video_id}"})
+        r.raise_for_status()
+        absorb_cookies(r, cookie)
+    else:
+        yt = account()
+        if yt is None:
+            raise RuntimeError("not signed in to YouTube Music")
+        yt._send_get_request(url, params).raise_for_status()
+
+
+def tracking_urls(d: dict) -> tuple:
+    tracking = d.get("playbackTracking") or {}
+    return ((tracking.get("videostatsPlaybackUrl") or {}).get("baseUrl"),
+            (tracking.get("videostatsWatchtimeUrl") or {}).get("baseUrl"))
+
+
+def no_tracking(d: dict) -> str:
+    status = d.get("playabilityStatus") or {}
+    return status.get("reason") or status.get("status") or "no playback tracking"
+
+
+def youtube_target(video_id: str) -> tuple:
+    """youtube.com's player for the video: (target, playback URL, length),
+    or raises with why not."""
+    cookie = fresh_cookie()
+    if not cookie:
+        raise RuntimeError("not signed in")
+    version, _ = ytcfg(cookie)
+    d = innertube("player", {"videoId": video_id}, cookie)
+    if logged_out(d):
+        raise RuntimeError("YouTube answered signed out")
+    playback, watchtime = tracking_urls(d)
+    if not playback or not watchtime:
+        raise RuntimeError(no_tracking(d))
+    params = {"ver": 2, "c": "WEB", "cver": version, "cplayer": "UNIPLAYER", "el": "detailpage", "cpn": new_cpn()}
+    length = float((d.get("videoDetails") or {}).get("lengthSeconds") or 0)
+    return {"client": "WEB", "watchtime": watchtime, "params": params}, playback, length
+
+
+def music_target(video_id: str) -> tuple:
+    """YouTube Music's player for the video, as youtube_target."""
+    yt = account()
+    if yt is None:
+        raise RuntimeError("not signed in to YouTube Music")
+    d = yt.get_song(video_id)
+    playback, watchtime = tracking_urls(d)
+    if not playback or not watchtime:
+        raise RuntimeError(no_tracking(d))
+    version = ((getattr(yt, "context", None) or {}).get("context", {}).get("client", {}).get("clientVersion"))
+    params = {"ver": 2, "c": "WEB_REMIX", "cpn": new_cpn()}
+    if version:
+        params["cver"] = version
+    length = float((d.get("videoDetails") or {}).get("lengthSeconds") or 0)
+    return {"client": "WEB_REMIX", "watchtime": watchtime, "params": params}, playback, length
 
 
 def history_start(key: str, video_id: str) -> dict:
-    """Tells YouTube the account started watching `video_id`, as its web
-    player does (the `videostatsPlaybackUrl` ping), and keeps the session
-    for history_progress. A key already started (a play resumed on
-    another device) is left as it is."""
+    """Tells youtube.com and YouTube Music the account started playing
+    `video_id`, as their web players do (the `videostatsPlaybackUrl`
+    ping), and keeps the session for history_progress. A key already
+    started (a play resumed on another device) is left as it is.
+    {"recorded", "resumed", "histories": ["youtube", "music"],
+    "reasons": {history: why not}}."""
     with _history_lock:
         now = time.time()
         for k in [k for k, s in _history.items() if now - s["touched"] > HISTORY_TTL]:
             del _history[k]
         if key in _history:
-            return {"recorded": True, "resumed": True}
-    cookie = fresh_cookie()
-    if not cookie:
-        return {"recorded": False, "reason": "not signed in"}
-    version, _ = ytcfg(cookie)
-    d = innertube("player", {"videoId": video_id}, cookie)
-    if logged_out(d):
-        return {"recorded": False, "reason": "YouTube answered signed out"}
-    tracking = d.get("playbackTracking") or {}
-    playback = (tracking.get("videostatsPlaybackUrl") or {}).get("baseUrl")
-    watchtime = (tracking.get("videostatsWatchtimeUrl") or {}).get("baseUrl")
-    if not playback or not watchtime:
-        status = d.get("playabilityStatus") or {}
-        return {"recorded": False, "reason": status.get("reason") or status.get("status") or "no playback tracking"}
-    session = {
-        "video_id": video_id,
-        "watchtime": watchtime,
-        "length": float((d.get("videoDetails") or {}).get("lengthSeconds") or 0),
-        "params": {"ver": 2, "c": "WEB", "cver": version, "cplayer": "UNIPLAYER", "el": "detailpage",
-                   "cpn": "".join(CPN_ALPHABET[b & 63] for b in os.urandom(16))},
-        "started": time.time(),
-        "touched": time.time(),
-        "heard": 0.0,
-    }
+            return {"recorded": True, "resumed": True, "histories": [], "reasons": {}}
+    targets, reasons, length = [], {}, 0.0
+    for name, make in (("youtube", youtube_target), ("music", music_target)):
+        try:
+            target, playback, target_length = make(video_id)
+            history_ping(target["client"], playback,
+                         {**target["params"], "cmt": "0", "rt": "0", "state": "playing"}, video_id)
+        except Exception as exc:
+            reasons[name] = str(exc)
+            continue
+        target["name"] = name
+        targets.append(target)
+        length = length or target_length
+    if not targets:
+        return {"recorded": False, "resumed": False, "histories": [], "reasons": reasons}
     with _history_lock:
         if key in _history:
-            return {"recorded": True, "resumed": True}
-        _history[key] = session
-    history_ping(playback, {**session["params"], "cmt": "0", "rt": "0", "state": "playing"}, cookie, video_id)
-    return {"recorded": True, "resumed": False}
+            return {"recorded": True, "resumed": True, "histories": [], "reasons": {}}
+        _history[key] = {"video_id": video_id, "length": length, "started": time.time(),
+                         "touched": time.time(), "heard": 0.0, "targets": targets}
+    return {"recorded": True, "resumed": False, "histories": [t["name"] for t in targets], "reasons": reasons}
 
 
 def history_progress(key: str, listened: float) -> "dict | None":
     """Reports the session's time heard so far (`listened`, in seconds) as
-    watch time: the segment since the last report. None for an unknown
-    key."""
+    watch time to each history: the segment since the last report. None
+    for an unknown key."""
     with _history_lock:
         session = _history.get(key)
         if session is None:
@@ -630,15 +689,18 @@ def history_progress(key: str, listened: float) -> "dict | None":
             return {"reported": False}
         session["heard"] = end
         session["touched"] = time.time()
-    cookie = fresh_cookie()
-    if not cookie:
-        return {"reported": False}
     wall = time.time() - session["started"]
-    history_ping(session["watchtime"], {
-        **session["params"], "st": f"{start:.3f}", "et": f"{end:.3f}", "cmt": f"{end:.3f}",
-        "rt": f"{wall:.3f}", "len": f"{session['length']:.0f}", "state": "playing",
-    }, cookie, session["video_id"])
-    return {"reported": True}
+    reported = False
+    for target in session["targets"]:
+        try:
+            history_ping(target["client"], target["watchtime"], {
+                **target["params"], "st": f"{start:.3f}", "et": f"{end:.3f}", "cmt": f"{end:.3f}",
+                "rt": f"{wall:.3f}", "len": f"{session['length']:.0f}", "state": "playing",
+            }, session["video_id"])
+            reported = True
+        except Exception as exc:
+            print(f"[ytmusicapi_server] {target['name']} watch time for {session['video_id']}: {exc}", file=sys.stderr)
+    return {"reported": reported}
 
 
 def account() -> "ytmusicapi.YTMusic | None":

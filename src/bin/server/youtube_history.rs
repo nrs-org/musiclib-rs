@@ -1,10 +1,11 @@
-//! The player's plays, added to the YouTube account's watch history. The
+//! The player's plays, added to the YouTube account's youtube.com and
+//! YouTube Music histories, which each recommend from their own. The
 //! embedded player plays signed out (its youtube.com cookies are
 //! third-party), so it records nothing there; instead each play of a track
 //! with a YouTube video source is reported to the ytmusicapi helper
-//! (`/history/*`, see `src/bin/ytmusicapi_server.py`), which sends YouTube
+//! (`/history/*`, see `src/bin/ytmusicapi_server.py`), which sends each
 //! the pings its own web player sends, signed in with the helper's
-//! cookies. That holds for every play of such a track, whichever source
+//! account. That holds for every play of such a track, whichever source
 //! the device played.
 //!
 //! `plays` calls `play_started` and `play_progressed` after each report it
@@ -120,13 +121,16 @@ async fn start(state: &Arc<AppState>, play_id: i64, entry_id: i64) -> anyhow::Re
     )
     .await?;
     match answer {
-        Some(a) if a["recorded"] == true && a["resumed"] != true => {
-            info!(play_id, video_id, "youtube history: play recorded");
+        Some(a) if a["resumed"] == true => {}
+        Some(a) => {
+            if a["recorded"] == true {
+                info!(play_id, video_id, histories = %a["histories"], "youtube history: play recorded");
+            }
+            if a["reasons"].as_object().is_some_and(|r| !r.is_empty()) {
+                debug!(play_id, video_id, reasons = %a["reasons"], "youtube history: not recorded in");
+            }
         }
-        Some(a) if a["recorded"] == false => {
-            debug!(play_id, video_id, reason = %a["reason"], "youtube history: not recorded");
-        }
-        _ => {}
+        None => {}
     }
     Ok(())
 }
