@@ -49,9 +49,15 @@ pub(crate) fn fetch_options_dir() -> std::path::PathBuf {
 }
 
 const FRONTEND_INDEX: &str = include_str!("frontend/index.html");
+/// d3, served from here rather than a CDN: the page's script stops at its
+/// first use when the CDN can't be reached (a resolver that won't resolve
+/// it, say), and everything after that point never runs.
+const D3_PATH: &str = "/assets/d3-7.9.0.min.js";
+const D3_JS: &[u8] = include_bytes!("frontend/vendor/d3-7.9.0.min.js");
 
 pub fn handles(path: &str) -> bool {
     path == "/"
+        || path == D3_PATH
         || path == "/graph"
         || path == "/player"
         || path == "/import"
@@ -73,6 +79,13 @@ pub async fn route(
 ) -> HyperResponse {
     match path {
         "/" if *method == Method::GET => frontend(),
+        D3_PATH if *method == Method::GET => hyper::Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", "text/javascript; charset=utf-8")
+            // The version is in the path.
+            .header("Cache-Control", "public, max-age=31536000, immutable")
+            .body(respond::full(Bytes::from_static(D3_JS)))
+            .expect("response builder"),
         // SPA deep links: `/entry/{id}`, `/graph`, `/graph/{id}`, `/player`,
         // and `/import` all serve the exact same shell as `/` — the frontend
         // reads `location.pathname` on load and restores the mode/view
