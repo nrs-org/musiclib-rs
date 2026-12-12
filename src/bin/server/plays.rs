@@ -9,6 +9,9 @@
 //!   under `MIN_COUNTED_PLAY_SECONDS` aren't plays), for the shuffle
 //!   cooldown: `{"plays": [[entry_id, started_at], ...]}`, unix seconds.
 //!
+//! Plays of tracks with a YouTube video also go to the YouTube account's
+//! watch history (`youtube_history`).
+//!
 //! Nothing here knows about NRS; the `nrs` extension reads the log on its
 //! own schedule (`nrs_bridge::export_listening_loop`).
 
@@ -26,6 +29,7 @@ use serde_json::json;
 use crate::{
     respond::{self, HyperResponse, parse_query},
     state::AppState,
+    youtube_history,
 };
 
 const PREFIX: &str = "/api/plays";
@@ -98,20 +102,26 @@ async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
             .start_play_session(entry_id, started_at, &key)
             .await
         {
-            Ok(play) => respond::json(
-                StatusCode::OK,
-                json!({
-                    "play_id": play.id, "started_at": play.started_at, "listened_seconds": play.listened_seconds,
-                }),
-            ),
+            Ok(play) => {
+                youtube_history::play_started(state, play.id, entry_id);
+                respond::json(
+                    StatusCode::OK,
+                    json!({
+                        "play_id": play.id, "started_at": play.started_at, "listened_seconds": play.listened_seconds,
+                    }),
+                )
+            }
             Err(e) => db_error(e),
         };
     }
     match state.db.start_play(entry_id, started_at).await {
-        Ok(play_id) => respond::json(
-            StatusCode::OK,
-            json!({ "play_id": play_id, "started_at": started_at }),
-        ),
+        Ok(play_id) => {
+            youtube_history::play_started(state, play_id, entry_id);
+            respond::json(
+                StatusCode::OK,
+                json!({ "play_id": play_id, "started_at": started_at }),
+            )
+        }
         Err(e) => db_error(e),
     }
 }
@@ -144,7 +154,10 @@ async fn progress(state: &Arc<AppState>, id: &str, body: &[u8]) -> HyperResponse
         None => state.db.set_play_listened(play_id, listened_seconds).await,
     };
     match result {
-        Ok(true) => respond::json(StatusCode::OK, json!({ "ok": true })),
+        Ok(true) => {
+            youtube_history::play_progressed(state, play_id);
+            respond::json(StatusCode::OK, json!({ "ok": true }))
+        }
         Ok(false) => respond::not_found(),
         Err(e) => db_error(e),
     }

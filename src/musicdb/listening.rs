@@ -68,6 +68,15 @@ fn play_row(row: play_event::Model) -> PlayRow {
 }
 
 impl MusicDb {
+    /// A play's time heard so far, over every device that reported it;
+    /// `None` for an unknown play.
+    pub async fn play_listened(&self, play_id: i64) -> Result<Option<f64>, Error> {
+        Ok(play_event::Entity::find_by_id(play_id)
+            .one(&self.db)
+            .await?
+            .map(|p| p.listened_seconds))
+    }
+
     /// Idempotent across browser reloads and device transfers. A replay gets a
     /// new session key from the playback hub, while a resume keeps the old key.
     pub async fn start_play_session(

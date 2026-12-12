@@ -55,6 +55,18 @@ Endpoints:
     Signs out: deletes the cookies file. (Not YTMUSIC_AUTH_FILE.)
   The /account endpoints answer only clients on this machine.
 
+  POST /history/start {"key", "video_id"}
+    Adds the video to the signed-in account's YouTube watch history, the way
+    youtube.com's player does: reads the video's playback tracking URLs
+    (InnerTube /player) and sends the "playback started" ping. Keeps the
+    session under "key" (the musiclib play id); a key already started is
+    left alone. {"recorded", "resumed"}, or {"recorded": false, "reason"}.
+  POST /history/progress {"key", "listened_seconds"}
+    Sends the watch-time ping for the part heard since the last report.
+    {"reported"}; 404 for an unknown key (the helper restarted).
+  Sessions are kept in memory, HISTORY_TTL after their last report. The
+  /history endpoints also answer only clients on this machine.
+
 Signing in: the radio and mixes endpoints use the YouTube Music account
 whose request headers are in YTMUSIC_AUTH_FILE (default
 $XDG_CONFIG_HOME/musiclib-rs/ytmusic-auth.json), made with
@@ -543,6 +555,92 @@ def youtube_next(video_id: str, signed_out: bool = False) -> dict:
     }
 
 
+# ---------- watch history: the player's plays, reported to YouTube ----------
+
+# One per play the musiclib server reports, by its key (the play id):
+# {"video_id", "watchtime", "length", "params", "started", "touched",
+# "heard"}.
+_history_lock = threading.Lock()
+_history: dict = {}
+# A session not reported to for this long is dropped.
+HISTORY_TTL = 6 * 3600
+CPN_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+
+
+def history_ping(url: str, params: dict, cookie: str, video_id: str) -> None:
+    r = web_session().get(url, params=params, timeout=20, headers={
+        "Cookie": cookie, "Origin": YT_ORIGIN, "Referer": f"{YT_ORIGIN}/watch?v={video_id}"})
+    r.raise_for_status()
+    absorb_cookies(r, cookie)
+
+
+def history_start(key: str, video_id: str) -> dict:
+    """Tells YouTube the account started watching `video_id`, as its web
+    player does (the `videostatsPlaybackUrl` ping), and keeps the session
+    for history_progress. A key already started (a play resumed on
+    another device) is left as it is."""
+    with _history_lock:
+        now = time.time()
+        for k in [k for k, s in _history.items() if now - s["touched"] > HISTORY_TTL]:
+            del _history[k]
+        if key in _history:
+            return {"recorded": True, "resumed": True}
+    cookie = fresh_cookie()
+    if not cookie:
+        return {"recorded": False, "reason": "not signed in"}
+    version, _ = ytcfg(cookie)
+    d = innertube("player", {"videoId": video_id}, cookie)
+    if logged_out(d):
+        return {"recorded": False, "reason": "YouTube answered signed out"}
+    tracking = d.get("playbackTracking") or {}
+    playback = (tracking.get("videostatsPlaybackUrl") or {}).get("baseUrl")
+    watchtime = (tracking.get("videostatsWatchtimeUrl") or {}).get("baseUrl")
+    if not playback or not watchtime:
+        status = d.get("playabilityStatus") or {}
+        return {"recorded": False, "reason": status.get("reason") or status.get("status") or "no playback tracking"}
+    session = {
+        "video_id": video_id,
+        "watchtime": watchtime,
+        "length": float((d.get("videoDetails") or {}).get("lengthSeconds") or 0),
+        "params": {"ver": 2, "c": "WEB", "cver": version, "cplayer": "UNIPLAYER", "el": "detailpage",
+                   "cpn": "".join(CPN_ALPHABET[b & 63] for b in os.urandom(16))},
+        "started": time.time(),
+        "touched": time.time(),
+        "heard": 0.0,
+    }
+    with _history_lock:
+        if key in _history:
+            return {"recorded": True, "resumed": True}
+        _history[key] = session
+    history_ping(playback, {**session["params"], "cmt": "0", "rt": "0", "state": "playing"}, cookie, video_id)
+    return {"recorded": True, "resumed": False}
+
+
+def history_progress(key: str, listened: float) -> "dict | None":
+    """Reports the session's time heard so far (`listened`, in seconds) as
+    watch time: the segment since the last report. None for an unknown
+    key."""
+    with _history_lock:
+        session = _history.get(key)
+        if session is None:
+            return None
+        end = min(listened, session["length"]) if session["length"] else listened
+        start = session["heard"]
+        if end <= start:
+            return {"reported": False}
+        session["heard"] = end
+        session["touched"] = time.time()
+    cookie = fresh_cookie()
+    if not cookie:
+        return {"reported": False}
+    wall = time.time() - session["started"]
+    history_ping(session["watchtime"], {
+        **session["params"], "st": f"{start:.3f}", "et": f"{end:.3f}", "cmt": f"{end:.3f}",
+        "rt": f"{wall:.3f}", "len": f"{session['length']:.0f}", "state": "playing",
+    }, cookie, session["video_id"])
+    return {"reported": True}
+
+
 def account() -> "ytmusicapi.YTMusic | None":
     """This thread's signed-in YouTube Music client: from the auth file, or
     else the YouTube cookies; None when there's neither."""
@@ -804,8 +902,40 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_error(500, str(exc))
 
+    def _history_post(self, path: str, body: dict):
+        key = str(body.get("key") or "")
+        if not key:
+            self._send_error(400, "missing key")
+            return
+        try:
+            if path == "/history/start":
+                video_id = str(body.get("video_id") or "")
+                if not re.fullmatch(r"[\w-]{11}", video_id):
+                    self._send_error(400, "missing or bad video_id")
+                    return
+                self._send_json(200, json.dumps(history_start(key, video_id)).encode())
+            else:
+                answer = history_progress(key, float(body.get("listened_seconds") or 0))
+                if answer is None:
+                    self._send_error(404, f"no history session {key}")
+                else:
+                    self._send_json(200, json.dumps(answer).encode())
+        except Exception as exc:
+            self._send_error(502, str(exc))
+
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
+        if path in ("/history/start", "/history/progress"):
+            if not self._local_only():
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except (ValueError, json.JSONDecodeError):
+                self._send_error(400, "body must be JSON")
+                return
+            self._history_post(path, body)
+            return
         if path not in ("/account/import", "/account/paste"):
             self._send_error(404, f"unknown path: {path}")
             return

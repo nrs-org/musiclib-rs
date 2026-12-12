@@ -7509,6 +7509,37 @@
       return value;
     }
 
+    // Plays of tracks with a YouTube video added to the account's watch
+    // history (`youtube_history.rs`): the embed plays signed out.
+    function historyCheck() {
+      const box = el("input", { type: "checkbox", disabled: true });
+      fetch("/api/youtube/history")
+        .then((res) => res.json())
+        .then((value) => {
+          box.checked = !!value.enabled;
+          box.disabled = false;
+        })
+        .catch(() => {});
+      box.onchange = () => {
+        const wanted = box.checked;
+        box.disabled = true;
+        fetch("/api/youtube/history", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: wanted }),
+        })
+          .then((res) => {
+            if (!res.ok) throw new Error(res.statusText);
+          })
+          .catch(() => (box.checked = !wanted))
+          .finally(() => (box.disabled = false));
+      };
+      return el("label", { className: "mix-check" }, [
+        box,
+        el("span", { text: "Add plays to YouTube watch history (tracks with a YouTube video, from any source)" }),
+      ]);
+    }
+
     function section() {
       const box = el("div", { className: "settings-section youtube-settings" }, [
         el("h2", { text: "YouTube account" }),
@@ -7559,6 +7590,7 @@
         if (status.ytmusic_auth_file) {
           content.appendChild(el("p", { className: "sub", text: "YouTube Music uses its own sign-in file (ytmusic-auth.json) instead of this login." }));
         }
+        if (status.signed_in) content.appendChild(historyCheck());
 
         const buttons = el("div");
         const browser = status.source === "browser" && browsers.find((b) => b.label === status.label);

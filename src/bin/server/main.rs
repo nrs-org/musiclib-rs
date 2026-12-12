@@ -79,6 +79,8 @@ mod update;
 #[cfg(feature = "player")]
 mod youtube_account;
 #[cfg(feature = "player")]
+mod youtube_history;
+#[cfg(feature = "player")]
 mod youtube_radio;
 
 use std::{
@@ -221,6 +223,10 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
     #[cfg(feature = "player")]
     if youtube_account::handles(&path) {
         return Ok(youtube_account::route(&method, &path, body).await);
+    }
+    #[cfg(feature = "player")]
+    if youtube_history::handles(&path) {
+        return Ok(youtube_history::route(&state, &method, &body).await);
     }
     #[cfg(feature = "player")]
     if youtube_radio::handles(&path) {
