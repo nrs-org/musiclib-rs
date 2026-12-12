@@ -28,7 +28,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use musiclib_rs::providers::registry::canonicalize;
+use musiclib_rs::{player::pool::Familiar, providers::registry::canonicalize};
 use serde::{Deserialize, Serialize};
 
 use crate::{entries::entry_summaries_with, state::AppState};
@@ -37,14 +37,7 @@ use crate::{entries::entry_summaries_with, state::AppState};
 /// Scores change rarely; the settings page's refresh button skips the wait.
 const MAX_AGE: Duration = Duration::from_secs(10 * 60);
 
-/// How an NRS score reaches a track.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Via {
-    Track,
-    Album,
-    Artist,
-}
+pub use musiclib_rs::player::pool::Via;
 
 /// One NRS entry that resolved to the library.
 #[derive(Serialize)]
@@ -107,25 +100,6 @@ pub struct UnresolvedEntry {
     pub url: String,
 }
 
-impl NrsPool {
-    /// Pool entry ids reached through any of `vias`, for excluding them from
-    /// the "new" sampler.
-    pub fn entry_ids_via(&self, vias: &[Via]) -> HashSet<i64> {
-        let via_of = |i: &usize| self.sources[*i].via;
-        self.tracks
-            .iter()
-            .filter(|t| {
-                t.direct
-                    .iter()
-                    .chain(&t.albums)
-                    .chain(t.artists.iter().map(|(i, _)| i))
-                    .any(|i| vias.contains(&via_of(i)))
-            })
-            .map(|t| t.entry_id)
-            .collect()
-    }
-}
-
 /// The cached pool, rebuilt when older than `MAX_AGE` or when `refresh`.
 /// Concurrent cold requests may both build; the last one wins the cache.
 pub async fn get(state: &Arc<AppState>, refresh: bool) -> anyhow::Result<Arc<NrsPool>> {
@@ -139,6 +113,15 @@ pub async fn get(state: &Arc<AppState>, refresh: bool) -> anyhow::Result<Arc<Nrs
     }
     let pool = Arc::new(build(state).await?);
     *state.nrs_pool.lock().expect("pool lock") = Some(Arc::clone(&pool));
+    // The shuffle's exclusions read the same pool, through the shared
+    // `Core` (the edge server fills it from a snapshot of this document).
+    match serde_json::to_value(&*pool)
+        .map_err(anyhow::Error::from)
+        .and_then(|doc| Familiar::from_pool_json(&doc))
+    {
+        Ok(familiar) => state.set_familiar(Some(familiar)),
+        Err(e) => tracing::warn!("couldn't index the NRS pool for the shuffle: {e:#}"),
+    }
     Ok(pool)
 }
 
@@ -153,26 +136,6 @@ pub fn cached(state: &AppState) -> Option<Arc<NrsPool>> {
 pub fn invalidate(state: &AppState) {
     if let Some(pool) = cached(state) {
         pool.stale.store(true, Ordering::Relaxed);
-    }
-}
-
-/// The shuffle's `exclude=track,album,artist` (any subset): pool entry ids
-/// reached any of those ways, from the last-built pool. No pool built yet
-/// means nothing excluded.
-pub fn excluded_for(state: &AppState, exclude: Option<&String>) -> HashSet<i64> {
-    let vias: Vec<Via> = exclude
-        .into_iter()
-        .flat_map(|s| s.split(','))
-        .filter_map(|v| match v {
-            "track" => Some(Via::Track),
-            "album" => Some(Via::Album),
-            "artist" => Some(Via::Artist),
-            _ => None,
-        })
-        .collect();
-    match cached(state) {
-        Some(pool) if !vias.is_empty() => pool.entry_ids_via(&vias),
-        _ => HashSet::new(),
     }
 }
 
@@ -461,7 +424,7 @@ async fn build(state: &Arc<AppState>) -> anyhow::Result<NrsPool> {
         let Some(summary) = summaries.get(&entry_id).filter(|s| {
             s.sources
                 .iter()
-                .any(|s| crate::player::embed_for(&s.source, &s.identifier).is_some())
+                .any(|s| musiclib_rs::player::embed_for(&s.source, &s.identifier).is_some())
         }) else {
             unplayable += 1;
             continue;

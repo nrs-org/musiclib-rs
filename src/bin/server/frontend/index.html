@@ -700,6 +700,24 @@
 
   /* ---------- jobs mode: running jobs, history (see the `Jobs` module) ---------- */
 
+  /* ---------- the edge server: an always-on copy of the library ----------
+     (docs/plan-edge-server.md). It plays and keeps basic edits; importing,
+     jobs, curation and account logins stay on the PC. */
+  .edge-note {
+    margin: 2px 0 0;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-faint);
+  }
+  .edge-note[data-pending]:not([data-pending="0"]) { color: var(--brass-ink); }
+  html[data-server="edge"] #mode-switcher [data-mode="import"],
+  html[data-server="edge"] #mode-switcher [data-mode="jobs"],
+  html[data-server="edge"] #spotify-panel,
+  html[data-server="edge"] .lastfm-settings,
+  html[data-server="edge"] .youtube-settings {
+    display: none !important;
+  }
+
   .mode-badge {
     display: inline-block;
     min-width: 1.4em;
@@ -4887,6 +4905,7 @@
             <button id="shuffle-mix" class="ghost-btn" type="button" title="Recommendation settings" aria-label="Recommendation settings"></button>
           </span>
         </div>
+        <p id="edge-note" class="edge-note" hidden></p>
         <nav class="mode-switcher" id="mode-switcher" aria-label="View">
           <button type="button" data-mode="library" aria-pressed="true">Library</button>
           <button type="button" data-mode="graph" aria-pressed="false">Graph</button>
@@ -18934,6 +18953,45 @@
       showInvite();
     }
   }
+
+  // Which server this is: the PC's, or the always-on edge copy, which
+  // hides what only the PC can do and says how fresh its copy is.
+  const Server = (() => {
+    const note = document.getElementById("edge-note");
+    let edge = false;
+
+    function ago(seconds) {
+      const s = Math.max(0, Date.now() / 1000 - seconds);
+      if (s < 90) return "just now";
+      if (s < 90 * 60) return `${Math.round(s / 60)} min ago`;
+      if (s < 36 * 3600) return `${Math.round(s / 3600)} h ago`;
+      return `${Math.round(s / 86400)} d ago`;
+    }
+
+    async function refresh() {
+      let caps;
+      try {
+        caps = await api("/api/capabilities");
+      } catch {
+        return;
+      }
+      edge = caps.server === "edge";
+      document.documentElement.dataset.server = caps.server || "primary";
+      if (!edge) return;
+      const pending = caps.pending_ops ?? 0;
+      const synced = caps.snapshot ? `synced ${ago(caps.snapshot.swapped_at)}` : "no library yet";
+      note.textContent = `Always-on copy · ${synced}${pending ? ` · ${pending} edit${pending === 1 ? "" : "s"} waiting for the PC` : ""}`;
+      note.dataset.pending = String(pending);
+      note.title =
+        "This server plays from a copy of the PC's library while the PC is off. Plays, playlists and preferences made here reach the PC at its next sync; importing and curation happen on the PC.";
+      note.hidden = false;
+      if (location.pathname === "/import" || location.pathname === "/jobs") showInvite();
+    }
+
+    refresh();
+    setInterval(refresh, 60_000);
+    return { isEdge: () => edge };
+  })();
 
   window.addEventListener("popstate", () => routeFromUrl(false));
   routeFromUrl(false);

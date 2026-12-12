@@ -13,7 +13,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use musiclib_rs::musicdb::{EditionProjection, MusicDb, SoftIdentityProjection};
+use crate::musicdb::{EditionProjection, MusicDb, SoftIdentityProjection};
 use serde::Serialize;
 
 use crate::player::Playability;
@@ -27,8 +27,8 @@ pub struct SourceRef {
     pub gone_at: Option<i64>,
 }
 
-impl From<&musiclib_rs::musicdb::SourceRow> for SourceRef {
-    fn from(s: &musiclib_rs::musicdb::SourceRow) -> Self {
+impl From<&crate::musicdb::SourceRow> for SourceRef {
+    fn from(s: &crate::musicdb::SourceRow) -> Self {
         Self {
             source: s.source.clone(),
             identifier: s.identifier.clone(),
@@ -142,7 +142,7 @@ fn edition_sort_rank(ed: &EditionRef) -> u8 {
     }
     let degenerate = ed.transformation.as_deref().is_some_and(|t| {
         t.split_whitespace()
-            .any(|tok| musiclib_rs::musicdb::DEGENERATE_MARKERS.contains(&tok))
+            .any(|tok| crate::musicdb::DEGENERATE_MARKERS.contains(&tok))
     });
     if degenerate { 2 } else { 1 }
 }
@@ -210,10 +210,10 @@ pub async fn dedupe_by_edition(db: &MusicDb, ids: &[i64]) -> anyhow::Result<Vec<
 /// a "Music Video"/"Official Audio" suffix, etc., so a clean title from any
 /// other source (Spotify, MusicBrainz, ...) should win whenever one exists.
 fn pick_title(
-    sources: &[&musiclib_rs::musicdb::SourceRow],
-    aliases_by_pair: &HashMap<(String, String), Vec<&musiclib_rs::musicdb::AliasRow>>,
+    sources: &[&crate::musicdb::SourceRow],
+    aliases_by_pair: &HashMap<(String, String), Vec<&crate::musicdb::AliasRow>>,
 ) -> Option<String> {
-    let mut ordered: Vec<&musiclib_rs::musicdb::SourceRow> = sources.to_vec();
+    let mut ordered: Vec<&crate::musicdb::SourceRow> = sources.to_vec();
     ordered.sort_by_key(|s| s.source == "youtube");
 
     let mut title = None;
@@ -238,7 +238,7 @@ fn pick_title(
 /// The earliest release date any of `sources` carries. Dates are ISO-ish
 /// strings of varying precision (`2022`, `2022-01-17 03:00:11`), which
 /// still order correctly as plain strings.
-fn earliest_release(sources: &[&musiclib_rs::musicdb::SourceRow]) -> Option<String> {
+fn earliest_release(sources: &[&crate::musicdb::SourceRow]) -> Option<String> {
     sources.iter().filter_map(|s| s.release_date.clone()).min()
 }
 
@@ -663,7 +663,7 @@ pub async fn entry_titles_by(
         .collect();
     let alias_rows = db.alias_rows_for_pairs(&pairs).await?;
     let display_names = db.display_names(&expanded).await?;
-    let mut aliases_by_pair: HashMap<(String, String), Vec<&musiclib_rs::musicdb::AliasRow>> =
+    let mut aliases_by_pair: HashMap<(String, String), Vec<&crate::musicdb::AliasRow>> =
         HashMap::new();
     for a in &alias_rows {
         aliases_by_pair
@@ -671,7 +671,7 @@ pub async fn entry_titles_by(
             .or_default()
             .push(a);
     }
-    let mut sources_by_entry: HashMap<i64, Vec<&musiclib_rs::musicdb::SourceRow>> = HashMap::new();
+    let mut sources_by_entry: HashMap<i64, Vec<&crate::musicdb::SourceRow>> = HashMap::new();
     for s in &source_rows {
         sources_by_entry.entry(s.entry_id).or_default().push(s);
     }
@@ -679,7 +679,7 @@ pub async fn entry_titles_by(
         .iter()
         .map(|&id| {
             let members = members_of(id);
-            let sources: Vec<&musiclib_rs::musicdb::SourceRow> = members
+            let sources: Vec<&crate::musicdb::SourceRow> = members
                 .iter()
                 .flat_map(|m| sources_by_entry.get(m).cloned().unwrap_or_default())
                 .collect();
@@ -789,7 +789,7 @@ async fn summaries(
     let alias_rows = db.alias_rows_for_pairs(&pairs).await?;
     let display_names = db.display_names(&expanded_ids).await?;
 
-    let mut aliases_by_pair: HashMap<(String, String), Vec<&musiclib_rs::musicdb::AliasRow>> =
+    let mut aliases_by_pair: HashMap<(String, String), Vec<&crate::musicdb::AliasRow>> =
         HashMap::new();
     for a in &alias_rows {
         aliases_by_pair
@@ -797,7 +797,7 @@ async fn summaries(
             .or_default()
             .push(a);
     }
-    let mut sources_by_entry: HashMap<i64, Vec<&musiclib_rs::musicdb::SourceRow>> = HashMap::new();
+    let mut sources_by_entry: HashMap<i64, Vec<&crate::musicdb::SourceRow>> = HashMap::new();
     for s in &source_rows {
         sources_by_entry.entry(s.entry_id).or_default().push(s);
     }
@@ -817,7 +817,7 @@ async fn summaries(
         let Some(members) = components.get(&canonical) else {
             continue;
         };
-        let member_sources: Vec<&musiclib_rs::musicdb::SourceRow> = members
+        let member_sources: Vec<&crate::musicdb::SourceRow> = members
             .iter()
             .flat_map(|m| sources_by_entry.get(m).cloned().unwrap_or_default())
             .collect();
@@ -837,7 +837,7 @@ async fn summaries(
             .into_iter()
             .map(|sib| {
                 let sib_members = components.get(&sib).cloned().unwrap_or_else(|| vec![sib]);
-                let sib_sources: Vec<&musiclib_rs::musicdb::SourceRow> = sib_members
+                let sib_sources: Vec<&crate::musicdb::SourceRow> = sib_members
                     .iter()
                     .flat_map(|m| sources_by_entry.get(m).cloned().unwrap_or_default())
                     .collect();
@@ -902,4 +902,25 @@ async fn summaries(
         );
     }
     Ok(out)
+}
+
+/// Imported sources that can be registered through the same URL-based
+/// path as the import form. The canonical pair must belong to this entry.
+pub fn root_sources(entry: &EntrySummary) -> Vec<&SourceRef> {
+    entry
+        .members
+        .iter()
+        .find(|member| member.entry_id == entry.entry_id)
+        .into_iter()
+        .flat_map(|member| &member.sources)
+        .filter(|source| {
+            source.gone_at.is_none()
+                && crate::providers::registry::canonicalize(&source.identifier).is_some_and(
+                    |pair| {
+                        pair.canonical_source_key == source.source
+                            && pair.canonical_identifier == source.identifier
+                    },
+                )
+        })
+        .collect()
 }

@@ -8,23 +8,21 @@
 //! preferred leaves the item as queued: the group's default edition, from
 //! whichever source the active device's provider preference picks.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::collections::{HashMap, HashSet};
 
+use crate::musicdb::{EditionProjection, MusicDb, SoftIdentityProjection};
 use hyper::StatusCode;
-use musiclib_rs::musicdb::{EditionProjection, MusicDb, SoftIdentityProjection};
 use serde::Deserialize;
 use serde_json::json;
 use tracing::warn;
 
-use crate::{
-    entries::{component_members, entry_summaries_with},
+use crate::player::{
+    Core,
+    entries::entry_summaries_with,
+    library::embed_for,
+    ops::{EntryRef, Op},
     playback::QueueItem,
-    player::embed_for,
-    respond::{self, HyperResponse},
-    state::AppState,
+    respond::{self, HyperResponse, op_error},
 };
 
 /// Weights above this are clamped: a hundredfold preference is already
@@ -80,7 +78,7 @@ async fn try_resolve(
 
 /// Items sent without a title (radio picks arrive as bare entry ids) get
 /// the library's, which the queue and the player bar show.
-pub(crate) async fn fill_titles(db: &MusicDb, items: &mut [QueueItem]) -> anyhow::Result<()> {
+pub async fn fill_titles(db: &MusicDb, items: &mut [QueueItem]) -> anyhow::Result<()> {
     let untitled = |it: &QueueItem| it.title.as_deref().is_none_or(str::is_empty);
     let ids: Vec<i64> = items
         .iter()
@@ -90,7 +88,7 @@ pub(crate) async fn fill_titles(db: &MusicDb, items: &mut [QueueItem]) -> anyhow
     if ids.is_empty() {
         return Ok(());
     }
-    let summaries = crate::entries::entry_summaries(db, &ids).await?;
+    let summaries = crate::player::entries::entry_summaries(db, &ids).await?;
     for it in items.iter_mut().filter(|it| untitled(it)) {
         it.title = summaries.get(&it.entry_id).and_then(|s| s.title.clone());
     }
@@ -277,7 +275,7 @@ struct EditionPreferenceRequest {
 
 /// `POST /api/entries/{id}/preferred-edition` — `{weight}`: how strongly
 /// to prefer edition `id` when its group is queued (0 clears it).
-pub async fn set_edition(state: &Arc<AppState>, id: &str, body: &[u8]) -> HyperResponse {
+pub async fn set_edition(state: &Core, id: &str, body: &[u8]) -> HyperResponse {
     let Ok(entry_id) = id.parse::<i64>() else {
         return respond::error(
             StatusCode::BAD_REQUEST,
@@ -290,25 +288,20 @@ pub async fn set_edition(state: &Arc<AppState>, id: &str, body: &[u8]) -> HyperR
         Err(e) => return respond::error(StatusCode::BAD_REQUEST, "invalid_input", &e.to_string()),
     };
     let weight = req.weight.min(MAX_WEIGHT);
-    let result = async {
-        let members = component_members(&state.db, entry_id).await?;
-        state
-            .db
-            .set_preferred_edition(entry_id, &members, weight)
-            .await?;
-        anyhow::Ok(())
-    }
-    .await;
-    match result {
-        Ok(()) => respond::json(
+    let pair = match state.db.playlist_anchor(entry_id).await {
+        Ok(pair) => pair,
+        Err(e) => return op_error(e.into()),
+    };
+    let op = Op::PreferEdition {
+        entry: EntryRef { id: entry_id, pair },
+        weight,
+    };
+    match state.submit(op).await {
+        Ok(_) => respond::json(
             StatusCode::OK,
             json!({ "entry_id": entry_id, "weight": weight }),
         ),
-        Err(e) => respond::error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
-            &e.to_string(),
-        ),
+        Err(e) => op_error(e),
     }
 }
 
@@ -321,7 +314,7 @@ struct SourcePreferenceRequest {
 
 /// `POST /api/preferred-source` — `{source, identifier, weight}`: how
 /// strongly to prefer playing from that source (0 clears it).
-pub async fn set_source(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
+pub async fn set_source(state: &Core, body: &[u8]) -> HyperResponse {
     let req: SourcePreferenceRequest = match serde_json::from_slice(body) {
         Ok(req) => req,
         Err(e) => return respond::error(StatusCode::BAD_REQUEST, "invalid_input", &e.to_string()),
@@ -334,26 +327,23 @@ pub async fn set_source(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
         );
     }
     let weight = req.weight.min(MAX_WEIGHT);
-    match state
-        .db
-        .set_preferred_source(&req.source, &req.identifier, weight)
-        .await
-    {
-        Ok(()) => respond::json(
+    let op = Op::PreferSource {
+        source: req.source.clone(),
+        identifier: req.identifier.clone(),
+        weight,
+    };
+    match state.submit(op).await {
+        Ok(_) => respond::json(
             StatusCode::OK,
             json!({ "source": req.source, "identifier": req.identifier, "weight": weight }),
         ),
-        Err(e) => respond::error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
-            &e.to_string(),
-        ),
+        Err(e) => op_error(e),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use musiclib_rs::providers::types::EntrySpecificData;
+    use crate::providers::types::EntrySpecificData;
 
     use super::*;
 

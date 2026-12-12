@@ -21,21 +21,21 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use crate::musicdb::{Error as DbError, PlaylistRow};
 use bytes::Bytes;
 use hyper::{Method, StatusCode};
-use musiclib_rs::musicdb::{Error as DbError, NewPlaylistItem, PlaylistRow};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{
+use crate::player::{
+    Core,
     entries::entry_summaries,
-    player::embed_for,
-    respond::{self, HyperResponse},
-    state::AppState,
+    library::embed_for,
+    ops::{NewItem, Op, OpError, Outcome, current_id},
+    respond::{self, HyperResponse, op_error, op_unexpected},
 };
 
 const PREFIX: &str = "/api/playlists";
@@ -44,12 +44,7 @@ pub fn handles(path: &str) -> bool {
     path == PREFIX || path.starts_with("/api/playlists/")
 }
 
-pub async fn route(
-    state: &Arc<AppState>,
-    method: &Method,
-    path: &str,
-    body: Bytes,
-) -> HyperResponse {
+pub async fn route(state: &Core, method: &Method, path: &str, body: Bytes) -> HyperResponse {
     let rest = &path[PREFIX.len()..];
     let segments: Vec<&str> = rest.split('/').skip(1).collect();
     match (method, segments.as_slice()) {
@@ -61,6 +56,7 @@ pub async fn route(
             let Ok(id) = id.parse::<i64>() else {
                 return bad_request("playlist id must be numeric");
             };
+            let id = current_id(state, "playlist", id).await;
             match (method, tail) {
                 (&Method::GET, []) => show(state, id).await,
                 (&Method::PATCH, []) => rename(state, id, &body).await,
@@ -99,6 +95,15 @@ fn db_error(e: DbError) -> HyperResponse {
     }
 }
 
+fn ok_or_not_found(result: Result<Outcome, OpError>) -> HyperResponse {
+    match result {
+        Ok(Outcome::Done) => respond::json(StatusCode::OK, json!({ "ok": true })),
+        Ok(Outcome::NotFound) => respond::not_found(),
+        Ok(other) => op_unexpected(&other),
+        Err(e) => op_error(e),
+    }
+}
+
 fn playlist_json(p: &PlaylistRow) -> Value {
     json!({
         "id": p.id,
@@ -110,7 +115,7 @@ fn playlist_json(p: &PlaylistRow) -> Value {
 }
 
 /// The playlist as it is now, or the response to send instead.
-async fn current(state: &Arc<AppState>, id: i64) -> Result<PlaylistRow, HyperResponse> {
+async fn current(state: &Core, id: i64) -> Result<PlaylistRow, HyperResponse> {
     match state.db.playlist(id).await {
         Ok(Some(p)) => Ok(p),
         Ok(None) => Err(respond::not_found()),
@@ -118,7 +123,7 @@ async fn current(state: &Arc<AppState>, id: i64) -> Result<PlaylistRow, HyperRes
     }
 }
 
-async fn list(state: &Arc<AppState>) -> HyperResponse {
+async fn list(state: &Core) -> HyperResponse {
     match state.db.playlists().await {
         Ok(rows) => respond::json(
             StatusCode::OK,
@@ -133,13 +138,19 @@ struct NameBody {
     name: String,
 }
 
-async fn create(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
+async fn create(state: &Core, body: &[u8]) -> HyperResponse {
     let Ok(NameBody { name }) = serde_json::from_slice(body) else {
         return bad_request("expected {\"name\": <string>}");
     };
-    let id = match state.db.create_playlist(&name, now()).await {
-        Ok(id) => id,
-        Err(e) => return db_error(e),
+    let op = Op::PlaylistCreate {
+        playlist_id: None,
+        name,
+        at: now(),
+    };
+    let id = match state.submit(op).await {
+        Ok(Outcome::Created(id)) => id,
+        Ok(other) => return op_unexpected(&other),
+        Err(e) => return op_error(e),
     };
     match current(state, id).await {
         Ok(p) => respond::json(StatusCode::CREATED, playlist_json(&p)),
@@ -147,29 +158,31 @@ async fn create(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
     }
 }
 
-async fn rename(state: &Arc<AppState>, id: i64, body: &[u8]) -> HyperResponse {
+async fn rename(state: &Core, id: i64, body: &[u8]) -> HyperResponse {
     let Ok(NameBody { name }) = serde_json::from_slice(body) else {
         return bad_request("expected {\"name\": <string>}");
     };
-    match state.db.rename_playlist(id, &name, now()).await {
-        Ok(true) => match current(state, id).await {
+    let op = Op::PlaylistRename {
+        playlist_id: id,
+        name,
+        at: now(),
+    };
+    match state.submit(op).await {
+        Ok(Outcome::Done) => match current(state, id).await {
             Ok(p) => respond::json(StatusCode::OK, playlist_json(&p)),
             Err(response) => response,
         },
-        Ok(false) => respond::not_found(),
-        Err(e) => db_error(e),
+        Ok(Outcome::NotFound) => respond::not_found(),
+        Ok(other) => op_unexpected(&other),
+        Err(e) => op_error(e),
     }
 }
 
-async fn delete(state: &Arc<AppState>, id: i64) -> HyperResponse {
-    match state.db.delete_playlist(id).await {
-        Ok(true) => respond::json(StatusCode::OK, json!({ "ok": true })),
-        Ok(false) => respond::not_found(),
-        Err(e) => db_error(e),
-    }
+async fn delete(state: &Core, id: i64) -> HyperResponse {
+    ok_or_not_found(state.submit(Op::PlaylistDelete { playlist_id: id }).await)
 }
 
-async fn show(state: &Arc<AppState>, id: i64) -> HyperResponse {
+async fn show(state: &Core, id: i64) -> HyperResponse {
     let playlist = match current(state, id).await {
         Ok(p) => p,
         Err(response) => return response,
@@ -191,7 +204,7 @@ async fn show(state: &Arc<AppState>, id: i64) -> HyperResponse {
     // Credits are per soft-identity, like the graph's: one line per entry.
     // Missing lines just leave the items unlabelled.
     let artists: HashMap<i64, Vec<String>> =
-        match crate::playback::artist_lines(&state.db, &entry_ids).await {
+        match crate::player::playback::artist_lines(&state.db, &entry_ids).await {
             Ok(lines) => lines
                 .into_iter()
                 .map(|(id, line)| (id, line.into_iter().map(|a| a.name).collect()))
@@ -232,7 +245,7 @@ struct AddBody {
     allow_duplicates: bool,
 }
 
-async fn add_items(state: &Arc<AppState>, id: i64, body: &[u8]) -> HyperResponse {
+async fn add_items(state: &Core, id: i64, body: &[u8]) -> HyperResponse {
     let Ok(AddBody {
         entry_ids,
         allow_duplicates,
@@ -294,7 +307,8 @@ async fn add_items(state: &Arc<AppState>, id: i64, body: &[u8]) -> HyperResponse
                 present.extend(&s.soft_linked_ids);
             }
         }
-        new_items.push(NewPlaylistItem {
+        new_items.push(NewItem {
+            item_id: None,
             source,
             identifier,
             title: summaries.get(&entry_id).and_then(|s| s.title.clone()),
@@ -303,10 +317,16 @@ async fn add_items(state: &Arc<AppState>, id: i64, body: &[u8]) -> HyperResponse
     let added = if new_items.is_empty() {
         Vec::new()
     } else {
-        match state.db.add_playlist_items(id, &new_items, now()).await {
-            Ok(Some(ids)) => ids,
-            Ok(None) => return respond::not_found(),
-            Err(e) => return db_error(e),
+        let op = Op::PlaylistAdd {
+            playlist_id: id,
+            items: new_items,
+            at: now(),
+        };
+        match state.submit(op).await {
+            Ok(Outcome::Items(ids)) => ids,
+            Ok(Outcome::NotFound) => return respond::not_found(),
+            Ok(other) => return op_unexpected(&other),
+            Err(e) => return op_error(e),
         }
     };
     respond::json(
@@ -315,12 +335,13 @@ async fn add_items(state: &Arc<AppState>, id: i64, body: &[u8]) -> HyperResponse
     )
 }
 
-async fn remove_item(state: &Arc<AppState>, id: i64, item_id: i64) -> HyperResponse {
-    match state.db.remove_playlist_item(id, item_id, now()).await {
-        Ok(true) => respond::json(StatusCode::OK, json!({ "ok": true })),
-        Ok(false) => respond::not_found(),
-        Err(e) => db_error(e),
-    }
+async fn remove_item(state: &Core, id: i64, item_id: i64) -> HyperResponse {
+    let op = Op::PlaylistRemove {
+        playlist_id: id,
+        item_id,
+        at: now(),
+    };
+    ok_or_not_found(state.submit(op).await)
 }
 
 #[derive(Deserialize)]
@@ -328,13 +349,14 @@ struct OrderBody {
     item_ids: Vec<i64>,
 }
 
-async fn reorder(state: &Arc<AppState>, id: i64, body: &[u8]) -> HyperResponse {
+async fn reorder(state: &Core, id: i64, body: &[u8]) -> HyperResponse {
     let Ok(OrderBody { item_ids }) = serde_json::from_slice(body) else {
         return bad_request("expected {\"item_ids\": [<number>, ...]}");
     };
-    match state.db.reorder_playlist(id, &item_ids, now()).await {
-        Ok(true) => respond::json(StatusCode::OK, json!({ "ok": true })),
-        Ok(false) => respond::not_found(),
-        Err(e) => db_error(e),
-    }
+    let op = Op::PlaylistReorder {
+        playlist_id: id,
+        item_ids,
+        at: now(),
+    };
+    ok_or_not_found(state.submit(op).await)
 }

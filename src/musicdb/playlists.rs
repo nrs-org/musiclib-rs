@@ -157,10 +157,21 @@ impl MusicDb {
 
     /// Creates an empty playlist; returns its id.
     pub async fn create_playlist(&self, name: &str, now: i64) -> Result<i64, Error> {
+        self.create_playlist_as(None, name, now).await
+    }
+
+    /// `create_playlist`, as row `id` when given (an edge-created
+    /// playlist, see `edge`).
+    pub async fn create_playlist_as(
+        &self,
+        id: Option<i64>,
+        name: &str,
+        now: i64,
+    ) -> Result<i64, Error> {
         let name = clean_name(name)?;
         let _guard = self.write_lock.lock().await;
         let result = playlist::Entity::insert(playlist::ActiveModel {
-            id: sea_orm::ActiveValue::NotSet,
+            id: id.map_or(sea_orm::ActiveValue::NotSet, Set),
             name: Set(name),
             created_at: Set(now),
             updated_at: Set(now),
@@ -267,6 +278,21 @@ impl MusicDb {
         items: &[NewPlaylistItem],
         now: i64,
     ) -> Result<Option<Vec<i64>>, Error> {
+        self.add_playlist_items_as(id, items, None, now).await
+    }
+
+    /// `add_playlist_items`, as rows `item_ids` (one per item) when given:
+    /// edge-created items, see `edge`.
+    pub async fn add_playlist_items_as(
+        &self,
+        id: i64,
+        items: &[NewPlaylistItem],
+        item_ids: Option<&[i64]>,
+        now: i64,
+    ) -> Result<Option<Vec<i64>>, Error> {
+        if item_ids.is_some_and(|ids| ids.len() != items.len()) {
+            return Err(Error::InvalidInput("one item id per item".into()));
+        }
         let _guard = self.write_lock.lock().await;
         let txn = begin_write(&self.db).await?;
         let backend = txn.get_database_backend();
@@ -293,7 +319,10 @@ impl MusicDb {
         let mut ids = Vec::with_capacity(items.len());
         for (offset, item) in (0_i64..).zip(items) {
             let result = playlist_item::Entity::insert(playlist_item::ActiveModel {
-                id: sea_orm::ActiveValue::NotSet,
+                id: item_ids.map_or(
+                    sea_orm::ActiveValue::NotSet,
+                    |ids| Set(ids[offset as usize]),
+                ),
                 playlist_id: Set(id),
                 position: Set(next + offset),
                 source: Set(item.source.clone()),

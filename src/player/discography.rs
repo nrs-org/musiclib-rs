@@ -28,12 +28,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use musiclib_rs::musicdb::{CreditFact, DisplayGroups, MusicDb, SourceFact};
+use crate::musicdb::{CreditFact, DisplayGroups, MusicDb, SourceFact};
 use serde::Serialize;
 
-use crate::{
+use crate::player::{
     entries::{SourceRef, entry_titles_by},
-    player::embed_for,
+    library::embed_for,
 };
 
 #[derive(Serialize, Clone)]

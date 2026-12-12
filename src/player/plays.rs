@@ -12,20 +12,18 @@
 //! Nothing here knows about NRS; the `nrs` extension reads the log on its
 //! own schedule (`nrs_bridge::export_listening_loop`).
 
-use std::{
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::musicdb::Error as DbError;
 use bytes::Bytes;
 use hyper::{Method, StatusCode};
-use musiclib_rs::musicdb::Error as DbError;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{
-    respond::{self, HyperResponse, parse_query},
-    state::AppState,
+use crate::player::{
+    Core,
+    ops::{EntryRef, Op, Outcome},
+    respond::{self, HyperResponse, op_error, op_unexpected, parse_query},
 };
 
 const PREFIX: &str = "/api/plays";
@@ -35,7 +33,7 @@ pub fn handles(path: &str) -> bool {
 }
 
 pub async fn route(
-    state: &Arc<AppState>,
+    state: &Core,
     method: &Method,
     path: &str,
     query: &str,
@@ -78,7 +76,7 @@ struct StartBody {
     session_key: Option<String>,
 }
 
-async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
+async fn start(state: &Core, body: &[u8]) -> HyperResponse {
     let Ok(StartBody {
         entry_id,
         session_key,
@@ -86,33 +84,26 @@ async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
     else {
         return bad_request("expected {\"entry_id\": <number>}");
     };
-    match state.db.entry_rows_by_ids(&[entry_id]).await {
-        Ok(rows) if rows.is_empty() => return respond::not_found(),
-        Ok(_) => {}
+    let pair = match state.db.playlist_anchor(entry_id).await {
+        Ok(pair) => pair,
         Err(e) => return db_error(e),
-    }
-    let started_at = now();
-    if let Some(key) = session_key {
-        return match state
-            .db
-            .start_play_session(entry_id, started_at, &key)
-            .await
-        {
-            Ok(play) => respond::json(
-                StatusCode::OK,
-                json!({
-                    "play_id": play.id, "started_at": play.started_at, "listened_seconds": play.listened_seconds,
-                }),
-            ),
-            Err(e) => db_error(e),
-        };
-    }
-    match state.db.start_play(entry_id, started_at).await {
-        Ok(play_id) => respond::json(
+    };
+    let op = Op::PlayStart {
+        play_id: None,
+        entry: EntryRef { id: entry_id, pair },
+        started_at: now(),
+        session_key,
+    };
+    match state.submit(op).await {
+        Ok(Outcome::Play { row, .. }) => respond::json(
             StatusCode::OK,
-            json!({ "play_id": play_id, "started_at": started_at }),
+            json!({
+                "play_id": row.id, "started_at": row.started_at, "listened_seconds": row.listened_seconds,
+            }),
         ),
-        Err(e) => db_error(e),
+        Ok(Outcome::NotFound) => respond::not_found(),
+        Ok(other) => op_unexpected(&other),
+        Err(e) => op_error(e),
     }
 }
 
@@ -123,7 +114,7 @@ struct ProgressBody {
     reporter: Option<String>,
 }
 
-async fn progress(state: &Arc<AppState>, id: &str, body: &[u8]) -> HyperResponse {
+async fn progress(state: &Core, id: &str, body: &[u8]) -> HyperResponse {
     let Ok(play_id) = id.parse::<i64>() else {
         return bad_request("play id must be numeric");
     };
@@ -134,23 +125,20 @@ async fn progress(state: &Arc<AppState>, id: &str, body: &[u8]) -> HyperResponse
     else {
         return bad_request("expected {\"listened_seconds\": <number>}");
     };
-    let result = match reporter {
-        Some(reporter) => {
-            state
-                .db
-                .report_play_listened(play_id, &reporter, listened_seconds)
-                .await
-        }
-        None => state.db.set_play_listened(play_id, listened_seconds).await,
+    let op = Op::PlayProgress {
+        play_id,
+        listened_seconds,
+        reporter,
     };
-    match result {
-        Ok(true) => respond::json(StatusCode::OK, json!({ "ok": true })),
-        Ok(false) => respond::not_found(),
-        Err(e) => db_error(e),
+    match state.submit(op).await {
+        Ok(Outcome::Done) => respond::json(StatusCode::OK, json!({ "ok": true })),
+        Ok(Outcome::NotFound) => respond::not_found(),
+        Ok(other) => op_unexpected(&other),
+        Err(e) => op_error(e),
     }
 }
 
-async fn last(state: &Arc<AppState>, query: &str) -> HyperResponse {
+async fn last(state: &Core, query: &str) -> HyperResponse {
     let since = parse_query(query)
         .get("since")
         .and_then(|s| s.parse::<i64>().ok())

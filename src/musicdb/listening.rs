@@ -76,6 +76,19 @@ impl MusicDb {
         started_at: i64,
         key: &str,
     ) -> Result<PlayRow, Error> {
+        self.start_play_session_as(None, entry_id, started_at, key)
+            .await
+    }
+
+    /// `start_play_session`, creating the play as row `id` when given (an
+    /// edge-created play, see `edge`).
+    pub async fn start_play_session_as(
+        &self,
+        id: Option<i64>,
+        entry_id: i64,
+        started_at: i64,
+        key: &str,
+    ) -> Result<PlayRow, Error> {
         if key.is_empty() || key.len() > 128 {
             return Err(Error::InvalidInput("invalid playback session key".into()));
         }
@@ -97,7 +110,7 @@ impl MusicDb {
             return Ok(play_row(play));
         }
         let result = play_event::Entity::insert(play_event::ActiveModel {
-            id: sea_orm::ActiveValue::NotSet,
+            id: id.map_or(sea_orm::ActiveValue::NotSet, Set),
             entry_id: Set(entry_id),
             started_at: Set(started_at),
             listened_seconds: Set(0.0),

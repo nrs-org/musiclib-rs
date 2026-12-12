@@ -7,6 +7,7 @@ pub mod mb_freshness;
 pub mod mb_sync;
 pub mod musicdb;
 pub mod pipeline;
+pub mod player;
 pub mod providers;
 pub mod replication;
 
