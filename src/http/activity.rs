@@ -132,7 +132,9 @@ impl Activity {
         }
     }
 
-    pub(crate) fn idle_epoch(&self) -> u64 {
+    /// Bumped each time the counter drops back to idle: a change between
+    /// two reads means work ran in between, however briefly.
+    pub fn idle_epoch(&self) -> u64 {
         self.0.idle_epoch.load(Ordering::SeqCst)
     }
 

@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use crate::http::{BodyExtractorCow, Method, Request, Response};
 
 pub use db::DbHttpCache;
-pub use memory::MemoryHttpCache;
+pub use memory::{MemoryHttpCache, release_memory_caches};
 pub use policy::{CachePolicy, ResponseCachePolicy, StatusCacheRule, StatusMatcher, TtlPolicy};
 
 pub mod db;

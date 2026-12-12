@@ -1,7 +1,7 @@
 // Memory-backed HTTP cache
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use dashmap::DashMap;
@@ -30,15 +30,42 @@ const MAX_CACHED_RESPONSES: usize = 20_000;
 /// means a full scan+sort; batching amortizes that cost across ~2000 inserts.
 const EVICT_TO: usize = 18_000;
 
+type Storage = DashMap<String, (Arc<Response>, u64)>;
+
+/// Every memory cache's storage in the process, for
+/// [`release_memory_caches`].
+static ALL: Mutex<Vec<Weak<Storage>>> = Mutex::new(Vec::new());
+
+/// Empties every memory cache in the process and frees its table. A later
+/// request reads through to the next layer (the DB cache) and fills it
+/// again. For a long-running process that has gone quiet: an import fills
+/// the cache with up to `MAX_CACHED_RESPONSES` bodies nothing may ask for
+/// again.
+pub fn release_memory_caches() {
+    let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|weak| {
+        let Some(storage) = weak.upgrade() else {
+            return false;
+        };
+        storage.clear();
+        storage.shrink_to_fit();
+        true
+    });
+}
+
 pub struct MemoryHttpCache {
-    storage: DashMap<String, (Arc<Response>, u64)>,
+    storage: Arc<Storage>,
     clock: AtomicU64,
 }
 
 impl Default for MemoryHttpCache {
     fn default() -> Self {
+        let storage = Arc::new(Storage::new());
+        ALL.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Arc::downgrade(&storage));
         Self {
-            storage: DashMap::new(),
+            storage,
             clock: AtomicU64::new(0),
         }
     }

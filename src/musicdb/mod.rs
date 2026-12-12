@@ -2088,6 +2088,10 @@ async fn set_relation_enabled_on<C: ConnectionTrait>(
     Ok(result.rows_affected > 0)
 }
 
+/// How long a pooled file-database connection may sit unused before it is
+/// closed. A connection opens in about a millisecond.
+pub const POOL_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl MusicDb {
     pub async fn new(db_url: &str) -> Result<Self, Error> {
         // A `:memory:` database is private per connection, so it must use a
@@ -2107,7 +2111,11 @@ impl MusicDb {
             // comment there); apply the same sizing here so a large ingest's
             // dedup pass doesn't starve other pool waiters into a timeout.
             opts.max_connections(32)
-                .acquire_timeout(std::time::Duration::from_secs(60));
+                .acquire_timeout(std::time::Duration::from_secs(60))
+                // Each pooled connection keeps a worker thread, a page cache
+                // and prepared statements. An import opens all 32; close
+                // them once unused instead of keeping them for the process.
+                .idle_timeout(POOL_IDLE_TIMEOUT);
         }
         // `busy_timeout` tells SQLite how long to wait for the write lock
         // before returning `SQLITE_BUSY` ("database is locked") instead of
@@ -2774,7 +2782,12 @@ impl MusicDb {
         &self,
         before: Option<i64>,
     ) -> Result<Vec<(String, String)>, Error> {
+        // Only the two key columns: this reads every source row, and whole
+        // rows carry `track_extra` and ten other columns.
         let mut query = entry_source::Entity::find()
+            .select_only()
+            .column(entry_source::Column::Source)
+            .column(entry_source::Column::Identifier)
             .filter(entry_source::Column::FetchedAt.is_not_null())
             .filter(entry_source::Column::GoneAt.is_null());
         if let Some(before) = before {
@@ -2783,11 +2796,9 @@ impl MusicDb {
         Ok(query
             .order_by_asc(entry_source::Column::Source)
             .order_by_asc(entry_source::Column::Identifier)
+            .into_tuple::<(String, String)>()
             .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|m| (m.source, m.identifier))
-            .collect())
+            .await?)
     }
 
     /// Every stored barrier, oldest first.

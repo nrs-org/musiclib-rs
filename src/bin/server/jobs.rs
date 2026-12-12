@@ -343,6 +343,8 @@ impl JobManager {
             if let Err(join_err) = join_handle.await {
                 watch_this.fail_if_unfinished(&watch_id, &join_error_message(join_err));
             }
+            // The job's buffers are dropped by now, however it ended.
+            crate::allocator::release_free_memory();
         });
         id
     }
@@ -515,6 +517,11 @@ impl JobManager {
                 None
             }
         }
+    }
+
+    /// Whether any job is pending or running.
+    pub fn any_running(&self) -> bool {
+        self.jobs.iter().any(|e| !e.status.is_terminal())
     }
 
     /// Pending and running jobs, oldest first.

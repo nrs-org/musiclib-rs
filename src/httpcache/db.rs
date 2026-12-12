@@ -389,6 +389,9 @@ fn connect_options(
         .max_connections(connections)
         .acquire_timeout(ACQUIRE_WAIT);
     if !is_memory {
+        // An in-memory database lives only as long as a connection to it,
+        // so only file databases close idle connections.
+        opts.idle_timeout(crate::musicdb::POOL_IDLE_TIMEOUT);
         // Per-connection settings, so they go on the template every pooled
         // connection is opened from, not in a one-off `PRAGMA`. The busy
         // timeout covers other processes writing the same file.
