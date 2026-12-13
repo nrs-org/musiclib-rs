@@ -1,4 +1,5 @@
 // @ts-check
+import { installSection } from "./install.js";
 import { S } from "./state.js";
 import { api } from "./api.js";
 import { PLATFORM_COLOR, providerLabel } from "./consts.js";
@@ -410,6 +411,7 @@ export const Settings = (() => {
     viewEl.appendChild(
       el("div", { className: "settings-view has-mix" }, [
         el("h1", { className: "page-title", text: "Settings" }),
+        el("div", { className: "settings-group" }, [el("h2", { className: "settings-group-title", text: "App" }), installSection()]),
         el("div", { className: "settings-group" }, [
           el("h2", { className: "settings-group-title", text: "Playback" }),
         el("div", { className: "settings-section" }, [

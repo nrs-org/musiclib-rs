@@ -1,0 +1,14 @@
+{
+  "name": "musiclib",
+  "short_name": "musiclib",
+  "start_url": "/player",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#13111f",
+  "theme_color": "#13111f",
+  "icons": [
+    { "src": "/assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -4,6 +4,8 @@ const KEY = "nrs.theme";
 
 export function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
+  const tc = document.getElementById("theme-color");
+  if (tc) tc.content = theme === "nrs-sleeve" ? "#fbfaff" : "#13111f";
   try { localStorage.setItem(KEY, theme); } catch {}
   document.dispatchEvent(new CustomEvent("themechange", { detail: theme }));
 }

@@ -2,9 +2,20 @@
 <html lang="en" data-theme="nrs-night">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
 <title>musiclib</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<meta name="theme-color" id="theme-color" content="#13111f" />
+<link rel="apple-touch-icon" href="/assets/icons/icon-192.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="musiclib" />
+<script>
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+  }
+</script>
 <script>
   // YouTube's embed-permission check treats a raw IP-literal origin
   // differently from a named host, so this app only actually embeds videos
@@ -31,6 +42,8 @@
       theme = matchMedia("(prefers-color-scheme: light)").matches ? "nrs-sleeve" : "nrs-night";
     }
     document.documentElement.dataset.theme = theme;
+    const tc = document.getElementById("theme-color");
+    if (tc) tc.content = theme === "nrs-sleeve" ? "#fbfaff" : "#13111f";
   })();
 </script>
 <link rel="preload" href="/assets/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin />
@@ -98,6 +111,10 @@
       </section>
       <section id="view-player" class="page">
         <div class="player-stage-wrap" id="player-stage-wrap" hidden>
+          <div class="player-stage-info" id="player-stage-info">
+            <h2 class="player-stage-title" id="player-stage-title"></h2>
+            <p class="player-stage-sub" id="player-stage-sub"></p>
+          </div>
           <p class="player-origin" id="player-origin" hidden></p>
           <div id="player-stage-mount"></div>
         </div>
@@ -168,6 +185,7 @@
         </button>
         <button id="player-bar-next" class="bar-btn" type="button" aria-label="Next" disabled></button>
         <button id="player-bar-repeat" class="bar-btn bar-btn-toggle" type="button" aria-label="Repeat off" aria-pressed="false"></button>
+        <button id="player-bar-more" class="bar-btn player-bar-more" type="button" aria-label="More controls" aria-haspopup="dialog" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="14" cy="9" r="1.6"/></svg></button>
       </div>
       <div id="player-bar-progress" class="player-bar-progress" hidden>
         <span id="player-bar-time-elapsed" class="player-bar-time">0:00</span>

@@ -59,6 +59,9 @@ pub async fn route(
     };
     let response = match path {
         p if get && p.starts_with("/assets/") => frontend_asset(&p["/assets/".len()..]),
+        // PWA: the manifest and the root-scoped service worker.
+        "/manifest.webmanifest" if get => frontend_asset("manifest.webmanifest"),
+        "/sw.js" if get => frontend_asset("sw.js"),
         "/" | "/search" | "/graph" | "/player" | "/add" | "/import" | "/jobs" | "/settings"
         | "/playlists" => {
             if get {
@@ -171,6 +174,7 @@ fn content_type(path: &str) -> &'static str {
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
         Some("json") => "application/json",
+        Some("webmanifest") => "application/manifest+json",
         _ => "application/octet-stream",
     }
 }
