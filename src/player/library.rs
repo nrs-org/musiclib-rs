@@ -63,7 +63,7 @@ pub async fn route(
         "/manifest.webmanifest" if get => frontend_asset("manifest.webmanifest"),
         "/sw.js" if get => frontend_asset("sw.js"),
         "/" | "/search" | "/graph" | "/player" | "/add" | "/import" | "/jobs" | "/settings"
-        | "/playlists" => {
+        | "/playlists" | "/share" => {
             if get {
                 frontend()
             } else {

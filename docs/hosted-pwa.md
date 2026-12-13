@@ -23,6 +23,15 @@ edge is up.
 - Spotify: add the site's origin (with the trailing `/`) as a redirect URI
   in the Spotify dashboard; each server keeps its own login.
 
+## Sharing links to the app
+
+The manifest has a `share_target` (`/share`, GET): on Android the installed app
+appears in the share sheet. Sharing a YouTube, Spotify or SoundCloud link opens
+the Add page with the link filled in (the first http(s) URL in the shared url,
+text or title); nothing is imported until you choose a preset and import. On
+the edge, which cannot import, it says so. Not available on iOS. After a
+redeploy, remove and re-add the installed app so Android registers it.
+
 ## Build and deploy
 
 ```sh
