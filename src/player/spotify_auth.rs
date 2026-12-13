@@ -29,10 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::{
-    respond::{self, HyperResponse},
-    state::AppState,
-};
+use super::respond::{self, HyperResponse};
 
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 /// Refresh this long before expiry, so a token handed out has time to be used.
@@ -372,8 +369,7 @@ fn exchange_error(e: ExchangeError) -> HyperResponse {
 /// - `POST import` `{client_id, refresh_token}`: a pre-server login.
 /// - `GET token`: `{access_token, expires_at}`, or 409 `not_connected`.
 /// - `DELETE token`: log out, on every device.
-pub async fn route(state: &AppState, method: &Method, path: &str, body: Bytes) -> HyperResponse {
-    let auth = &state.spotify;
+pub async fn route(auth: &SpotifyAuth, method: &Method, path: &str, body: Bytes) -> HyperResponse {
     let ok = || respond::json(StatusCode::OK, json!({ "ok": true }));
     match (method, &path["/api/spotify/".len()..]) {
         (&Method::GET, "status") => respond::json(StatusCode::OK, auth.status().await),

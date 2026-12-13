@@ -178,6 +178,43 @@ impl MusicDb {
         Ok(true)
     }
 
+    /// The durable edge queue always uses the original edge id. After
+    /// sync even a resumed session can report progress under a PC id.
+    pub(crate) async fn edge_play_progress(&self, id: i64) -> Result<Option<(i64, f64)>, Error> {
+        let row = self
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                self.db.get_database_backend(),
+                "SELECT COALESCE(m.edge_id, p.id) AS edge_id, p.listened_seconds
+             FROM play_event p LEFT JOIN edge_id_map m ON m.kind='play' AND m.local_id=p.id
+             WHERE p.id=?",
+                [id.into()],
+            ))
+            .await?;
+        row.map(|r| {
+            Ok((
+                r.try_get("", "edge_id")?,
+                r.try_get("", "listened_seconds")?,
+            ))
+        })
+        .transpose()
+    }
+
+    /// The edge owns this account/play, including retries. Reserve it
+    /// before the PC ever sees non-zero listening time for this play.
+    pub(crate) async fn mark_edge_scrobble(
+        &self,
+        account: &str,
+        play_id: i64,
+    ) -> Result<(), Error> {
+        let _guard = self.write_lock.lock().await;
+        self.db.execute_raw(Statement::from_sql_and_values(self.db.get_database_backend(),
+            "INSERT INTO scrobble_submission (account, play_id, payload, status, attempts, next_attempt_at)
+             VALUES (?, ?, '{}', 'edge', 0, 0) ON CONFLICT (account, play_id) DO NOTHING",
+            [account.into(), play_id.into()])).await?;
+        Ok(())
+    }
+
     /// Unqueued plays for one Last.fm account. Eligibility and metadata are
     /// evaluated by that exporter, independently of NRS's ten-second cutoff.
     pub async fn unqueued_scrobbles(

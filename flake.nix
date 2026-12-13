@@ -34,6 +34,7 @@
           ytdlp-server = pkgs.callPackage ./nix/ytdlp-server.nix { inherit musiclib; };
           ytmusicapi-server = pkgs.callPackage ./nix/ytmusicapi-server.nix { };
           musiclib-edge = pkgs.callPackage ./nix/musiclib-edge.nix { craneLib = crane.mkLib pkgs; };
+          musiclib-edge-discord = pkgs.callPackage ./nix/edge-discord.nix { inherit musiclib-edge; };
           default = musiclib;
         }
       );

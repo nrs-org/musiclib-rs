@@ -712,8 +712,6 @@
   .edge-note[data-pending]:not([data-pending="0"]) { color: var(--brass-ink); }
   html[data-server="edge"] #mode-switcher [data-mode="import"],
   html[data-server="edge"] #mode-switcher [data-mode="jobs"],
-  html[data-server="edge"] #spotify-panel,
-  html[data-server="edge"] .lastfm-settings,
   html[data-server="edge"] .youtube-settings {
     display: none !important;
   }
@@ -875,15 +873,15 @@
     margin: 0 0 16px;
   }
 
-  .lastfm-settings .ghost-btn,
+  :is(.lastfm-settings, .discord-settings) .ghost-btn,
   .youtube-settings .ghost-btn { margin: 0 8px 12px 0; }
-  .lastfm-settings details,
+  :is(.lastfm-settings, .discord-settings) details,
   .youtube-settings details { margin-bottom: 16px; }
-  .lastfm-settings summary,
+  :is(.lastfm-settings, .discord-settings) summary,
   .youtube-settings summary { cursor: pointer; }
-  .lastfm-settings form,
+  :is(.lastfm-settings, .discord-settings) form,
   .youtube-settings form { margin-top: 16px; }
-  .lastfm-settings label { display: grid; gap: 6px; }
+  :is(.lastfm-settings, .discord-settings) label { display: grid; gap: 6px; }
   .youtube-settings select,
   .youtube-settings textarea {
     width: 100%;
@@ -903,7 +901,7 @@
   }
   .youtube-account img { width: 36px; height: 36px; border-radius: 50%; }
   .youtube-account p { margin: 0; }
-  .lastfm-settings input {
+  :is(.lastfm-settings, .discord-settings) input {
     width: 100%;
     max-width: 420px;
     padding: 8px 10px;
@@ -912,6 +910,9 @@
     color: var(--ink);
     font-family: var(--mono);
   }
+
+  .discord-settings code { overflow-wrap: anywhere; }
+  .discord-settings label { margin-bottom: 12px; }
 
   .provider-pref-list {
     list-style: none;
@@ -7437,6 +7438,71 @@
   // making sense as more providers gain direct playback support — reordering
   // is what "prefer Spotify over YouTube, but fall back to YouTube" means
   // once there are more than two choices to fall back through.
+  function discordSettings() {
+    const box = el("div", { className: "settings-section discord-settings", hidden: true });
+    const content = el("div");
+    const message = el("p", { className: "sub", role: "status", "aria-live": "polite" });
+    box.append(
+      el("h2", { text: "Discord Rich Presence" }),
+      el("p", { className: "sub", text: "Share the edge player’s current song, artist, artwork and source on your Discord profile. Pausing clears the activity. YouTube videos must be marked public." }),
+      content, message
+    );
+    async function act(method, path, data) {
+      content.querySelectorAll("button").forEach((b) => b.disabled = true);
+      try {
+        const response = await fetch(`/api/discord/${path}`, {
+          method, headers: { "Content-Type": "application/json", "X-Musiclib-Discord": "1" },
+          body: data && JSON.stringify(data),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || response.statusText);
+        if (result.url) location.assign(result.url);
+        else await refresh();
+      } catch (e) {
+        message.textContent = e.message;
+      } finally {
+        content.querySelectorAll("button").forEach((b) => b.disabled = false);
+      }
+    }
+    async function refresh() {
+      const status = await api("/api/discord/status");
+      box.hidden = !status.available;
+      message.textContent = status.error || "";
+      content.replaceChildren();
+      if (status.connected) {
+        content.append(
+          el("p", { text: status.sharing ? "Connected · Sharing now" : "Connected · No activity shared" }),
+          el("button", { className: "ghost-btn", text: "Refresh status", onclick: () => refresh().catch((e) => message.textContent = e.message) }),
+          el("button", { className: "ghost-btn", text: "Disconnect", onclick: () => act("DELETE", "session") })
+        );
+        return;
+      }
+      const input = el("input", { type: "text", inputmode: "numeric", required: true, pattern: "[0-9]+", autocomplete: "off" });
+      content.append(
+        el("p", { className: "sub" }, [
+          document.createTextNode("In your "),
+          el("a", { href: "https://discord.com/developers/applications", text: "Discord app", target: "_blank", rel: "noopener noreferrer" }),
+          document.createTextNode(" under OAuth2, enable Public Client and add this redirect URL."),
+        ]),
+        el("code", { text: location.origin + "/api/discord/callback" }),
+        el("form", { onsubmit: (event) => {
+          event.preventDefault();
+          act("POST", "authorize", { client_id: input.value.trim() });
+        } }, [
+          el("label", {}, [document.createTextNode("Discord application ID"), input]),
+          el("button", { type: "submit", className: "ghost-btn", text: "Connect Discord" }),
+        ])
+      );
+    }
+    Server.ready.then(() => {
+      if (Server.hasDiscord()) {
+        box.hidden = false;
+        refresh().catch((e) => message.textContent = e.message);
+      }
+    });
+    return box;
+  }
+
   const LastFmSettings = (() => {
     async function send(method, path, payload) {
       const response = await fetch(`/api/lastfm/${path}`, {
@@ -7473,6 +7539,9 @@
       async function refresh() {
         const status = await api("/api/lastfm/status");
         content.replaceChildren();
+        if (document.documentElement.dataset.server === "edge") {
+          content.appendChild(el("p", { className: "sub", text: "Connect here to share Now Playing and scrobble while your PC is off. This server stores its own Last.fm credentials. Leave it disconnected to scrobble through your PC after sync." }));
+        }
         content.appendChild(el("p", { text: status.connected ? `Connected as ${status.username}` : "Scrobbling is off." }));
         if (status.connected) {
           const counts = status.counts || {};
@@ -7760,6 +7829,7 @@
         el("div", { className: "settings-view has-mix" }, [
           Recommend.section(),
           LastFmSettings.section(),
+          discordSettings(),
           YouTubeAccountSettings.section(),
           el("div", { className: "settings-section" }, [
             el("h2", { text: "Playback source" }),
@@ -8410,7 +8480,9 @@
     // of this file) — building this from whatever page happens to be open
     // would send Spotify a different redirect_uri per entry and break
     // Connect everywhere except whichever one URI got registered.
-    const REDIRECT_URI = (location.origin + "/").replace("localhost", "127.0.0.1");
+    const redirect = new URL("/", location.origin);
+    if (redirect.hostname === "localhost") redirect.hostname = "127.0.0.1";
+    const REDIRECT_URI = redirect.href;
     const panelEl = document.getElementById("spotify-panel");
 
     let player = null;
@@ -8473,7 +8545,7 @@
     async function sendJson(method, path, payload) {
       const res = await fetch(path, {
         method,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Musiclib-Spotify": "1" },
         body: payload === undefined ? undefined : JSON.stringify(payload),
       });
       if (!res.ok) {
@@ -8501,6 +8573,8 @@
         if (!tokens) localStorage.removeItem("spotify_tokens");
         return;
       }
+      await Server.ready;
+      if (Server.isEdge()) return;
       if (status.connected) return forget();
       try {
         await sendJson("POST", "/api/spotify/import", { client_id: clientId, refresh_token: tokens.refresh_token });
@@ -8557,7 +8631,7 @@
       if (!status.connected) return null;
       accessRequest ||= (async () => {
         try {
-          const res = await fetch("/api/spotify/token");
+          const res = await fetch("/api/spotify/token", { headers: { "X-Musiclib-Spotify": "1" } });
           if (res.status === 409) {
             // Spotify revoked the login, or another device disconnected it.
             await loadStatus();
@@ -8796,7 +8870,7 @@
           className: "hint",
           text: existing
             ? "Update the Client ID, or cancel to keep the current one."
-            : "Paste a Spotify app's Client ID to enable in-app playback.",
+            : "Enter your Spotify app’s Client ID for Premium playback. This login is shared by devices using this server.",
         })
       );
       const input = el("input", { type: "text", placeholder: "Client ID", value: existing });
@@ -8846,11 +8920,11 @@
         ])
       );
       panelEl.appendChild(
-        el("p", {
-          className: "hint",
-          style: "margin-top: 8px;",
-          text: "Add that as a Redirect URI on developer.spotify.com/dashboard, then paste the app's Client ID above.",
-        })
+        el("p", { className: "hint", style: "margin-top: 8px;" }, [
+          document.createTextNode("Add this exact Redirect URI in your "),
+          el("a", { href: "https://developer.spotify.com/dashboard", target: "_blank", rel: "noopener noreferrer", text: "Spotify app settings" }),
+          document.createTextNode(", including the final slash."),
+        ])
       );
     }
 
@@ -19116,6 +19190,7 @@
   const Server = (() => {
     const note = document.getElementById("edge-note");
     let edge = false;
+    let discord = false;
 
     function ago(seconds) {
       const s = Math.max(0, Date.now() / 1000 - seconds);
@@ -19133,6 +19208,7 @@
         return;
       }
       edge = caps.server === "edge";
+      discord = edge && caps.discord_sdk === true;
       document.documentElement.dataset.server = caps.server || "primary";
       if (!edge) return;
       const pending = caps.pending_ops ?? 0;
@@ -19145,9 +19221,9 @@
       if (location.pathname === "/import" || location.pathname === "/jobs") showInvite();
     }
 
-    refresh();
+    const ready = refresh();
     setInterval(refresh, 60_000);
-    return { isEdge: () => edge };
+    return { ready, isEdge: () => edge, hasDiscord: () => discord };
   })();
 
   window.addEventListener("popstate", () => routeFromUrl(false));

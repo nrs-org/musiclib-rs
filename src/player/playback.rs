@@ -762,6 +762,26 @@ impl PlaybackHub {
         self.session.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Read the live clock without serializing the whole queue. A saved session
+    /// without an active device must never become a public listening activity.
+    pub fn playing_presence(&self, now_ms: i64) -> Option<super::presence::Presence> {
+        let s = self.lock();
+        if !s.playing || !s.devices.contains_key(s.active_device.as_ref()?) {
+            return None;
+        }
+        super::presence::Presence::from_snapshot(
+            &json!({
+                "playing": true,
+                "current": s.queue.current()?,
+                "artist": s.artist(),
+                "mounted": s.mounted.as_ref()?,
+                "position_ms": s.position_now(),
+                "duration_ms": s.duration_ms,
+            }),
+            now_ms,
+        )
+    }
+
     /// Every snapshot from now on, starting with the current one.
     pub fn subscribe(&self) -> watch::Receiver<Arc<str>> {
         self.tx.subscribe()
@@ -1858,6 +1878,20 @@ mod tests {
             });
         }
         (dir, hub)
+    }
+
+    #[test]
+    fn edge_presence_requires_playing_mounted_track_and_live_device() {
+        let (_dir, hub) = playing_hub();
+        hub.lock().queue.items[0].title = Some("Track".into());
+        assert_eq!(hub.playing_presence(10000).unwrap().entry_id, Some(1));
+        hub.lock().playing = false;
+        assert!(hub.playing_presence(10000).is_none());
+        hub.lock().playing = true;
+        hub.lock().mounted = None;
+        assert!(hub.playing_presence(10000).is_none());
+        hub.disconnect("a");
+        assert!(hub.playing_presence(10000).is_none());
     }
 
     #[test]

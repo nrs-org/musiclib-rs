@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Build on the PC and use one SSH connection for both Nix and activation.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/musiclib-rs/deploy.ssh"
+host=musiclib-deploy
+usage() { echo "Usage: $0 [--dry-run | --rollback]"; }
+if (( $# > 1 )); then usage >&2; exit 2; fi
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  ""|--dry-run|--rollback) ;;
+  *) usage >&2; exit 2 ;;
+esac
+if [[ ! -r "$config" ]]; then
+  echo "Set up $config first (docs/plan-edge-server.md)." >&2
+  exit 1
+fi
+
+# Keep the socket path short. The temporary result pins this exact build
+# until the remote root has been switched, even during concurrent builds.
+work=$(mktemp -d /tmp/musiclib-deploy.XXXXXXXX)
+socket=$work/ssh
+ssh_options=(-F "$config" -S "$socket" -o ConnectTimeout=15)
+cleanup() {
+  if [[ -S "$socket" ]]; then
+    ssh "${ssh_options[@]}" -O exit "$host" >/dev/null 2>&1 || true
+  fi
+  rm -f -- "$work/result" "$socket"
+  rmdir -- "$work"
+}
+trap cleanup EXIT
+
+target=--rollback
+if [[ ${1:-} != --rollback ]]; then
+  echo "Building musiclib-edge with Discord…"
+  target=$(nix build --impure .#musiclib-edge-discord --out-link "$work/result" --print-out-paths)
+  [[ $target =~ ^/nix/store/[a-z0-9]{32}-musiclib-edge-discord-[a-zA-Z0-9.+_-]+$ && -x $target/bin/musiclib-edge ]] || {
+    echo "Unexpected Nix output: $target" >&2
+    exit 1
+  }
+  echo "$target"
+fi
+if [[ ${1:-} == --dry-run ]]; then
+  ssh -G -T -F "$config" "$host" </dev/null | grep -E '^(user|hostname|identityfile) '
+  echo "Dry run complete. No SSH connection was opened."
+  exit 0
+fi
+
+ssh "${ssh_options[@]}" -o ControlPersist=120 -o ServerAliveInterval=15 -MNf "$host"
+if [[ $target != --rollback ]]; then
+  echo "Copying the build to the VPS…"
+  NIX_SSHOPTS="-S $socket -oBatchMode=yes -oProxyCommand=false" nix copy \
+    --to "ssh://$host?remote-program=sudo%20-n%20nix-store" "$target"
+fi
+echo "Activating and checking the edge player…"
+ssh "${ssh_options[@]}" -o BatchMode=yes -T "$host" python3 - "$target" < scripts/activate-edge.py

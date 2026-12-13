@@ -9,10 +9,10 @@ yt-dlp, the MusicBrainz mirror, embeddings. When the PC is off, nothing
 plays. Playback itself never needs any of that: the browser plays YouTube,
 SoundCloud, Nico and Spotify embeds directly, and the server only answers
 queries and holds the playback session. So a small always-on VPS can serve
-the player from a copy of the library.
+the player from a compact SQLite snapshot.
 
 The PC stays the **ground truth**. The VPS runs a separate binary,
-`musiclib-edge`, which serves a working copy of the PC's library. User
+`musiclib-edge`, which serves a writable snapshot of the player data. User
 edits made on the edge apply to that copy at once, and are also kept as
 typed operations in an outbox. The PC applies them with the same code its
 own handlers use, and the next copy it sends carries the result back.
@@ -22,14 +22,15 @@ own handlers use, and the next copy it sends carries the result back.
 On the edge: browse, search, shuffle (with the NRS familiar mix, from a
 frozen pool), the playback session, the play log, playlists, preferred
 editions and sources, source privacy, recommendation profiles, and NRS
-scores (queued for the PC).
+scores (queued for the PC). [Last.fm](lastfm.md) is optional on each server.
+The optional [Discord SDK build](discord-edge.md) can share live edge playback.
 
 Not on the edge: ingest, update, find-source, radio imports, jobs,
-curation edits (relations, unmerge, edit song, display names), Last.fm,
-Spotify and YouTube logins, MPRIS, Discord presence. Their `/api/` routes
+curation edits (relations, unmerge, edit song, display names),
+YouTube login, MPRIS, and desktop Discord IPC. Their `/api/` routes
 answer `409 pc_only`, and the UI hides them (see Capabilities). Plays
-replayed onto the PC keep their original time, so the PC's Last.fm
-scrobbler picks them up (Last.fm accepts scrobbles up to 14 days old).
+keep their original time. The PC can scrobble synced plays when the edge
+has not already taken responsibility for that account.
 
 The edge follows the snapshot’s signed-in or signed-out YouTube embed
 setting. Only live plays on the PC can trigger server-side YouTube history
@@ -59,24 +60,42 @@ working copy and appends it to the outbox, under one lock.
 
 ## Edge storage (`--data-dir`, default `<data dir>/edge`)
 
-- `staging.db`: the PC's library, kept current by `sqlite3_rsync` (only
-  changed pages travel). Never served.
-- `library-<ms>.db`: the working copy, made with `VACUUM INTO` from
-  staging at each swap. The old one is deleted after the swap.
+The PC exporter in nrs-next (`scripts/edge-snapshot.sql`) reads a single
+transaction from the full database. It builds a fresh SQLite file with
+application id `MLED` and schema version 1. Pair ids are integers local to
+that snapshot. They replace repeated strings on aliases, credits, artwork
+and track lists. Views expose these to the shared player queries.
+`MusicDb::open_edge` opens a small pool and skips PC schema migrations.
+
+The PC builds search indexes and sends the resolved graph, display groups,
+play log, playlists, preferences and YouTube playback mode. Import jobs,
+matching indexes, link evidence, feedback, scrobble queues and unrelated
+settings stay on the PC. The uploader refuses snapshots of 1 GB or more.
+
+- `staging.db` holds the compact export. Only changed pages travel over
+  SSH via `sqlite3_rsync`. The player never serves staging.
+- `library-<ms>.db` is the writable working copy. SQLite backup copies
+  staging pages without rebuilding indexes. After publication the server
+  removes the previous working copy.
 - `edge.db`: the outbox and meta (epoch, next id, watermark, swap time,
-  current file).
+  current file), plus the edge Last.fm queue.
+- `lastfm.json` holds the edge’s own optional Last.fm credentials.
+- `discord.json` holds the optional Discord OAuth tokens on the edge.
+- `spotify.json` holds the edge’s own Spotify client ID and refresh token.
 - `playback.json`, `recommend_profiles.json`, `nrs-pool.json`: the
   playback session (per server, never synced), the profiles, and the
   frozen pool.
 
-Disk: about twice the library (2.8 GB today). No audio passes through the
-VPS.
+One measured library of 218,637 entries exported from 1,372 MiB to
+169 MiB. Budget for two snapshots at rest and three during a swap, plus
+SQLite journals and local state. No audio passes through the VPS.
 
 ## Ops
 
 | Op | Notes |
 | --- | --- |
 | `PlayStart`, `PlayProgress` | a later progress op replaces an unsent earlier one |
+| `LastfmClaim` | reserves submission on the edge for one account and play before progress arrives |
 | `PlaylistCreate/Rename/Delete/Add/Remove/Reorder` | reorder is lenient on replay: known items keep the given order, others follow |
 | `PreferEdition`, `PreferSource`, `SourcePrivacy` | |
 | `RecommendProfiles { doc }` | carries its base revision; a conflict from the edge is rejected |
@@ -87,8 +106,9 @@ by id and by their anchor pair (`EntryRef`), so they still resolve after an
 identity split or merge. Rows the edge creates get ids from
 `EDGE_ID_BASE = 1 << 40` up; the PC maps them to its own ids in
 `edge_id_map`. `edge_op_applied` records every op the PC has seen (applied
-or rejected), which makes applying idempotent and gives the watermark. Both
-tables travel back to the edge inside the library copy.
+or rejected), which makes applying idempotent and gives the watermark. The snapshot
+carries the id map and just the highest settled sequence per epoch.
+The full ops and rejection details stay on the PC.
 
 `ops::apply` has four modes: `Direct` (PC handlers), `EdgeLive` (edits on
 the edge), `EdgeRebuild` (replaying pending ops onto a new copy; lenient)
@@ -104,11 +124,21 @@ and `FromEdge` (the PC applying edge ops; lenient, maps ids).
    recorded as rejected (`GET /api/edge/rejected`) and don't stop the
    batch. An internal error (NRS down) stops it; the rest stay in the
    outbox for the next run.
-2. `sqlite3_rsync musiclib.db <ssh>:<dir>/staging.db`.
-3. `POST <edge>/api/edge/swap {nrs_pool, recommend_profiles}`. The edge
-   copies staging, replays the ops above the copy's watermark (edits made
-   during the sync), drops the settled ones from its outbox, and serves the
-   new copy. A swap takes about 3 s; requests keep being served meanwhile.
+2. Export a temporary player database and run
+   `sqlite3_rsync <temp>/musiclib.db <ssh>:<dir>/staging.db`. The basename
+   keeps existing restricted SSH replica commands working.
+3. `POST <edge>/api/edge/swap {snapshot_id, nrs_pool, recommend_profiles}`.
+   The server checks the format and unique export id inside the same read
+   transaction used for backup. This catches stale uploads even if no edits
+   were sent. It replays pending ops, drops settled ones and publishes the
+   new copy. A client disconnect does not cancel the swap.
+
+When upgrading, deploy the new edge binary and restart the service with
+the existing data directory. It resumes the last published library, even
+a legacy one. Keep `edge.db` and the current file. Run `./dev cron run
+edge-sync` in nrs-next. The sync checks `snapshot_version` on the ops
+response before applying edits or uploading. An old edge must be upgraded
+first. Startup never promotes an unconfirmed staging file.
 
 A failed sync can always be rerun. Configuration (`NRS_EDGE_URL`,
 `NRS_EDGE_SSH`, `NRS_EDGE_DIR`, …) is read from the environment or
@@ -119,9 +149,23 @@ A failed sync can always be rerun. Configuration (`NRS_EDGE_URL`,
 `GET /api/capabilities`: the PC answers `{"server":"primary",…}`; the edge
 answers `{"server":"edge","ingest":false,"curation":false,"nrs":false,
 "pending_ops":N,"snapshot":{"swapped_at":…,"watermark":…},…}`. The
-frontend sets `html[data-server="edge"]`, hides Import, Jobs, the Spotify
-panel and the Last.fm/YouTube settings, and shows "Always-on copy · synced
+frontend sets `html[data-server="edge"]`, hides Import, Jobs and the
+YouTube settings, and shows "Always-on copy · synced
 N h ago · M edits waiting for the PC" under the header.
+
+## Spotify playback
+
+In the [Spotify dashboard](https://developer.spotify.com/dashboard), add the
+edge player’s HTTPS root URL to your app’s redirect URIs. Keep the trailing
+slash and any existing PC redirect. Copy the exact URL from the Spotify
+panel in the player sidebar. Save the public Client ID there and choose
+**Connect**. Playback uses the browser’s Web Playback SDK and
+[requires Spotify Premium](https://developer.spotify.com/documentation/web-playback-sdk/tutorials/getting-started).
+
+The VPS keeps its own login across restarts and snapshot swaps. The PC
+login and the edge login are independent. Keep the player private because
+anyone with access to it can obtain a short-lived Spotify access token and
+control playback. Disconnecting signs out all devices using that server.
 
 ## Deployment
 
@@ -134,5 +178,39 @@ N h ago · M edits waiting for the PC" under the header.
 - On a non-NixOS VPS: `nix copy` the package's closure, run
   `musiclib-edge --data-dir … --listen 127.0.0.1:4610` under systemd, and
   install `sqlite3_rsync` for the sync user.
-- First sync: the PC's job sends the whole library once (about 1.4 GB);
-  later syncs send only changed pages.
+- First sync: the PC sends the compact snapshot. Later syncs send changed pages.
+
+### Updating an existing Debian installation
+
+Run `./deploy-edge` here or `./dev deploy-edge` from nrs-next. The command
+builds the [Discord-enabled package](discord-edge.md) locally and copies
+the exact result to the VPS. SSH can prompt for the key passphrase once.
+The service restarts briefly when the build changes. Library sync and
+account sign-ins stay separate.
+
+Put the admin connection in `~/.config/musiclib-rs/deploy.ssh` (or under
+`$XDG_CONFIG_HOME`). Use the SSH host and key you already use for Nix
+copies. The restricted sync key cannot deploy.
+
+```sshconfig
+Host musiclib-deploy
+    HostName vps.example.org
+    User deploy
+    IdentityFile ~/.ssh/vps
+    IdentitiesOnly yes
+```
+
+The VPS needs Python 3, an existing Nix root at `/opt/musiclib-edge`,
+a loaded library, and `musiclib-edge.service` listening on localhost
+port 4610. The admin account must already be able to run the Nix store
+copy and root commands and restart the service with noninteractive sudo.
+The deployment does not modify sudoers, SSH access, or firewall settings.
+
+- `./deploy-edge --dry-run` builds and shows the SSH destination without
+  opening a connection.
+- Activation pins the prior package at `/opt/musiclib-edge.previous`.
+  It checks the loaded library and Discord, Last.fm and Spotify endpoints.
+  A failed restart or health check triggers a switch back and a nonzero exit.
+- `./deploy-edge --rollback` switches back manually without building or
+  copying anything. This restores the package only. It leaves the data
+  directory and OAuth credentials in place.

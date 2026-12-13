@@ -1,7 +1,7 @@
 //! `edge`: the always-on player server (docs/plan-edge-server.md).
 //!
 //! It serves the same player as `server` (`musiclib_rs::player::library`),
-//! from a copy of the PC's library that the PC refreshes, so music plays
+//! from a player-only SQLite snapshot that the PC refreshes, so music plays
 //! while the PC is off. It never imports, curates or talks to NRS: the PC
 //! is the ground truth. The user's basic edits (plays, playlists, preferred
 //! editions and sources, source privacy, recommendation profiles) apply to
@@ -9,18 +9,19 @@
 //!
 //! Its data directory holds:
 //!
-//! - `staging.db`: the PC's library, as the PC's sync last left it
+//! - `staging.db`: the PC's compact export (nrs-next scripts/edge-snapshot.sql)
 //!   (`sqlite3_rsync` over SSH). Never served.
 //! - `library-<n>.db`: the copy being served: the staging DB as of the last
 //!   swap, plus the edits made since.
-//! - `edge.db`: the outbox, and which copy is current.
+//! - `edge.db`: the outbox, the Last.fm queue, and which copy is current.
+//! - `lastfm.json`: optional Last.fm credentials, local to this edge.
 //! - `playback.json`, `recommend_profiles.json`, `nrs-pool.json`: the
 //!   playback session, the profiles, and the PC's NRS pool as of the swap.
 //!
 //! The PC's sync (nrs-next's `scripts/edge-sync.py`) calls:
 //!
 //! - `GET /api/edge/ops`: `{"epoch", "ops"}`, the outbox.
-//! - `POST /api/edge/swap` `{"nrs_pool"?, "recommend_profiles"?}`, after
+//! - `POST /api/edge/swap` `{"snapshot_id", "nrs_pool"?, "recommend_profiles"?}`, after
 //!   refreshing `staging.db`: copies it into a new `library-<n>.db`,
 //!   applies the ops the PC hasn't settled yet (`edge_op_applied` in the
 //!   copy says which it has), and serves that. Ops it has settled leave the
@@ -28,6 +29,8 @@
 //! - `GET /api/edge/status`.
 
 #![allow(clippy::result_large_err)]
+
+mod discord;
 
 use std::{
     convert::Infallible,
@@ -49,14 +52,14 @@ use hyper_util::rt::TokioIo;
 use musiclib_rs::{
     musicdb::MusicDb,
     player::{
-        Core, library,
+        Core, lastfm, library,
         ops::{self, EdgeWriter, Mode, Op, Outcome, Writer},
         outbox::Outbox,
         playback::PlaybackHub,
         pool::Familiar,
         recommend_profiles::Store,
         respond::{self, HyperResponse, PING},
-        youtube,
+        spotify_auth, youtube,
     },
 };
 use serde::Deserialize;
@@ -64,12 +67,14 @@ use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+const SNAPSHOT_VERSION: i64 = 1;
+
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Parser, Debug)]
 #[command(
     version,
-    about = "Always-on musiclib player, serving a copy of the PC's library"
+    about = "Always-on musiclib player, serving a compact player snapshot"
 )]
 struct Args {
     /// Listen address. Put it behind `tailscale serve` (or another
@@ -94,8 +99,11 @@ struct Served {
 }
 
 struct Edge {
+    discord: discord::Discord,
+    spotify: spotify_auth::SpotifyAuth,
     dir: PathBuf,
     writer: Arc<EdgeWriter>,
+    scrobbles: MusicDb,
     playback: Arc<PlaybackHub>,
     profiles: Arc<Store>,
     familiar: Arc<RwLock<Option<Arc<Familiar>>>>,
@@ -129,7 +137,7 @@ impl Edge {
     }
 
     async fn open_core(&self, file: &Path) -> anyhow::Result<Arc<Core>> {
-        let db = MusicDb::new(&format!("sqlite://{}?mode=rw", file.display()))
+        let db = MusicDb::open_edge(&format!("sqlite://{}?mode=rw", file.display()))
             .await
             .with_context(|| format!("opening {}", file.display()))?;
         let mut core = Core::new(
@@ -181,7 +189,8 @@ impl Edge {
         Ok(())
     }
 
-    /// Opens the copy served before a restart, or makes one from staging.
+    /// Only resume the last published file. During upgrade this can still
+    /// be the old full library. Staging may be stale or only partly uploaded.
     async fn start(self: &Arc<Self>) -> anyhow::Result<()> {
         if let Some(name) = self.outbox().get_meta("current")? {
             let file = self.dir.join(name);
@@ -201,15 +210,7 @@ impl Edge {
                 return Ok(());
             }
         }
-        if self.staging().exists() {
-            let summary = self.swap(None, None).await?;
-            info!("serving a new copy of the staging DB: {summary}");
-        } else {
-            warn!(
-                "no library yet: the PC's sync puts one at {}",
-                self.staging().display()
-            );
-        }
+        warn!("no published library yet: run edge-sync on the PC");
         Ok(())
     }
 
@@ -217,6 +218,7 @@ impl Edge {
     /// ops applied (see the module docs).
     async fn swap(
         self: &Arc<Self>,
+        snapshot_id: String,
         pool: Option<Value>,
         profiles: Option<Value>,
     ) -> anyhow::Result<Value> {
@@ -232,7 +234,14 @@ impl Edge {
         let started = std::time::Instant::now();
         {
             let (from, to) = (staging.clone(), file.clone());
-            tokio::task::spawn_blocking(move || copy_db(&from, &to)).await??;
+            tokio::task::spawn_blocking(move || {
+                let result = copy_db(&from, &to, &snapshot_id);
+                if result.is_err() {
+                    remove_db(&to);
+                }
+                result
+            })
+            .await??;
         }
         let core = match self.open_core(&file).await {
             Ok(core) => core,
@@ -299,6 +308,8 @@ impl Edge {
         let served = self.served.read().expect("served lock");
         json!({
             "server": "edge",
+            "discord_sdk": self.discord.available(),
+            "snapshot_version": SNAPSHOT_VERSION,
             "ingest": false,
             "curation": false,
             "nrs": false,
@@ -313,14 +324,25 @@ impl Edge {
     }
 }
 
-/// Copies the SQLite DB `from` (consistent, compacted) into a new file.
-fn copy_db(from: &Path, to: &Path) -> anyhow::Result<()> {
-    let conn = rusqlite::Connection::open_with_flags(
+/// Pin validation and backup to the same read transaction, including WAL
+/// pages. sqlite3_rsync can exit successfully without updating staging.
+/// Copy pages directly: rebuilding every index on the VPS is expensive.
+fn copy_db(from: &Path, to: &Path, expected: &str) -> anyhow::Result<()> {
+    let mut conn = rusqlite::Connection::open_with_flags(
         from,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .with_context(|| format!("opening {}", from.display()))?;
-    conn.execute("VACUUM INTO ?1", [to.to_string_lossy()])
+    let tx = conn.transaction()?;
+    let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    anyhow::ensure!(
+        app == 0x4d4c4544 && version == SNAPSHOT_VERSION,
+        "staging is not an edge v{SNAPSHOT_VERSION} snapshot"
+    );
+    let id: String = tx.query_row("SELECT id FROM edge_snapshot", [], |r| r.get(0))?;
+    anyhow::ensure!(id == expected, "staging does not match this upload");
+    tx.backup(rusqlite::DatabaseName::Main, to, None)
         .with_context(|| format!("copying {} to {}", from.display(), to.display()))?;
     Ok(())
 }
@@ -354,8 +376,9 @@ fn spawn_db_tasks(core: &Arc<Core>) -> Vec<JoinHandle<()>> {
     vec![groups, titles, artists]
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 struct SwapBody {
+    snapshot_id: String,
     #[serde(default)]
     nrs_pool: Option<Value>,
     #[serde(default)]
@@ -413,7 +436,7 @@ async fn edge_route(
         "/api/edge/ops" if get => match edge.outbox().after(0) {
             Ok(ops) => respond::json(
                 StatusCode::OK,
-                json!({ "epoch": edge.outbox().epoch(), "ops": ops }),
+                json!({ "epoch": edge.outbox().epoch(), "ops": ops, "snapshot_version": SNAPSHOT_VERSION }),
             ),
             Err(e) => respond::error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -422,21 +445,23 @@ async fn edge_route(
             ),
         },
         "/api/edge/swap" if *method == Method::POST => {
-            let req: SwapBody = if body.is_empty() {
-                SwapBody::default()
-            } else {
-                match serde_json::from_slice(body) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        return Some(respond::error(
-                            StatusCode::BAD_REQUEST,
-                            "invalid_input",
-                            &e.to_string(),
-                        ));
-                    }
+            let req: SwapBody = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(e) => {
+                    return Some(respond::error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_input",
+                        &e.to_string(),
+                    ));
                 }
             };
-            match edge.swap(req.nrs_pool, req.recommend_profiles).await {
+            // Keep the swap lock through publication if the HTTP client disconnects.
+            let edge = Arc::clone(edge);
+            let swap = tokio::task::spawn_local(async move {
+                edge.swap(req.snapshot_id, req.nrs_pool, req.recommend_profiles)
+                    .await
+            });
+            match swap.await.unwrap_or_else(|err| Err(err.into())) {
                 Ok(summary) => respond::json(StatusCode::OK, summary),
                 Err(e) => {
                     warn!("swap failed: {e:#}");
@@ -487,10 +512,16 @@ async fn edge_route(
             let core = core?;
             respond::json(StatusCode::OK, youtube::mode(core).await.on_edge().answer())
         }
-        "/api/lastfm/status" | "/api/spotify/status" if get => respond::json(
-            StatusCode::OK,
-            json!({ "connected": false, "configured": false }),
-        ),
+        _ if lastfm::handles(path) => {
+            lastfm::route(
+                &edge.writer.lastfm,
+                &edge.scrobbles,
+                method,
+                path,
+                body.clone(),
+            )
+            .await
+        }
         "/api/jobs" if get => {
             respond::json(StatusCode::OK, json!({ "running": [], "finished": [] }))
         }
@@ -504,7 +535,34 @@ async fn handle(edge: Arc<Edge>, req: Request<Incoming>) -> Result<HyperResponse
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or("").to_string();
-    let body = req.into_body().collect().await?.to_bytes();
+    let (parts, incoming) = req.into_parts();
+    let body = incoming.collect().await?.to_bytes();
+    if spotify_auth::handles(&path) {
+        // The edge never had browser-held logins. Only accept a fresh PKCE
+        // connection here, and require a same-origin fetch for sensitive routes.
+        if path == "/api/spotify/import" {
+            return Ok(respond::not_found());
+        }
+        if path != "/api/spotify/status"
+            && !parts
+                .headers
+                .get("x-musiclib-spotify")
+                .is_some_and(|v| v == "1")
+        {
+            return Ok(respond::error(
+                StatusCode::FORBIDDEN,
+                "spotify",
+                "Use the Spotify panel in the player.",
+            ));
+        }
+        return Ok(spotify_auth::route(&edge.spotify, &method, &path, body).await);
+    }
+    if path.starts_with("/api/discord/") {
+        return Ok(edge
+            .discord
+            .route(&method, &path, &query, &parts.headers, &body)
+            .await);
+    }
     let core = edge.core();
     if let Some(response) = edge_route(&edge, core.as_ref(), &method, &path, &body).await {
         return Ok(response);
@@ -542,12 +600,20 @@ async fn main() -> anyhow::Result<()> {
         .data_dir
         .unwrap_or_else(|| musiclib_rs::app_dirs::data_dir().join("edge"));
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    let outbox = Arc::new(Outbox::open(&dir.join("edge.db"))?);
+    let edge_db = dir.join("edge.db");
+    let outbox = Arc::new(Outbox::open(&edge_db)?);
+    let scrobbles = MusicDb::open_edge(&format!("sqlite://{}?mode=rw", edge_db.display())).await?;
     let pool_doc: Option<Value> = std::fs::read(dir.join("nrs-pool.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok());
     let edge = Arc::new(Edge {
-        writer: Arc::new(EdgeWriter::new(outbox)),
+        discord: discord::Discord::load(&dir),
+        spotify: spotify_auth::SpotifyAuth::load(dir.join("spotify.json")),
+        writer: Arc::new(EdgeWriter::new(
+            outbox,
+            lastfm::LastFm::load(dir.join("lastfm.json")),
+        )),
+        scrobbles,
         playback: PlaybackHub::load(dir.join("playback.json")),
         profiles: Arc::new(Store::new(dir.join("recommend_profiles.json"))),
         familiar: Arc::default(),
@@ -568,6 +634,17 @@ async fn main() -> anyhow::Result<()> {
     local
         .run_until(async move {
             edge.start().await?;
+            if edge.discord.available() {
+                tokio::task::spawn_local(discord::Discord::run(Arc::clone(&edge)));
+            }
+            let worker = Arc::clone(&edge);
+            tokio::task::spawn_local(async move {
+                worker
+                    .writer
+                    .lastfm
+                    .run(&worker.scrobbles, &worker.playback, Some(&worker.writer))
+                    .await;
+            });
             tokio::task::spawn_local(Arc::clone(&edge.playback).persist_loop());
             loop {
                 let (stream, _) = listener.accept().await?;

@@ -6,7 +6,7 @@
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    sync::Arc,
+    sync::RwLock,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -18,11 +18,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::{
+use super::{
     lastfm_metadata::{self, Metadata},
+    ops::EdgeWriter,
+    playback::PlaybackHub,
     respond::{self, HyperResponse},
-    state::AppState,
 };
+use crate::musicdb::{MusicDb, PlayRow};
 
 const API_URL: &str = "https://ws.audioscrobbler.com/2.0/";
 
@@ -53,6 +55,8 @@ pub struct LastFm {
     endpoint: String,
     client: reqwest::Client,
     inner: Mutex<Inner>,
+    // A play start must never wait for the HTTP worker's mutex.
+    connected: RwLock<Option<String>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -143,13 +147,60 @@ fn outcome(value: &Value) -> anyhow::Result<Outcome> {
     bail!("unrecognized Last.fm scrobble response")
 }
 
+impl Saved {
+    fn connected(&self) -> Option<String> {
+        self.session_key.as_ref().and(self.username.clone())
+    }
+}
+
+/// Changes to the edge's durable queue, committed with the playback op.
+pub(super) enum EdgeUpdate {
+    Start {
+        account: String,
+        play_id: i64,
+        payload: String,
+        threshold: f64,
+    },
+    Progress {
+        play_id: i64,
+        seconds: f64,
+    },
+}
+
 impl LastFm {
+    /// Only a fresh play on this edge can become its responsibility.
+    /// A missing catalogue match leaves the PC free to resolve it later.
+    pub(super) async fn edge_start(
+        &self,
+        db: &MusicDb,
+        row: &PlayRow,
+    ) -> anyhow::Result<Option<EdgeUpdate>> {
+        let Some(account) = self.connected.read().expect("Last.fm account").clone() else {
+            return Ok(None);
+        };
+        let Some(metadata) = lastfm_metadata::resolve(db, row.entry_id).await? else {
+            return Ok(None);
+        };
+        let Some(threshold) = metadata.threshold() else {
+            return Ok(None);
+        };
+        Ok(Some(EdgeUpdate::Start {
+            account,
+            play_id: row.id,
+            threshold,
+            payload: serde_json::to_string(&Payload {
+                metadata,
+                started_at: row.started_at,
+            })?,
+        }))
+    }
+
     pub fn load(path: PathBuf) -> Self {
         Self::with_endpoint(path, API_URL.into())
     }
 
     fn with_endpoint(path: PathBuf, endpoint: String) -> Self {
-        let saved = std::fs::read(&path)
+        let saved: Saved = std::fs::read(&path)
             .ok()
             .and_then(|bytes| {
                 serde_json::from_slice(&bytes)
@@ -164,6 +215,7 @@ impl LastFm {
                 .timeout(Duration::from_secs(15))
                 .build()
                 .expect("Last.fm HTTP client"),
+            connected: RwLock::new(saved.connected()),
             inner: Mutex::new(Inner {
                 saved,
                 ..Default::default()
@@ -184,6 +236,7 @@ impl LastFm {
         tokio::io::AsyncWriteExt::write_all(&mut file, &serde_json::to_vec_pretty(saved)?).await?;
         file.sync_all().await?;
         tokio::fs::rename(tmp, &self.path).await?;
+        *self.connected.write().expect("Last.fm account") = saved.connected();
         Ok(())
     }
 
@@ -333,7 +386,7 @@ impl LastFm {
         Ok(())
     }
 
-    async fn status(&self, db: &musiclib_rs::musicdb::MusicDb) -> anyhow::Result<Value> {
+    async fn status(&self, db: &MusicDb) -> anyhow::Result<Value> {
         let inner = self.inner.lock().await;
         let counts = db
             .scrobble_counts(inner.saved.username.as_deref().unwrap_or(""))
@@ -349,8 +402,9 @@ impl LastFm {
 
     async fn export(
         &self,
-        db: &musiclib_rs::musicdb::MusicDb,
+        db: &MusicDb,
         snapshot: &Value,
+        edge: Option<&EdgeWriter>,
     ) -> anyhow::Result<()> {
         // Also serializes account changes with sends: a queued play can never
         // be submitted with a different account's credentials.
@@ -365,7 +419,11 @@ impl LastFm {
                 snapshot["current"]["entry_id"].as_i64(),
             )
             && inner.now_playing.as_deref() != Some(key)
-            && let Some(metadata) = lastfm_metadata::resolve(db, id).await?
+            && let Some(catalog) = match edge {
+                Some(writer) => writer.current_db(),
+                None => Some(db.clone()),
+            }
+            && let Some(metadata) = lastfm_metadata::resolve(&catalog, id).await?
         {
             inner.now_playing = Some(key.into());
             // Now Playing is best effort and never queued/retried.
@@ -386,20 +444,24 @@ impl LastFm {
                 }
             }
         }
-        for play in db.unqueued_scrobbles(account, saved.since).await? {
-            let Some(metadata) = lastfm_metadata::resolve(db, play.entry_id).await? else {
-                continue;
-            };
-            if metadata.eligible(play.listened_seconds) {
-                db.queue_scrobble(
-                    account,
-                    play.id,
-                    &serde_json::to_string(&Payload {
-                        metadata,
-                        started_at: play.started_at,
-                    })?,
-                )
-                .await?;
+        // The edge queue is populated by live events only. Never scan a
+        // snapshot of PC listening history for plays to send from the VPS.
+        if edge.is_none() {
+            for play in db.unqueued_scrobbles(account, saved.since).await? {
+                let Some(metadata) = lastfm_metadata::resolve(db, play.entry_id).await? else {
+                    continue;
+                };
+                if metadata.eligible(play.listened_seconds) {
+                    db.queue_scrobble(
+                        account,
+                        play.id,
+                        &serde_json::to_string(&Payload {
+                            metadata,
+                            started_at: play.started_at,
+                        })?,
+                    )
+                    .await?;
+                }
             }
         }
         for submission in db.pending_scrobbles(account, now()).await? {
@@ -453,18 +515,20 @@ impl LastFm {
         }
         Ok(())
     }
-}
 
-pub async fn run(state: Arc<AppState>) {
-    let mut tick = tokio::time::interval(Duration::from_secs(15));
-    let mut snapshots = state.playback.subscribe();
-    loop {
-        tick.tick().await;
-        let snapshot =
-            serde_json::from_str::<Value>(&snapshots.borrow_and_update()).unwrap_or_default();
-        if let Err(error) = state.lastfm.export(&state.db, &snapshot).await {
-            tracing::warn!("Last.fm scrobbling: {error:#}");
-            state.lastfm.inner.lock().await.error = Some(error.to_string());
+    /// On the PC, the queue and catalogue share one DB. On the edge,
+    /// keep the worker and queue alive when the catalogue is replaced.
+    pub async fn run(&self, db: &MusicDb, playback: &PlaybackHub, edge: Option<&EdgeWriter>) {
+        let mut tick = tokio::time::interval(Duration::from_secs(15));
+        let mut snapshots = playback.subscribe();
+        loop {
+            tick.tick().await;
+            let snapshot =
+                serde_json::from_str::<Value>(&snapshots.borrow_and_update()).unwrap_or_default();
+            if let Err(error) = self.export(db, &snapshot, edge).await {
+                tracing::warn!("Last.fm scrobbling: {error:#}");
+                self.inner.lock().await.error = Some(error.to_string());
+            }
         }
     }
 }
@@ -473,9 +537,15 @@ pub fn handles(path: &str) -> bool {
     path.starts_with("/api/lastfm/")
 }
 
-pub async fn route(state: &AppState, method: &Method, path: &str, body: Bytes) -> HyperResponse {
+pub async fn route(
+    lastfm: &LastFm,
+    db: &MusicDb,
+    method: &Method,
+    path: &str,
+    body: Bytes,
+) -> HyperResponse {
     let result: anyhow::Result<Value> = match (method, &path["/api/lastfm/".len()..]) {
-        (&Method::GET, "status") => state.lastfm.status(&state.db).await,
+        (&Method::GET, "status") => lastfm.status(db).await,
         (&Method::PUT, "config") => {
             #[derive(Deserialize)]
             struct Config {
@@ -492,23 +562,14 @@ pub async fn route(state: &AppState, method: &Method, path: &str, body: Bytes) -
                     );
                 }
             };
-            state
-                .lastfm
+            lastfm
                 .configure(&request.api_key, &request.secret)
                 .await
                 .map(|()| json!({"ok": true}))
         }
-        (&Method::POST, "authorize") => state
-            .lastfm
-            .authorize()
-            .await
-            .map(|url| json!({"url": url})),
-        (&Method::POST, "connect") => state.lastfm.connect().await.map(|()| json!({"ok": true})),
-        (&Method::DELETE, "session") => state
-            .lastfm
-            .disconnect()
-            .await
-            .map(|()| json!({"ok": true})),
+        (&Method::POST, "authorize") => lastfm.authorize().await.map(|url| json!({"url": url})),
+        (&Method::POST, "connect") => lastfm.connect().await.map(|()| json!({"ok": true})),
+        (&Method::DELETE, "session") => lastfm.disconnect().await.map(|()| json!({"ok": true})),
         (_, "status" | "config" | "authorize" | "connect" | "session") => {
             return respond::method_not_allowed();
         }
@@ -528,10 +589,11 @@ pub async fn route(state: &AppState, method: &Method, path: &str, body: Bytes) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use musiclib_rs::{
+    use crate::{
         musicdb::MusicDb,
         providers::types::{Alias, Contribution, EntrySpecificData, EntryType},
     };
+    use std::sync::Arc;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -642,30 +704,7 @@ mod tests {
         id
     }
 
-    #[tokio::test]
-    async fn authenticates_scrobbles_only_eligible_new_plays_and_keeps_secrets_on_server() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = MusicDb::new("sqlite::memory:").await.unwrap();
-        let (endpoint, seen) = fake_lastfm(vec![
-            (200, json!({"token":"request-token"})),
-            (
-                200,
-                json!({"session":{"name":"Alice", "key":"session-key"}}),
-            ),
-            (200, json!({"nowplaying":{"ignoredMessage":{"code":"0"}}})),
-            (200, accepted()),
-        ])
-        .await;
-        let path = dir.path().join("lastfm.json");
-        let auth = LastFm::with_endpoint(path.clone(), endpoint.clone());
-        auth.configure("api-key", "shared-secret").await.unwrap();
-        assert!(
-            auth.authorize()
-                .await
-                .unwrap()
-                .contains("token=request-token")
-        );
-        auth.connect().await.unwrap();
+    async fn catalog_track(db: &MusicDb) -> i64 {
         let entry = db.insert_entry(Some(EntryType::Track)).await.unwrap();
         db.upsert_pair(
             "musicbrainz",
@@ -744,6 +783,170 @@ mod tests {
         )
         .await
         .unwrap();
+        entry
+    }
+
+    #[tokio::test]
+    async fn edge_owns_live_plays_across_sync_restart_and_id_remap() {
+        use crate::player::{
+            Core,
+            ops::{self, EntryRef, Mode, Op, Outcome as Applied, Writer},
+            outbox::Outbox,
+            recommend_profiles::Store,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("edge.db");
+        let auth_path = dir.path().join("lastfm.json");
+        let (endpoint, seen) =
+            fake_lastfm(vec![(200, json!({"nowplaying":{}})), (200, accepted())]).await;
+        let outbox = Arc::new(Outbox::open(&path).unwrap());
+        let queue = MusicDb::open_edge(&format!("sqlite://{}?mode=rw", path.display()))
+            .await
+            .unwrap();
+        let auth = logged_in(auth_path.clone(), endpoint.clone()).await;
+        let writer = Arc::new(EdgeWriter::new(outbox.clone(), auth));
+        let core = |db, writer| {
+            Arc::new(Core::new(
+                db,
+                PlaybackHub::load(dir.path().join("playback.json")),
+                Arc::new(Store::new(dir.path().join("profiles.json"))),
+                writer,
+            ))
+        };
+        let edge = core(
+            MusicDb::new("sqlite::memory:").await.unwrap(),
+            Writer::Edge(writer.clone()),
+        );
+        writer.set_current(&edge);
+        let entry = catalog_track(&edge.db).await;
+        // A fully eligible PC play in a snapshot must never reach the live queue.
+        let imported = edge.db.start_play(entry, now()).await.unwrap();
+        edge.db.set_play_listened(imported, 180.0).await.unwrap();
+        let start = |key: &str| Op::PlayStart {
+            play_id: None,
+            entry: EntryRef {
+                id: entry,
+                pair: None,
+            },
+            started_at: now(),
+            session_key: Some(key.into()),
+        };
+        let Applied::Play { row, .. } = edge.submit(start("session")).await.unwrap() else {
+            panic!("expected edge play")
+        };
+        edge.submit(start("session")).await.unwrap();
+        let progress = |play_id, reporter: &str, seconds| Op::PlayProgress {
+            play_id,
+            reporter: Some(reporter.into()),
+            listened_seconds: seconds,
+        };
+        edge.submit(progress(row.id, "a", 89.0)).await.unwrap();
+        let snapshot = json!({"playing":true, "play_key":"session", "current":{"entry_id":entry}});
+        writer
+            .lastfm
+            .export(&queue, &snapshot, Some(&writer))
+            .await
+            .unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let pc = core(
+            MusicDb::new("sqlite::memory:").await.unwrap(),
+            Writer::Direct,
+        );
+        assert_eq!(catalog_track(&pc.db).await, entry);
+        let ops = outbox.after(0).unwrap();
+        assert_eq!(ops.len(), 3);
+        assert!(matches!(ops[1].op, Op::LastfmClaim { .. }));
+        for r in &ops {
+            ops::apply(&pc, &r.op, Mode::FromEdge).await.unwrap();
+        }
+        outbox.drop_through(ops.last().unwrap().seq).unwrap();
+        let local = pc.db.edge_mapped_id("play", row.id).await.unwrap().unwrap();
+        // Now serve the PC's remapped rows, including a late progress report.
+        let next = core(pc.db.clone(), Writer::Edge(writer.clone()));
+        writer.set_current(&next);
+        next.submit(progress(local, "b", 1.0)).await.unwrap();
+        next.submit(progress(row.id, "a", 95.0)).await.unwrap();
+        assert!(
+            pc.db
+                .unqueued_scrobbles("alice", 0)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(pc.db.unqueued_scrobbles("bob", 0).await.unwrap().len(), 1);
+        assert_eq!(
+            queue.pending_scrobbles("alice", now()).await.unwrap().len(),
+            1
+        );
+        drop(next);
+        drop(edge);
+        drop(writer);
+        drop(queue);
+        drop(outbox);
+
+        let outbox = Arc::new(Outbox::open(&path).unwrap());
+        let queue = MusicDb::open_edge(&format!("sqlite://{}?mode=rw", path.display()))
+            .await
+            .unwrap();
+        let auth = LastFm::with_endpoint(auth_path, endpoint);
+        let writer = Arc::new(EdgeWriter::new(outbox.clone(), auth));
+        let edge = core(pc.db.clone(), Writer::Edge(writer.clone()));
+        writer.set_current(&edge);
+        writer
+            .lastfm
+            .export(&queue, &json!({}), Some(&writer))
+            .await
+            .unwrap();
+        edge.submit(progress(local, "b", 100.0)).await.unwrap();
+        writer
+            .lastfm
+            .export(&queue, &json!({}), Some(&writer))
+            .await
+            .unwrap();
+        let requests = seen.lock().unwrap().clone();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].1["method"], "track.updateNowPlaying");
+        assert_eq!(requests[1].1["method"], "track.scrobble");
+        assert_eq!(requests[1].1["timestamp"], row.started_at.to_string());
+        assert_eq!(
+            writer.lastfm.status(&queue).await.unwrap()["counts"]["accepted"],
+            1
+        );
+        writer.lastfm.disconnect().await.unwrap();
+        let previous = outbox.pending().unwrap();
+        edge.submit(start("new-session")).await.unwrap();
+        assert_eq!(
+            outbox.pending().unwrap(),
+            previous + 1,
+            "no claim while disconnected"
+        );
+    }
+
+    #[tokio::test]
+    async fn authenticates_scrobbles_only_eligible_new_plays_and_keeps_secrets_on_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let (endpoint, seen) = fake_lastfm(vec![
+            (200, json!({"token":"request-token"})),
+            (
+                200,
+                json!({"session":{"name":"Alice", "key":"session-key"}}),
+            ),
+            (200, json!({"nowplaying":{"ignoredMessage":{"code":"0"}}})),
+            (200, accepted()),
+        ])
+        .await;
+        let path = dir.path().join("lastfm.json");
+        let auth = LastFm::with_endpoint(path.clone(), endpoint.clone());
+        auth.configure("api-key", "shared-secret").await.unwrap();
+        assert!(
+            auth.authorize()
+                .await
+                .unwrap()
+                .contains("token=request-token")
+        );
+        auth.connect().await.unwrap();
+        let entry = catalog_track(&db).await;
         let old = db.start_play(entry, now() - 60).await.unwrap();
         db.set_play_listened(old, 180.0).await.unwrap();
         let skipped = db.start_play(entry, now()).await.unwrap();
@@ -751,9 +954,9 @@ mod tests {
         let play = db.start_play(entry, now()).await.unwrap();
         db.set_play_listened(play, 90.0).await.unwrap();
         let snapshot = json!({"playing":true, "play_key":"play", "current":{"entry_id":entry}});
-        auth.export(&db, &snapshot).await.unwrap();
+        auth.export(&db, &snapshot, None).await.unwrap();
         db.set_play_listened(play, 180.0).await.unwrap();
-        auth.export(&db, &snapshot).await.unwrap();
+        auth.export(&db, &snapshot, None).await.unwrap();
         assert_eq!(seen.lock().unwrap().len(), 4);
         let requests = seen.lock().unwrap().clone();
         assert_eq!(requests[0].0, "GET");
@@ -808,8 +1011,8 @@ mod tests {
         let auth = logged_in(path.clone(), endpoint.clone()).await;
         let first = queued(&db, now() - 120).await;
         let second = queued(&db, now()).await;
-        auth.export(&db, &json!({})).await.unwrap();
-        auth.export(&db, &json!({})).await.unwrap();
+        auth.export(&db, &json!({}), None).await.unwrap();
+        auth.export(&db, &json!({}), None).await.unwrap();
         assert_eq!(
             seen.lock().unwrap().len(),
             1,
@@ -820,7 +1023,7 @@ mod tests {
             .unwrap();
         drop(auth);
         let restored = LastFm::with_endpoint(path, endpoint);
-        restored.export(&db, &json!({})).await.unwrap();
+        restored.export(&db, &json!({}), None).await.unwrap();
         let requests = seen.lock().unwrap().clone();
         assert_eq!(requests.len(), 3);
         assert_eq!(
@@ -850,9 +1053,9 @@ mod tests {
         let path = dir.path().join("lastfm.json");
         let auth = logged_in(path.clone(), endpoint).await;
         let play = queued(&db, now()).await;
-        auth.export(&db, &json!({})).await.unwrap();
+        auth.export(&db, &json!({}), None).await.unwrap();
         assert_eq!(auth.status(&db).await.unwrap()["connected"], false);
-        auth.export(&db, &json!({})).await.unwrap();
+        auth.export(&db, &json!({}), None).await.unwrap();
         assert_eq!(seen.lock().unwrap().len(), 1);
         assert_eq!(db.scrobble_counts("alice").await.unwrap()["pending"], 1);
         let (endpoint, _) = fake_lastfm(vec![(200, json!({"scrobbles":{"scrobble":{"ignoredMessage":{"code":"1", "#text":"artist filtered"}}}}))]).await;
@@ -860,7 +1063,7 @@ mod tests {
         db.finish_scrobble("alice", play, "pending", None, 0)
             .await
             .unwrap();
-        reconnected.export(&db, &json!({})).await.unwrap();
+        reconnected.export(&db, &json!({}), None).await.unwrap();
         assert_eq!(db.scrobble_counts("alice").await.unwrap()["ignored"], 1);
     }
 

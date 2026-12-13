@@ -20,7 +20,10 @@ use anyhow::Context as _;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{musicdb::EDGE_ID_BASE, player::ops::Op};
+use crate::{
+    musicdb::EDGE_ID_BASE,
+    player::{lastfm::EdgeUpdate, ops::Op},
+};
 
 /// One recorded op.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -58,6 +61,16 @@ impl Outbox {
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = FULL;
              CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS scrobble_submission (
+                 account TEXT NOT NULL, play_id INTEGER NOT NULL, payload TEXT NOT NULL,
+                 status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+                 next_attempt_at INTEGER NOT NULL DEFAULT 0, last_error TEXT,
+                 threshold REAL NOT NULL, PRIMARY KEY(account, play_id)
+             );
+             CREATE INDEX IF NOT EXISTS scrobble_listening
+                 ON scrobble_submission(play_id) WHERE status='listening';
+             CREATE INDEX IF NOT EXISTS scrobble_due
+                 ON scrobble_submission(account, status, play_id);
              CREATE TABLE IF NOT EXISTS outbox (
                  seq INTEGER PRIMARY KEY AUTOINCREMENT,
                  uuid TEXT NOT NULL UNIQUE,
@@ -123,6 +136,14 @@ impl Outbox {
     /// Records `op` after every op so far. A pending op it supersedes
     /// (`Op::supersedes`) is dropped.
     pub fn append(&self, op: &Op) -> anyhow::Result<OpRecord> {
+        self.append_with_lastfm(op, None)
+    }
+
+    pub(super) fn append_with_lastfm(
+        &self,
+        op: &Op,
+        update: Option<EdgeUpdate>,
+    ) -> anyhow::Result<OpRecord> {
         let mut conn = self.conn.lock().expect("outbox lock");
         let tx = conn.transaction()?;
         if matches!(op, Op::PlayProgress { .. }) {
@@ -151,6 +172,35 @@ impl Outbox {
             params![uuid, at, serde_json::to_string(op)?],
         )?;
         let seq = tx.last_insert_rowid();
+        // Publish the claim and locally frozen payload together. A sync
+        // can never observe a play with progress but no ownership marker.
+        match update {
+            Some(EdgeUpdate::Start {
+                account,
+                play_id,
+                payload,
+                threshold,
+            }) => {
+                tx.execute(
+                    "INSERT INTO scrobble_submission(account,play_id,payload,status,threshold)
+                     VALUES (?1,?2,?3,'listening',?4)",
+                    params![account, play_id, payload, threshold],
+                )?;
+                let claim = Op::LastfmClaim { account, play_id };
+                tx.execute(
+                    "INSERT INTO outbox (uuid, at, op) VALUES (?1, ?2, ?3)",
+                    params![random_id(), at, serde_json::to_string(&claim)?],
+                )?;
+            }
+            Some(EdgeUpdate::Progress { play_id, seconds }) => {
+                tx.execute(
+                    "UPDATE scrobble_submission SET status='pending'
+                     WHERE play_id=?1 AND status='listening' AND threshold<=?2",
+                    params![play_id, seconds],
+                )?;
+            }
+            None => {}
+        }
         tx.commit()?;
         Ok(OpRecord {
             seq,

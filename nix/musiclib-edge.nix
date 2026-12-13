@@ -1,5 +1,5 @@
 # The always-on player server for a VPS (docs/plan-edge-server.md): only the
-# `edge` binary, without the desktop features (MPRIS, Discord presence) or
+# `edge` binary, without the desktop features (MPRIS, Discord IPC) or
 # libffi that the full server builds with.
 {
   lib,

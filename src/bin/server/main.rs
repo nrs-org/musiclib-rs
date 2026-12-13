@@ -39,9 +39,7 @@ mod jobs;
 #[cfg(feature = "player")]
 mod jobs_api;
 #[cfg(feature = "player")]
-mod lastfm;
-#[cfg(feature = "player")]
-mod lastfm_metadata;
+use musiclib_rs::player::lastfm;
 mod local_reload;
 #[cfg(feature = "media_controls")]
 mod media_controls;
@@ -57,7 +55,7 @@ mod radio;
 #[cfg(feature = "player")]
 mod roots;
 #[cfg(feature = "player")]
-mod spotify_auth;
+use musiclib_rs::player::spotify_auth;
 #[cfg(feature = "player")]
 mod spotify_radio;
 mod state;
@@ -197,11 +195,11 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
     }
     #[cfg(feature = "player")]
     if lastfm::handles(&path) {
-        return Ok(lastfm::route(&state, &method, &path, body).await);
+        return Ok(lastfm::route(&state.lastfm, &state.db, &method, &path, body).await);
     }
     #[cfg(feature = "player")]
     if spotify_auth::handles(&path) {
-        return Ok(spotify_auth::route(&state, &method, &path, body).await);
+        return Ok(spotify_auth::route(&state.spotify, &method, &path, body).await);
     }
     #[cfg(feature = "player")]
     if spotify_radio::handles(&path) {
@@ -461,7 +459,12 @@ async fn main() -> anyhow::Result<()> {
         local.spawn_local(local_reload::run(state.db.clone(), base_dir));
     }
     #[cfg(feature = "player")]
-    local.spawn_local(lastfm::run(Arc::clone(&state)));
+    {
+        let state = Arc::clone(&state);
+        local.spawn_local(async move {
+            state.lastfm.run(&state.db, &state.playback, None).await;
+        });
+    }
     #[cfg(feature = "player")]
     local.spawn_local(Arc::clone(&state.playback).persist_loop());
     #[cfg(feature = "player")]

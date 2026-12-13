@@ -10,6 +10,29 @@ Scrobbling starts with plays begun after the account is first connected;
 existing history is not automatically uploaded. Disconnecting stops submissions.
 Reconnecting the same account resumes its pending submissions.
 
+## Always-on player
+
+Upgrade the PC server before connecting Last.fm on the edge. Open
+**Settings → Last.fm** on the private edge player and authorize it
+separately. Each server keeps its own `lastfm.json`. The snapshot and sync
+never contain the API secret or session key. Anyone with access to the
+player can manage this connection, so keep the player private.
+
+While connected, the edge sends Now Playing and takes responsibility for
+each new play with usable metadata and duration. In one transaction it
+records the start, a `LastfmClaim` for that account and edge play ID, and
+the frozen submission in `edge.db`. Cumulative listening time moves a play
+from listening to pending at the threshold. The queue survives restarts
+and library swaps. Reconnecting the same account resumes its retries.
+
+On sync the PC records the claim before applying progress. It still keeps
+the listening history and skips submission for that account, even if the
+edge is retrying or the PC has assigned the play a new ID. An older PC
+cannot decode a batch containing claims. Upgrade it and rerun sync.
+Plays started while the edge is disconnected or lacks catalogue metadata
+remain eligible for the PC's normal scrobbler. The edge never resubmits
+history imported from the PC.
+
 ## Eligibility and metadata
 
 The track must be longer than 30 seconds, and listening must reach half its
@@ -72,6 +95,6 @@ References: [scrobbling rules and error handling](https://www.last.fm/api/scrobb
 
 ## Development checks
 
-Run `cargo test --bin server`, `cargo test --lib musicdb::`, and
+Run `cargo test --lib lastfm`, `cargo test --lib musicdb::`, and
 `node scripts/test-play-log.mjs`. Last.fm HTTP integration tests use a local
 mock endpoint and never submit plays to a real account.

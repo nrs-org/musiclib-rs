@@ -2096,7 +2096,7 @@ async fn set_relation_enabled_on<C: ConnectionTrait>(
 pub const POOL_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl MusicDb {
-    pub async fn new(db_url: &str) -> Result<Self, Error> {
+    async fn connect(db_url: &str, max_connections: u32) -> Result<DatabaseConnection, Error> {
         // A `:memory:` database is private per connection, so it must use a
         // single pooled connection or every cursor sees an empty DB.
         let is_memory = db_url.contains(":memory:") || db_url.contains("mode=memory");
@@ -2113,7 +2113,7 @@ impl MusicDb {
             // lesson for its own SQLite pool (`max_connections(32)`, same
             // comment there); apply the same sizing here so a large ingest's
             // dedup pass doesn't starve other pool waiters into a timeout.
-            opts.max_connections(32)
+            opts.max_connections(max_connections)
                 .acquire_timeout(std::time::Duration::from_secs(60))
                 // Each pooled connection keeps a worker thread, a page cache
                 // and prepared statements. An import opens all 32; close
@@ -2144,7 +2144,20 @@ impl MusicDb {
                 .synchronous(SqliteSynchronous::Normal)
                 .busy_timeout(std::time::Duration::from_secs(60))
         });
-        let db = Database::connect(opts).await?;
+        Ok(Database::connect(opts).await?)
+    }
+
+    /// Open a published player database. Its catalogue is projected on the PC.
+    /// Schema sync and ingest migrations would try to turn views into tables.
+    pub async fn open_edge(db_url: &str) -> Result<Self, Error> {
+        Ok(Self {
+            db: Self::connect(db_url, 4).await?,
+            write_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+        })
+    }
+
+    pub async fn new(db_url: &str) -> Result<Self, Error> {
+        let db = Self::connect(db_url, 32).await?;
         db.get_schema_registry("musiclib_rs::musicdb::*")
             .sync(&db)
             .await?;

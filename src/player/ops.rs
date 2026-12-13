@@ -20,7 +20,13 @@ use serde_json::{Value, json};
 
 use crate::{
     musicdb::{EDGE_ID_BASE, Error as DbError, NewPlaylistItem, PlayRow},
-    player::{Core, entries::component_members, outbox::Outbox, preferences::MAX_WEIGHT},
+    player::{
+        Core,
+        entries::component_members,
+        lastfm::{EdgeUpdate, LastFm},
+        outbox::Outbox,
+        preferences::MAX_WEIGHT,
+    },
     providers::types::Privacy,
 };
 
@@ -56,6 +62,13 @@ pub enum Op {
         started_at: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_key: Option<String>,
+    },
+    /// Paired with a new play before any progress can be recorded. A
+    /// separate variant makes older PCs reject the batch instead of silently
+    /// ignoring a field and double-scrobbling.
+    LastfmClaim {
+        play_id: i64,
+        account: String,
     },
     PlayProgress {
         play_id: i64,
@@ -223,13 +236,23 @@ pub enum Writer {
 /// request started on.
 pub struct EdgeWriter {
     pub outbox: Arc<Outbox>,
+    pub lastfm: LastFm,
     current: RwLock<Weak<Core>>,
 }
 
 impl EdgeWriter {
-    pub fn new(outbox: Arc<Outbox>) -> Self {
+    pub(super) fn current_db(&self) -> Option<crate::musicdb::MusicDb> {
+        self.current
+            .read()
+            .expect("edge writer lock")
+            .upgrade()
+            .map(|core| core.db.clone())
+    }
+
+    pub fn new(outbox: Arc<Outbox>, lastfm: LastFm) -> Self {
         Self {
             outbox,
+            lastfm,
             current: RwLock::new(Weak::new()),
         }
     }
@@ -257,9 +280,30 @@ impl Core {
                     .map_err(|e| OpError::Internal(format!("{e:#}")))?;
                 let outcome = apply(target, &op, Mode::EdgeLive).await?;
                 if outcome.changed() {
-                    outbox
-                        .append(&op)
-                        .map_err(|e| OpError::Internal(format!("{e:#}")))?;
+                    let update = match (&op, &outcome) {
+                        (Op::PlayStart { .. }, Outcome::Play { row, .. }) => {
+                            // Keep ordinary listening and PC fallback available
+                            // even when catalogue metadata is unreadable.
+                            writer
+                                .lastfm
+                                .edge_start(&target.db, row)
+                                .await
+                                .unwrap_or_else(|e| {
+                                    tracing::warn!("Last.fm metadata lookup failed: {e:#}");
+                                    None
+                                })
+                        }
+                        (Op::PlayProgress { play_id, .. }, Outcome::Done) => {
+                            let id = resolve_id(target, "play", *play_id, Mode::EdgeLive).await?;
+                            target
+                                .db
+                                .edge_play_progress(id)
+                                .await?
+                                .map(|(play_id, seconds)| EdgeUpdate::Progress { play_id, seconds })
+                        }
+                        _ => None,
+                    };
+                    outbox.append_with_lastfm(&op, update)?;
                 }
                 Ok(outcome)
             }
@@ -415,6 +459,16 @@ pub async fn apply(core: &Core, op: &Op, mode: Mode) -> Result<Outcome, OpError>
                 row,
                 created: created_now,
             })
+        }
+        Op::LastfmClaim { play_id, account } => {
+            if mode == Mode::FromEdge {
+                if *play_id < EDGE_ID_BASE || account.is_empty() {
+                    return Err(OpError::Invalid("invalid edge Last.fm claim".into()));
+                }
+                let id = resolve_id(core, "play", *play_id, mode).await?;
+                db.mark_edge_scrobble(account, id).await?;
+            }
+            Ok(Outcome::Done)
         }
         Op::PlayProgress {
             play_id,

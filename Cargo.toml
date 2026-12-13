@@ -131,7 +131,7 @@ indicatif = "0.17"
 bzip2 = "0.5"
 flate2 = "1.1.9"
 tar = "0.4"
-rusqlite = { version = "0.32", features = ["bundled", "uuid"] }
+rusqlite = { version = "0.32", features = ["bundled", "uuid", "backup"] }
 uuid = "1"
 directories = "6.0.0"
 rhai = { version = "=1.25.1", features = ["sync"] }

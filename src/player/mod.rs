@@ -11,6 +11,8 @@
 pub mod cover;
 pub mod discography;
 pub mod entries;
+pub mod lastfm;
+mod lastfm_metadata;
 pub mod library;
 pub mod ops;
 pub mod outbox;
@@ -19,9 +21,11 @@ pub mod playlists;
 pub mod plays;
 pub mod pool;
 pub mod preferences;
+pub mod presence;
 pub mod privacy;
 pub mod recommend_profiles;
 pub mod respond;
+pub mod spotify_auth;
 pub mod youtube;
 
 use std::{

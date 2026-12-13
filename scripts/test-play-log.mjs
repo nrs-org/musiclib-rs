@@ -61,12 +61,21 @@ test("a resumed play reports only the new reporter's listening time", async () =
   await Promise.resolve();
   p.tick(0, 30);
   p.tick(30, 60);
-  assert.equal(p.reports[1].url, "/api/plays/7");
-  assert.equal(p.reports[1].listened_seconds, 30);
-  assert.notEqual(p.reports[1].reporter, reporter);
+  // Remounting flushes the first reporter before the new one starts.
+  assert.equal(p.reports.length, 3);
+  const [, final, resumed] = p.reports;
+  assert.equal(final.final, true);
+  assert.equal(final.reporter, reporter);
+  assert.equal(final.listened_seconds, 30);
+  assert.equal(resumed.url, "/api/plays/7");
+  assert.equal(resumed.listened_seconds, 30);
+  assert.notEqual(resumed.reporter, reporter);
   p.tick(5, 65);
-  p.events.pagehide();
-  assert.equal(JSON.parse(await p.beacons[0].body.text()).listened_seconds, 35);
+  p.events.pagehide({ persisted: false });
+  const beacon = JSON.parse(await p.beacons[0].body.text());
+  assert.equal(beacon.listened_seconds, 35);
+  assert.equal(beacon.reporter, resumed.reporter);
+  assert.equal(beacon.final, true);
 });
 
 test("a delayed start response flushes the old track after a track change", async () => {

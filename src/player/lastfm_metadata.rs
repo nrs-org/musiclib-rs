@@ -3,7 +3,7 @@
 //! A recording MBID can supplement these from the same identity; edition-group
 //! relatives (covers, live takes, instrumentals) are excluded.
 
-use musiclib_rs::{
+use crate::{
     musicdb::{AliasRow, MusicDb},
     providers::backends::musicbrainz::canonicalize::match_recording_url,
 };
@@ -23,11 +23,13 @@ pub struct Metadata {
 }
 
 impl Metadata {
+    pub fn threshold(&self) -> Option<f64> {
+        (self.duration_seconds.is_finite() && self.duration_seconds > 30.0)
+            .then(|| (self.duration_seconds / 2.0).min(240.0))
+    }
+
     pub fn eligible(&self, listened: f64) -> bool {
-        self.duration_seconds.is_finite()
-            && self.duration_seconds > 30.0
-            && listened.is_finite()
-            && listened >= (self.duration_seconds / 2.0).min(240.0)
+        listened.is_finite() && self.threshold().is_some_and(|limit| listened >= limit)
     }
 }
 
@@ -41,7 +43,7 @@ fn name(aliases: &[AliasRow], source: &str, identifier: &str) -> Option<String> 
 }
 
 pub async fn resolve(db: &MusicDb, entry_id: i64) -> anyhow::Result<Option<Metadata>> {
-    let members = crate::entries::component_members(db, entry_id).await?;
+    let members = super::entries::component_members(db, entry_id).await?;
     let mut sources = db.source_rows_by_entry_ids(&members).await?;
     sources.retain(|s| matches!(s.source.as_str(), "spotify" | "musicbrainz"));
     sources.sort_by(|a, b| {
@@ -153,7 +155,7 @@ pub async fn resolve(db: &MusicDb, entry_id: i64) -> anyhow::Result<Option<Metad
 #[cfg(test)]
 mod tests {
     use super::*;
-    use musiclib_rs::providers::types::{Alias, Contribution, EntrySpecificData, EntryType};
+    use crate::providers::types::{Alias, Contribution, EntrySpecificData, EntryType};
 
     const RECORDING: &str =
         "https://musicbrainz.org/recording/1c75e623-32dc-4e2d-82d2-72d966cbe82b";
