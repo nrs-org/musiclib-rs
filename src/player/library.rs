@@ -58,13 +58,7 @@ pub async fn route(
             .and_then(|rest| rest.strip_suffix(suffix))
     };
     let response = match path {
-        D3_PATH if get => hyper::Response::builder()
-            .status(StatusCode::OK)
-            .header("Content-Type", "text/javascript; charset=utf-8")
-            // The version is in the path.
-            .header("Cache-Control", "public, max-age=31536000, immutable")
-            .body(respond::full(Bytes::from_static(D3_JS)))
-            .expect("response builder"),
+        p if get && p.starts_with("/assets/") => frontend_asset(&p["/assets/".len()..]),
         "/" | "/graph" | "/player" | "/import" | "/jobs" | "/settings" | "/playlists" => {
             if get {
                 frontend()
@@ -145,40 +139,84 @@ pub async fn route(
     Some(response)
 }
 
-/// d3, served from here rather than a CDN: the page's script stops at its
-/// first use when the CDN can't be reached (a resolver that won't resolve
-/// it, say), and everything after that point never runs.
-const D3_PATH: &str = "/assets/d3-7.9.0.min.js";
-const D3_JS: &[u8] = include_bytes!("../bin/server/frontend/vendor/d3-7.9.0.min.js");
+/// The player's files (`frontend/index.html`, `js/`, `css/`, `fonts/`,
+/// `vendor/`), embedded at compile time. d3 lives in `vendor/` and is
+/// served from here rather than a CDN: the page's script stops at its first
+/// use when the CDN can't be reached (a resolver that won't resolve it, say),
+/// and everything after that point never runs.
+static FRONTEND: include_dir::Dir<'_> =
+    include_dir::include_dir!("$CARGO_MANIFEST_DIR/src/bin/server/frontend");
 
-const FRONTEND_INDEX: &str = include_str!("../bin/server/frontend/index.html");
+const FRONTEND_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/bin/server/frontend");
 
 /// Debug builds, and release builds started with `MUSICLIB_LIVE_FRONTEND` set,
-/// re-read `frontend/index.html` from the source tree on every request, so a
+/// re-read the frontend files from the source tree on every request, so a
 /// frontend edit only needs a browser refresh, not a rebuild. Other builds
 /// (and any binary moved away from its checkout) serve the copy embedded at
 /// compile time.
-pub fn frontend() -> HyperResponse {
+fn live_frontend() -> bool {
     static LIVE: OnceLock<bool> = OnceLock::new();
-    let live = *LIVE.get_or_init(|| {
+    *LIVE.get_or_init(|| {
         cfg!(debug_assertions) || std::env::var_os("MUSICLIB_LIVE_FRONTEND").is_some()
-    });
-    let body = if live {
-        std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/bin/server/frontend/index.html"
-        ))
-        .map(Bytes::from)
-        .unwrap_or_else(|_| Bytes::from_static(FRONTEND_INDEX.as_bytes()))
-    } else {
-        Bytes::from_static(FRONTEND_INDEX.as_bytes())
-    };
-    hyper::Response::builder()
-        .status(StatusCode::OK)
-        .header("Content-Type", "text/html; charset=utf-8")
-        .header("Cache-Control", "no-cache")
-        .body(respond::full(body))
-        .expect("response builder")
+    })
+}
+
+fn content_type(path: &str) -> &'static str {
+    match path.rsplit('.').next() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("woff2") => "font/woff2",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("json") => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+/// One frontend file by its path under `frontend/`, or `None`.
+fn frontend_file(rel: &str) -> Option<Bytes> {
+    // Only plain relative paths: no `..`, no absolute or hidden segments.
+    if rel.is_empty()
+        || rel
+            .split('/')
+            .any(|s| s.is_empty() || s == ".." || s.starts_with('.'))
+    {
+        return None;
+    }
+    if live_frontend() {
+        if let Ok(bytes) = std::fs::read(std::path::Path::new(FRONTEND_DIR).join(rel)) {
+            return Some(Bytes::from(bytes));
+        }
+    }
+    FRONTEND
+        .get_file(rel)
+        .map(|f| Bytes::from_static(f.contents()))
+}
+
+/// `GET /assets/<path>`: a file under `frontend/`.
+pub fn frontend_asset(rel: &str) -> HyperResponse {
+    match frontend_file(rel) {
+        Some(body) => hyper::Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", content_type(rel))
+            // Vendored files carry their version in the path.
+            .header(
+                "Cache-Control",
+                if rel.starts_with("vendor/") {
+                    "public, max-age=31536000, immutable"
+                } else {
+                    "no-cache"
+                },
+            )
+            .body(respond::full(body))
+            .expect("response builder"),
+        None => respond::not_found(),
+    }
+}
+
+pub fn frontend() -> HyperResponse {
+    frontend_asset("index.html")
 }
 
 /// `(embed_url, capabilities)` for a source this player can actually mount an

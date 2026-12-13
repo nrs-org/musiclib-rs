@@ -1,0 +1,442 @@
+// @ts-check
+import { S } from "./state.js";
+import { api } from "./api.js";
+import { PLATFORM_COLOR, providerLabel } from "./consts.js";
+import { svgIcon } from "./icons.js";
+import { getProviderPreference, getSmartTransitions, setProviderPreference, setSmartTransitions } from "./prefs.js";
+import { Recommend } from "./recommend.js";
+import { Server } from "./server.js";
+import { el } from "./util.js";
+
+// ---------- settings mode: playback source preference ----------
+//
+// Which provider the player should prefer when a track is playable from more than one (see
+// `sortByProviderPreference`, used by `Player.mountEngine`). A plain ordered
+// list rather than a single "preferred provider" dropdown so it keeps
+// making sense as more providers gain direct playback support — reordering
+// is what "prefer Spotify over YouTube, but fall back to YouTube" means
+// once there are more than two choices to fall back through.
+export function discordSettings() {
+  const box = el("div", { className: "settings-section discord-settings", hidden: true });
+  const content = el("div");
+  const message = el("p", { className: "sub", role: "status", "aria-live": "polite" });
+  box.append(
+    el("h2", { text: "Discord Rich Presence" }),
+    el("p", { className: "sub", text: "Share the edge player’s current song, artist, artwork and source on your Discord profile. Pausing clears the activity. YouTube videos must be marked public." }),
+    content, message
+  );
+  async function act(method, path, data) {
+    content.querySelectorAll("button").forEach((b) => b.disabled = true);
+    try {
+      const response = await fetch(`/api/discord/${path}`, {
+        method, headers: { "Content-Type": "application/json", "X-Musiclib-Discord": "1" },
+        body: data && JSON.stringify(data),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || response.statusText);
+      if (result.url) location.assign(result.url);
+      else await refresh();
+    } catch (e) {
+      message.textContent = e.message;
+    } finally {
+      content.querySelectorAll("button").forEach((b) => b.disabled = false);
+    }
+  }
+  async function refresh() {
+    const status = await api("/api/discord/status");
+    box.hidden = !status.available;
+    message.textContent = status.error || "";
+    content.replaceChildren();
+    if (status.connected) {
+      content.append(
+        el("p", { text: status.sharing ? "Connected · Sharing now" : "Connected · No activity shared" }),
+        el("button", { className: "ghost-btn", text: "Refresh status", onclick: () => refresh().catch((e) => message.textContent = e.message) }),
+        el("button", { className: "ghost-btn", text: "Disconnect", onclick: () => act("DELETE", "session") })
+      );
+      return;
+    }
+    const input = el("input", { type: "text", inputmode: "numeric", required: true, pattern: "[0-9]+", autocomplete: "off" });
+    content.append(
+      el("p", { className: "sub" }, [
+        document.createTextNode("In your "),
+        el("a", { href: "https://discord.com/developers/applications", text: "Discord app", target: "_blank", rel: "noopener noreferrer" }),
+        document.createTextNode(" under OAuth2, enable Public Client and add this redirect URL."),
+      ]),
+      el("code", { text: location.origin + "/api/discord/callback" }),
+      el("form", { onsubmit: (event) => {
+        event.preventDefault();
+        act("POST", "authorize", { client_id: input.value.trim() });
+      } }, [
+        el("label", {}, [document.createTextNode("Discord application ID"), input]),
+        el("button", { type: "submit", className: "ghost-btn", text: "Connect Discord" }),
+      ])
+    );
+  }
+  Server.ready.then(() => {
+    if (Server.hasDiscord()) {
+      box.hidden = false;
+      refresh().catch((e) => message.textContent = e.message);
+    }
+  });
+  return box;
+}
+
+export const LastFmSettings = (() => {
+  async function send(method, path, payload) {
+    const response = await fetch(`/api/lastfm/${path}`, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+    });
+    const value = await response.json();
+    if (!response.ok) throw new Error(value.message || response.statusText);
+    return value;
+  }
+
+  function section() {
+    const box = el("div", { className: "settings-section lastfm-settings" }, [
+      el("h2", { text: "Last.fm" }),
+      el("p", { className: "sub", text: "Scrobble after half a track or four minutes of listening. Spotify metadata is preferred, with MusicBrainz as a fallback." }),
+    ]);
+    const content = el("div");
+    const message = el("p", { className: "sub", role: "status", "aria-live": "polite" });
+    box.append(content, message);
+    let busy = false;
+    async function act(action) {
+      if (busy) return;
+      busy = true;
+      content.querySelectorAll("button").forEach((button) => button.disabled = true);
+      message.textContent = "";
+      try { await action(); await refresh(); }
+      catch (error) { message.textContent = error.message; }
+      finally {
+        busy = false;
+        content.querySelectorAll("button").forEach((button) => button.disabled = false);
+      }
+    }
+    async function refresh() {
+      const status = await api("/api/lastfm/status");
+      content.replaceChildren();
+      if (document.documentElement.dataset.server === "edge") {
+        content.appendChild(el("p", { className: "sub", text: "Connect here to share Now Playing and scrobble while your PC is off. This server stores its own Last.fm credentials. Leave it disconnected to scrobble through your PC after sync." }));
+      }
+      content.appendChild(el("p", { text: status.connected ? `Connected as ${status.username}` : "Scrobbling is off." }));
+      if (status.connected) {
+        const counts = status.counts || {};
+        content.appendChild(el("p", { className: "sub", text: `${counts.accepted || 0} scrobbled · ${counts.pending || 0} pending · ${(counts.ignored || 0) + (counts.rejected || 0)} skipped` }));
+        content.appendChild(el("button", { type: "button", className: "ghost-btn", text: "Disconnect", onclick: () => act(() => send("DELETE", "session")) }));
+      } else if (status.configured) {
+        if (status.authorization_url) {
+          content.appendChild(el("p", {}, [
+            el("a", { href: status.authorization_url, target: "_blank", rel: "noopener noreferrer", text: "Authorize on Last.fm" }),
+            document.createTextNode(", then return here to finish connecting."),
+          ]));
+          content.appendChild(el("button", { type: "button", className: "ghost-btn", text: "Finish connecting", onclick: () => act(() => send("POST", "connect")) }));
+        }
+        content.appendChild(el("button", { type: "button", className: "ghost-btn", text: status.authorizing ? "Restart authorization" : "Connect Last.fm", onclick: () => act(() => send("POST", "authorize")) }));
+      }
+      const apiKey = el("input", { type: "text", name: "lastfm-api-key", autocomplete: "off", required: true, placeholder: "API key" });
+      const secret = el("input", { type: "password", name: "lastfm-secret", autocomplete: "new-password", required: true, placeholder: "Shared secret" });
+      const form = el("form", { onsubmit: (event) => {
+        event.preventDefault();
+        act(async () => { await send("PUT", "config", { api_key: apiKey.value.trim(), secret: secret.value.trim() }); secret.value = ""; });
+      } }, [
+        el("p", { className: "sub" }, [el("a", { href: "https://www.last.fm/api/account/create", target: "_blank", rel: "noopener noreferrer", text: "Create a Last.fm API application" }), document.createTextNode(" and enter its key and shared secret.")]),
+        el("p", {}, [el("label", {}, [document.createTextNode("API key "), apiKey])]),
+        el("p", {}, [el("label", {}, [document.createTextNode("Shared secret "), secret])]),
+        el("button", { type: "submit", className: "ghost-btn", text: "Save API credentials" }),
+      ]);
+      content.appendChild(el("details", { open: !status.configured }, [el("summary", { text: "API credentials" }), form]));
+      content.appendChild(el("p", { className: "sub", text: "New plays are scrobbled after connecting. Tracks without usable Spotify or MusicBrainz metadata stay local." }));
+      content.appendChild(el("button", { type: "button", className: "ghost-btn", text: "Refresh status", onclick: () => act(async () => {}) }));
+      if (status.error) message.textContent = status.error;
+    }
+    refresh().catch((error) => message.textContent = error.message);
+    return box;
+  }
+  return { section };
+})();
+
+// ---------- YouTube playback mode ----------
+//
+// Whether the YouTube embed plays signed in, and whether plays are also
+// reported to the account's histories (`youtube_history.rs`): one server
+// setting for every device. Signed out, the embed comes from
+// youtube-nocookie.com, which never sees the browser's YouTube login.
+// Read once per page load; the settings picker updates it in place
+// (other open tabs pick a change up when reloaded).
+export const YouTubeMode = (() => {
+  const MODES = [
+    ["signed_out", "Signed out, no history", "Plays without your login (ads may show); nothing goes to your YouTube history."],
+    ["signed_out_history", "Signed out + history from the server", "Plays without your login (ads may show); the server adds plays to your YouTube and YouTube Music history."],
+    ["signed_in", "Signed in, YouTube's own history", "Plays with your browser's YouTube login (Premium); YouTube records what the embed plays."],
+    ["signed_in_history", "Signed in + history from the server", "Both. YouTube may stop Premium playback when the server reports a play on the same account."],
+  ];
+  let mode = "signed_in";
+  const ready = fetch("/api/youtube/playback")
+    .then((res) => (res.ok ? res.json() : null))
+    .then((value) => {
+      if (value?.mode) mode = value.mode;
+    })
+    .catch(() => {});
+  return {
+    MODES,
+    ready,
+    get mode() {
+      return mode;
+    },
+    set(value) {
+      mode = value;
+    },
+    // The `host` for `YT.Player`: signed out plays from the
+    // privacy-enhanced domain; signed in, the API's default.
+    get host() {
+      return mode.startsWith("signed_out") ? "https://www.youtube-nocookie.com" : undefined;
+    },
+  };
+})();
+
+// ---------- settings mode: YouTube account ----------
+//
+// The YouTube login the radios use (`/api/youtube/account`, kept by the
+// ytmusicapi helper): copied from a browser profile on the server's
+// machine, or pasted. Signed in, YouTube personalizes the YouTube Music
+// radio and the YouTube mix.
+export const YouTubeAccountSettings = (() => {
+  async function send(method, path, payload) {
+    const response = await fetch(`/api/youtube/account${path}`, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+    });
+    const value = await response.json();
+    if (!response.ok) throw new Error(value.message || response.statusText);
+    return value;
+  }
+
+  // How the embed plays and whether plays go to the account's history
+  // (`YouTubeMode`, `youtube_history.rs`).
+  function modePicker() {
+    const select = el("select", { "aria-label": "YouTube playback", disabled: true },
+      YouTubeMode.MODES.map(([value, label]) => el("option", { value, text: label })));
+    const note = el("p", { className: "sub" });
+    const describe = () => (note.textContent = YouTubeMode.MODES.find(([v]) => v === select.value)?.[2] || "");
+    YouTubeMode.ready.then(() => {
+      select.value = YouTubeMode.mode;
+      select.disabled = false;
+      describe();
+    });
+    select.onchange = () => {
+      const wanted = select.value;
+      const previous = YouTubeMode.mode;
+      select.disabled = true;
+      describe();
+      fetch("/api/youtube/playback", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: wanted }),
+      })
+        .then((res) => {
+          if (!res.ok) throw new Error(res.statusText);
+          YouTubeMode.set(wanted);
+          note.textContent += " Applies from the next YouTube video; reload other open player tabs.";
+        })
+        .catch(() => {
+          select.value = previous;
+          describe();
+        })
+        .finally(() => (select.disabled = false));
+    };
+    return el("div", { className: "youtube-mode" }, [
+      el("h3", { text: "Playback" }),
+      el("p", { className: "sub", text: "Signed-in playback uses this browser's YouTube login. History from the server needs the login above." }),
+      select,
+      note,
+    ]);
+  }
+
+  function section() {
+    const box = el("div", { className: "settings-section youtube-settings" }, [
+      el("h2", { text: "YouTube account" }),
+      el("p", { className: "sub", text: "Signed in, YouTube personalizes the YouTube Music radio and the YouTube mix in auto-recommend. The player copies your YouTube login from a browser on the server's computer, keeping only youtube.com's cookies." }),
+    ]);
+    const content = el("div");
+    const message = el("p", { className: "sub", role: "status", "aria-live": "polite" });
+    box.append(content, message, modePicker());
+    let busy = false;
+    async function act(action, pending) {
+      if (busy) return;
+      busy = true;
+      content.querySelectorAll("button, select, textarea").forEach((node) => (node.disabled = true));
+      message.textContent = pending || "";
+      try {
+        await action();
+        message.textContent = "";
+        await refresh();
+      } catch (error) {
+        message.textContent = error.message;
+      } finally {
+        busy = false;
+        content.querySelectorAll("button, select, textarea").forEach((node) => (node.disabled = false));
+      }
+    }
+
+    async function refresh() {
+      const [status, browsers] = await Promise.all([
+        send("GET", ""),
+        send("GET", "/browsers").catch(() => []),
+      ]);
+      content.replaceChildren();
+
+      if (status.signed_in) {
+        const who = status.handle ? `${status.name || "?"} (${status.handle})` : status.name || "a YouTube account";
+        content.appendChild(el("div", { className: "youtube-account" }, [
+          status.photo ? el("img", { src: status.photo, alt: "", referrerpolicy: "no-referrer" }) : null,
+          el("div", {}, [
+            el("p", { text: `Signed in as ${who}` }),
+            status.label ? el("p", { className: "sub", text: `From ${status.label}` }) : null,
+          ]),
+        ]));
+      } else if (status.source) {
+        content.appendChild(el("p", { text: `The saved login (${status.label}) no longer works: YouTube signed it out. Copy it again below.` }));
+      } else {
+        content.appendChild(el("p", { text: "Signed out: YouTube recommendations aren't personalized." }));
+      }
+      if (status.ytmusic_auth_file) {
+        content.appendChild(el("p", { className: "sub", text: "YouTube Music uses its own sign-in file (ytmusic-auth.json) instead of this login." }));
+      }
+
+      const buttons = el("div");
+      const browser = status.source === "browser" && browsers.find((b) => b.label === status.label);
+      if (browser) {
+        buttons.appendChild(el("button", {
+          type: "button",
+          className: "ghost-btn",
+          text: `Copy again from ${browser.label}`,
+          onclick: () => act(() => send("POST", "/import", { browser: browser.id }), "Copying the login…"),
+        }));
+      }
+      if (status.source) {
+        buttons.appendChild(el("button", { type: "button", className: "ghost-btn", text: "Sign out", onclick: () => act(() => send("DELETE", "")) }));
+      }
+      content.appendChild(buttons);
+
+      if (browsers.length) {
+        const select = el("select", { "aria-label": "Browser profile" }, browsers.map((b) =>
+          el("option", { value: b.id, text: `${b.label}${b.youtube_login ? "" : " (not logged in to YouTube)"}` })
+        ));
+        select.value = (browsers.find((b) => b.youtube_login) || browsers[0]).id;
+        const pick = el("div", {}, [
+          el("p", { className: "sub", text: "Use the YouTube login of a browser profile on this computer (most recently used first):" }),
+          select,
+          el("div", {}, [el("button", {
+            type: "button",
+            className: "ghost-btn",
+            text: status.signed_in ? "Switch to this browser's login" : "Sign in with this browser's login",
+            onclick: () => act(() => send("POST", "/import", { browser: select.value }), "Copying the login… (Chrome-family browsers may ask to unlock the keyring)"),
+          })]),
+        ]);
+        content.appendChild(status.signed_in ? el("details", {}, [el("summary", { text: "Use another browser" }), pick]) : pick);
+      } else {
+        content.appendChild(el("p", { className: "sub", text: "No browser profiles found on the server's computer: paste cookies instead." }));
+      }
+
+      const text = el("textarea", { "aria-label": "YouTube cookies", spellcheck: "false", autocomplete: "off", placeholder: "cookies.txt, a Cookie header, or a request's headers" });
+      const form = el("form", { onsubmit: (event) => {
+        event.preventDefault();
+        act(async () => { await send("POST", "/paste", { text: text.value }); text.value = ""; });
+      } }, [
+        el("p", { className: "sub", text: "From a browser's developer tools (any youtube.com request's Cookie header) or a cookies.txt export. Only youtube.com's cookies are kept." }),
+        text,
+        el("button", { type: "submit", className: "ghost-btn", text: "Save cookies" }),
+      ]);
+      content.appendChild(el("details", { open: !browsers.length }, [el("summary", { text: "Paste cookies instead" }), form]));
+    }
+    refresh().catch((error) => (message.textContent = error.message));
+    return box;
+  }
+  return { section };
+})();
+
+export const Settings = (() => {
+  const viewEl = document.getElementById("view-settings");
+
+  function move(order, from, to) {
+    const next = order.slice();
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    setProviderPreference(next);
+    render();
+  }
+
+  function moveButton(label, disabled, iconName, onclick) {
+    const btn = el("button", { type: "button", "aria-label": label, disabled, onclick });
+    btn.innerHTML = svgIcon(iconName, 13);
+    return btn;
+  }
+
+  function render() {
+    viewEl.innerHTML = "";
+    const order = getProviderPreference();
+
+    const list = el(
+      "ul",
+      { className: "provider-pref-list" },
+      order.map((provider, i) =>
+        el("li", { className: "provider-pref-row" }, [
+          el("span", { className: "provider-pref-rank", text: `${i + 1}.` }),
+          el("span", {
+            className: "provider-pref-dot",
+            style: `background:${PLATFORM_COLOR[provider] || "var(--ink-faint)"}`,
+          }),
+          el("span", { className: "provider-pref-name", text: providerLabel(provider) }),
+          el("span", { className: "provider-pref-moves" }, [
+            moveButton(`Move ${providerLabel(provider)} up`, i === 0, "chevron-up", () => move(order, i, i - 1)),
+            moveButton(
+              `Move ${providerLabel(provider)} down`,
+              i === order.length - 1,
+              "chevron-down",
+              () => move(order, i, i + 1)
+            ),
+          ]),
+        ])
+      )
+    );
+
+    viewEl.appendChild(
+      el("div", { className: "settings-view has-mix" }, [
+        Recommend.section(),
+        LastFmSettings.section(),
+        discordSettings(),
+        YouTubeAccountSettings.section(),
+        el("div", { className: "settings-section" }, [
+          el("h2", { text: "Playback source" }),
+          el("p", {
+            className: "sub",
+            text:
+              "When a track is available from more than one source, the player uses the first one from this order. Move a source up to prefer it.",
+          }),
+          list,
+        ]),
+        el("div", { className: "settings-section" }, [
+          el("h2", { text: "Transitions" }),
+          el("p", {
+            className: "sub",
+            text:
+              "Smart transitions play an album's consecutive tracks from Spotify, whatever the order above, and let Spotify go from one to the next without a gap. A source picked for a track still wins, and ends the run there.",
+          }),
+          smartTransitionsCheck(),
+        ]),
+      ])
+    );
+  }
+
+  function smartTransitionsCheck() {
+    const box = el("input", { type: "checkbox" });
+    box.checked = getSmartTransitions();
+    box.onchange = () => setSmartTransitions(box.checked);
+    return el("label", { className: "mix-check" }, [box, el("span", { text: "Smart transitions" })]);
+  }
+
+  return { render };
+})();

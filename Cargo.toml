@@ -132,6 +132,7 @@ bzip2 = "0.5"
 flate2 = "1.1.9"
 tar = "0.4"
 rusqlite = { version = "0.32", features = ["bundled", "uuid", "backup"] }
+include_dir = "0.7"
 uuid = "1"
 directories = "6.0.0"
 rhai = { version = "=1.25.1", features = ["sync"] }

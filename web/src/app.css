@@ -1,0 +1,159 @@
+@import "tailwindcss";
+@source "../../src/bin/server/frontend/js";
+@source "../../src/bin/server/frontend/index.html";
+
+@plugin "daisyui" {
+  themes: false;
+  logs: false;
+}
+
+/* Dark: the room after the doors close. Light: a printed record sleeve. */
+@plugin "daisyui/theme" {
+  name: "nrs-night";
+  default: false;
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: #13111f;
+  --color-base-200: #1a1730;
+  --color-base-300: #2a2549;
+  --color-base-content: #ebe8fb;
+  --color-primary: #ff5aa8;
+  --color-primary-content: #1c0612;
+  --color-secondary: #41dcd8;
+  --color-secondary-content: #04201f;
+  --color-accent: #ffb64a;
+  --color-accent-content: #231500;
+  --color-neutral: #231f3d;
+  --color-neutral-content: #cfcbee;
+  --color-info: #7fb2ff;
+  --color-info-content: #06142b;
+  --color-success: #5fe3a1;
+  --color-success-content: #04200f;
+  --color-warning: #ffb64a;
+  --color-warning-content: #231500;
+  --color-error: #ff6b7d;
+  --color-error-content: #2a0509;
+  --radius-selector: .5rem;
+  --radius-field: .375rem;
+  --radius-box: .625rem;
+  --size-selector: .25rem;
+  --size-field: .25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  name: "nrs-sleeve";
+  default: true;
+  prefersdark: false;
+  color-scheme: light;
+  --color-base-100: #fbfaff;
+  --color-base-200: #f0eefa;
+  --color-base-300: #dcd8ef;
+  --color-base-content: #1b1733;
+  --color-primary: #c8156f;
+  --color-primary-content: #fff5fa;
+  --color-secondary: #077f86;
+  --color-secondary-content: #effffe;
+  --color-accent: #c25a00;
+  --color-accent-content: #fff6ec;
+  --color-neutral: #1b1733;
+  --color-neutral-content: #ebe8fb;
+  --color-info: #2457c5;
+  --color-info-content: #f3f7ff;
+  --color-success: #12794b;
+  --color-success-content: #effff6;
+  --color-warning: #b86a00;
+  --color-warning-content: #fff8ee;
+  --color-error: #c4263d;
+  --color-error-content: #fff3f4;
+  --radius-selector: .5rem;
+  --radius-field: .375rem;
+  --radius-box: .625rem;
+  --size-selector: .25rem;
+  --size-field: .25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-weight: 200 800;
+  src: url("/assets/fonts/bricolage-grotesque.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Instrument Sans";
+  font-weight: 400 700;
+  src: url("/assets/fonts/instrument-sans.woff2") format("woff2");
+  font-display: swap;
+}
+
+@theme {
+  --font-display: "Bricolage Grotesque", "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif;
+  --font-sans: "Instrument Sans", "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif;
+  --color-kind-anime: var(--kind-anime);
+  --color-kind-album: var(--kind-album);
+  --color-kind-track: var(--kind-track);
+  --color-kind-artist: var(--kind-artist);
+  --color-kind-franchise: var(--kind-franchise);
+  --color-kind-game: var(--kind-game);
+  --color-kind-vn: var(--kind-vn);
+  --color-kind-literature: var(--kind-literature);
+  --color-kind-other: var(--kind-other);
+  --color-up: var(--delta-up);
+  --color-down: var(--delta-down);
+}
+
+/* One hue per entry kind, tuned per theme for contrast against its paper. */
+:root[data-theme="nrs-night"] {
+  --type-artist: #ff8fc0;
+  --type-release-group: #7fb2ff;
+  --type-release: #5fe3c4;
+  --type-track: #d6a0ff;
+  --kind-anime: #7fb2ff;
+  --kind-album: #b49cff;
+  --kind-track: #d6a0ff;
+  --kind-artist: #ff8fc0;
+  --kind-franchise: #ffc86b;
+  --kind-game: #5fe3c4;
+  --kind-vn: #ff9b6b;
+  --kind-literature: #b9d86a;
+  --kind-other: #9a97b8;
+  --delta-up: #5fe3a1;
+  --delta-down: #ff6b7d;
+}
+:root[data-theme="nrs-sleeve"] {
+  --type-artist: #c0306d;
+  --type-release-group: #2457c5;
+  --type-release: #0c7a68;
+  --type-track: #9a34b8;
+  --kind-anime: #2457c5;
+  --kind-album: #6a3fd1;
+  --kind-track: #9a34b8;
+  --kind-artist: #c0306d;
+  --kind-franchise: #a05a00;
+  --kind-game: #0c7a68;
+  --kind-vn: #bf4a12;
+  --kind-literature: #5b7a0d;
+  --kind-other: #605c80;
+  --delta-up: #12794b;
+  --delta-down: #c4263d;
+}
+
+@import "./pages.css";
+
+
+@layer base {
+  html { font-family: var(--font-sans); }
+  h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -.02em; }
+  body { min-height: 100vh; }
+  .num { font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

@@ -1,0 +1,6 @@
+// @ts-check
+// Entry point: every module registers itself on import; init.js runs the
+// startup wiring last.
+import "./server.js";
+import "./init.js";
+import "./chrome.js";

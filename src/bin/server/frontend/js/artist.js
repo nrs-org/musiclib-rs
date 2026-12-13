@@ -1,0 +1,413 @@
+// @ts-check
+import { S } from "./state.js";
+import { api, catalogNo, friendlyDate } from "./api.js";
+import { artBox } from "./art.js";
+import { PLATFORM_COLOR, providerLabel } from "./consts.js";
+import { entryLink, releasedText } from "./entry-edit.js";
+import { viewEntry } from "./entry-view.js";
+import { svgIcon } from "./icons.js";
+import { Player } from "./player.js";
+import { Playlists } from "./playlists.js";
+import { queueTrack, startQueue } from "./queue.js";
+import { el } from "./util.js";
+
+// ---------- an artist's page: what `GET /api/entries/{id}/discography`
+// (discography.rs) ties to the artist, as a release grid and a track
+// list, each with filter chips. The server sends the counts and first
+// rows; chips, search, "Show all" and Shuffle fetch the rest ----------
+
+export const RELEASE_KIND_LABEL = {
+  album: "Album",
+  ep: "EP",
+  single: "Single",
+  compilation: "Compilation",
+  broadcast: "Live",
+  playlist: "Playlist",
+  other: "Other",
+};
+
+export const RELEASE_PREVIEW = 12;
+
+export const TRACK_PREVIEW = 15;
+
+export function plural(n, one, many = one + "s") {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+// Release dates come at any precision (`2022`, `2022-XX-XX`, a full
+// timestamp): the year is the part every one of them has.
+export function releaseYear(raw) {
+  return /^\d{4}/.test(raw || "") ? raw.slice(0, 4) : "—";
+}
+
+export function sourceDots(kinds) {
+  const dots = el("span", { className: "edition-dots" });
+  for (const kind of kinds || []) {
+    if (!PLATFORM_COLOR[kind]) continue;
+    const dot = el("span", { className: "dot", title: providerLabel(kind) });
+    dot.style.background = PLATFORM_COLOR[kind];
+    dots.appendChild(dot);
+  }
+  return dots;
+}
+
+// A row of filter chips from the server's `{key, label, count}` list;
+// chips with nothing to show are left out. `onPick(key)` fires on click.
+// `initial` (whose rows the caller already has) starts pressed, else the
+// first chip is picked.
+export function filterChips(filters, onPick, initial) {
+  const host = el("div", { className: "disco-filters", role: "group" });
+  const buttons = [];
+  for (const f of filters) {
+    if (!f.count) continue;
+    const btn = el(
+      "button",
+      {
+        className: "disco-filter",
+        type: "button",
+        "aria-pressed": "false",
+        onclick: () => pick(f.key, btn),
+      },
+      [el("span", { text: f.label }), el("span", { className: "disco-filter-count", text: String(f.count) })]
+    );
+    buttons.push([f.key, btn]);
+    host.appendChild(btn);
+  }
+  function pick(key, btn, quiet = false) {
+    for (const [, b] of buttons) b.setAttribute("aria-pressed", String(b === btn));
+    if (!quiet) onPick(key);
+  }
+  const first = buttons.find(([key]) => key === initial) || buttons[0];
+  if (first) pick(first[0], first[1], first[0] === initial);
+  return host;
+}
+
+// Fills `list` with `page.items` (each through `render`), and when the
+// server holds more, a "Show all" button that fetches the rest from
+// `url` (a query string already started).
+export function fillPagedList(list, page, render, noun, url) {
+  list.replaceChildren(...page.items.map(render));
+  if (list.nextElementSibling?.classList.contains("list-more")) list.nextElementSibling.remove();
+  if (page.items.length >= page.total) return;
+  const more = el("button", {
+    className: "ghost-btn list-more",
+    type: "button",
+    text: `Show all ${plural(page.total, noun)}`,
+    onclick: async () => {
+      more.disabled = true;
+      const rest = await api(`${url}&offset=${page.items.length}`).catch(() => null);
+      if (!rest || !list.isConnected || !more.isConnected) {
+        more.disabled = false;
+        return;
+      }
+      list.append(...rest.items.map(render));
+      more.remove();
+    },
+  });
+  list.after(more);
+}
+
+// Shows the first `preview` of `rows` (elements) in `list`, with a
+// "Show all" button after it for the rest.
+export function fillPreviewList(list, rows, preview, noun) {
+  list.replaceChildren(...rows);
+  if (list.nextElementSibling?.classList.contains("list-more")) list.nextElementSibling.remove();
+  if (rows.length <= preview) return;
+  rows.slice(preview).forEach((r) => (r.hidden = true));
+  const more = el("button", {
+    className: "ghost-btn list-more",
+    type: "button",
+    text: `Show all ${plural(rows.length, noun)}`,
+    onclick: () => {
+      rows.forEach((r) => (r.hidden = false));
+      more.remove();
+    },
+  });
+  list.after(more);
+}
+
+// `position` (a track's "Track 5", see `trackPosition`) leads the tile's
+// meta line. `track_count` counts every disc, so "Track 5 of 12" holds
+// only on disc 1; later discs list the count on its own.
+export function releaseTile(r, { position } = {}) {
+  const meta = [];
+  if (position && r.track_count && !(r.disc_no > 1)) meta.push(`${position} of ${r.track_count}`);
+  else {
+    if (position) meta.push(position);
+    if (r.track_count) meta.push(plural(r.track_count, "track"));
+  }
+  const tile = el("li", { className: "release-tile", "data-kind": r.kind }, [
+    el(
+      "button",
+      {
+        className: "release-open",
+        type: "button",
+        title: `${catalogNo(r.entry_id)} — ${r.title || "(untitled)"}`,
+        onclick: () => viewEntry(r.entry_id),
+      },
+      [
+        artBox(r.entry_id, "release-cover", r.title),
+        el("span", { className: "release-top" }, [
+          el("span", { className: "release-kind", text: RELEASE_KIND_LABEL[r.kind] || r.kind }),
+          el("span", { text: releaseYear(r.release_date) }),
+        ]),
+        el("span", { className: "release-title", text: r.title || "(untitled)" }),
+        el("span", { className: "release-meta" }, [el("span", { text: meta.join(" · ") }), sourceDots(r.source_kinds)]),
+      ]
+    ),
+  ]);
+  // Same-title entries the server folded in but the library doesn't link:
+  // reachable here so they can be opened (and merged) by hand.
+  if (r.also?.length) {
+    tile.appendChild(
+      el("div", { className: "release-also", title: "Same title, not linked in the library" }, [
+        el("span", { text: "also" }),
+        ...r.also.map((id) => el("button", { type: "button", text: catalogNo(id), onclick: () => viewEntry(id) })),
+      ])
+    );
+  }
+  return tile;
+}
+
+// One track row; `queue` is the list a click on its play button starts.
+export function artistTrackRow(t, queue, { showDate = true } = {}) {
+  const playing = Player.isPlayingEntry(t.entry_id);
+  const playIcon = el("span", { className: "manifest-play-icon" });
+  playIcon.innerHTML = svgIcon(playing ? "pause" : "play", 12);
+  const queueIcon = el("span", { className: "manifest-play-icon" });
+  queueIcon.innerHTML = svgIcon("plus", 12);
+  return el("li", {}, [
+    el(
+      "div",
+      {
+        className: "manifest-row" + (playing ? " is-playing" : ""),
+        "data-entry-id": String(t.entry_id),
+        "data-dim": t.playable ? null : "",
+      },
+      [
+        el("button", {
+          className: "manifest-play",
+          type: "button",
+          disabled: !t.playable,
+          "aria-label": playing ? "Pause" : "Play",
+          onclick: t.playable
+            ? () => {
+                if (Player.isPlayingEntry(t.entry_id)) Player.togglePlay();
+                else startQueue(queue, queue.findIndex((q) => q.entry_id === t.entry_id));
+              }
+            : null,
+        }, [playIcon]),
+        artBox(t.entry_id, "track-thumb", t.title),
+        el("button", {
+          className: "manifest-title",
+          type: "button",
+          text: t.title || "(untitled)",
+          onclick: () => viewEntry(t.entry_id),
+        }),
+        !t.main && t.roles.length ? el("span", { className: "manifest-role", text: t.roles.join(", ") }) : null,
+        showDate ? el("span", { className: "manifest-date", text: friendlyDate(t.release_date) || "—" }) : null,
+        el("span", { className: "manifest-plays", text: t.plays ? plural(t.plays, "play") : "" }),
+        el("button", {
+          className: "manifest-queue",
+          type: "button",
+          disabled: !t.playable,
+          "aria-label": "Add to queue",
+          onclick: t.playable ? () => queueTrack(t.entry_id, t.title) : null,
+        }, [queueIcon]),
+        Playlists.addButton("manifest-queue", `Add ${t.title || "track"} to a playlist`, () => [t.entry_id]),
+      ]
+    ),
+  ]);
+}
+
+export function sectionLabel(text, aside) {
+  return el("h2", { className: "section-label" }, [
+    el("span", { text }),
+    aside ? el("span", { text: aside }) : null,
+  ]);
+}
+
+// Fills an artist's page: a summary into `metaEl`, then a shuffle button,
+// most-played tracks, the release grid and the track list into `host`.
+export function fillArtistPage(host, metaEl, disco, entryId) {
+  const { counts, release_filters, track_filters, top_tracks, releases, tracks } = disco;
+  const base = `/api/entries/${entryId}/discography`;
+  metaEl.textContent = [
+    counts.albums && plural(counts.albums, "album"),
+    counts.eps && plural(counts.eps, "EP"),
+    counts.singles && plural(counts.singles, "single"),
+    counts.tracks && plural(counts.tracks, "track"),
+    counts.plays && plural(counts.plays, "play"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  if (!counts.releases && !counts.tracks) {
+    host.appendChild(
+      el("p", {
+        className: "note artist-empty",
+        text: "Nothing by this artist is in the library yet — import their discography from Import.",
+      })
+    );
+    return;
+  }
+
+  if (counts.playable) {
+    const icon = el("span", { className: "play-cta-icon" });
+    icon.innerHTML = svgIcon("shuffle", 14);
+    const shuffle = el(
+      "button",
+      {
+        className: "play-cta",
+        type: "button",
+        onclick: async () => {
+          shuffle.disabled = true;
+          const res = await api(`${base}/shuffle`).catch(() => null);
+          shuffle.disabled = false;
+          if (res?.tracks.length) startQueue(shuffleArray(res.tracks), 0);
+        },
+      },
+      [icon, el("span", { text: "Shuffle" })]
+    );
+    host.appendChild(
+      el("div", { className: "play-cta-row" }, [
+        shuffle,
+        el("span", { className: "play-cta-hint", text: plural(counts.playable, "playable track") }),
+      ])
+    );
+  }
+
+  if (top_tracks.length) {
+    const queue = top_tracks.filter((t) => t.playable).map((t) => ({ entry_id: t.entry_id, title: t.title }));
+    host.appendChild(
+      el("section", { className: "artist-section" }, [
+        sectionLabel("Most played"),
+        el("ul", { className: "manifest" }, top_tracks.map((t) => artistTrackRow(t, queue, { showDate: false }))),
+      ])
+    );
+  }
+
+  if (counts.releases) {
+    const grid = el("ul", { className: "release-grid" });
+    const show = (page) =>
+      fillPagedList(grid, page, (r) => releaseTile(r), "release", `${base}/releases?filter=${page.filter}`);
+    let latest = 0;
+    const chips = filterChips(
+      release_filters,
+      async (key) => {
+        const mine = ++latest;
+        const page = await api(`${base}/releases?filter=${key}&limit=${RELEASE_PREVIEW}`).catch(() => null);
+        if (page && mine === latest && grid.isConnected) show(page);
+      },
+      releases.filter
+    );
+    show(releases);
+    host.appendChild(
+      el("section", { className: "artist-section" }, [
+        sectionLabel("Discography", plural(counts.releases, "release")),
+        chips,
+        grid,
+      ])
+    );
+  }
+
+  if (counts.tracks) {
+    // "Main" only says something next to a non-empty "Featured".
+    const featured = track_filters.find((f) => f.key === "featured")?.count;
+    const filters = featured ? track_filters : track_filters.filter((f) => f.key === "all");
+    const list = el("ul", { className: "manifest" });
+    const search = el("input", {
+      className: "track-filter",
+      type: "search",
+      placeholder: "Filter tracks",
+      "aria-label": "Filter tracks",
+    });
+    // A row's play button queues the playable rows loaded so far.
+    const show = (page, q) => {
+      const queue = [];
+      const render = (t) => {
+        if (t.playable) queue.push({ entry_id: t.entry_id, title: t.title });
+        return artistTrackRow(t, queue);
+      };
+      const query = q ? `&q=${encodeURIComponent(q)}` : "";
+      fillPagedList(list, page, render, "track", `${base}/tracks?filter=${page.filter}${query}`);
+    };
+    let filter = "all";
+    let latest = 0;
+    const load = async () => {
+      const mine = ++latest;
+      const q = search.value.trim();
+      // A search shows every match, like the full list it narrows.
+      const query = q ? `&q=${encodeURIComponent(q)}` : `&limit=${TRACK_PREVIEW}`;
+      const page = await api(`${base}/tracks?filter=${filter}${query}`).catch(() => null);
+      if (page && mine === latest && list.isConnected) show(page, q);
+    };
+    let typing;
+    search.addEventListener("input", () => {
+      clearTimeout(typing);
+      typing = setTimeout(load, 200);
+    });
+    const chips = filterChips(
+      filters,
+      (key) => {
+        filter = key;
+        load();
+      },
+      "all"
+    );
+    chips.appendChild(search);
+    show(tracks, "");
+    host.appendChild(
+      el("section", { className: "artist-section" }, [
+        sectionLabel("Tracks", plural(counts.tracks, "track")),
+        chips,
+        list,
+      ])
+    );
+  }
+}
+
+// Fills a track's page from `GET /api/entries/{id}/appearances`: the
+// meta line's "from <release>" (the first one, the oldest by the track's
+// own artists), a release date when the track carries none of its own,
+// and the "Appears on" grid into `host`.
+export function fillAppearances(host, releases, entry, fromEl, dateEl) {
+  const home = releases[0];
+  fromEl.replaceChildren(
+    document.createTextNode("from "),
+    entryLink(home.entry_id, home.title || "(untitled)", "credit-name")
+  );
+  const earliest = releases.map((r) => r.release_date).filter(Boolean).sort()[0];
+  if (!entry.release_date && earliest) {
+    dateEl.textContent = releasedText(earliest);
+    if (S.cardEls) S.cardEls.fallbackDate = earliest;
+  }
+  const grid = el("ul", { className: "release-grid" });
+  host.appendChild(
+    el("section", { className: "artist-section appearances" }, [
+      sectionLabel("Appears on", plural(releases.length, "release")),
+      grid,
+    ])
+  );
+  fillPreviewList(
+    grid,
+    releases.map((r) => releaseTile(r, { position: trackPosition(r) })),
+    RELEASE_PREVIEW,
+    "release"
+  );
+}
+
+// Where a release lists the track: "Track 5", or "Disc 2 · Track 5".
+export function trackPosition(r) {
+  if (r.track_no == null) return "";
+  return r.disc_no > 1 ? `Disc ${r.disc_no} · Track ${r.track_no}` : `Track ${r.track_no}`;
+}
+
+export function shuffleArray(items) {
+  const a = items.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
