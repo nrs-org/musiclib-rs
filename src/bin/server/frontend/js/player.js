@@ -87,6 +87,10 @@ export const Player = (() => {
   // different track (or an explicitly switched source) remounts.
   let provider = null;
   let mountedKey = null;
+  // The source the user chose by hand (switcher or finder): the allow-list
+  // does not apply to it. A source pinned to a queue item (radio, runs) is
+  // not a choice, and is filtered like any other.
+  let handPicked = null;
   let mountedTrackSeq = null;
   // The server's `playing` as of the last snapshot — play/pause is only
   // driven on a *change* of it (see `reconcileEngine`).
@@ -1263,6 +1267,7 @@ export const Player = (() => {
   // track, else its first Spotify track. Empty unless smart transitions
   // are on and this device plays Spotify.
   async function spotifyRunFor(s) {
+    if (!isProviderAllowed("spotify")) return [];
     const ahead = s.run_ahead || [];
     if (!ahead.length || !getSmartTransitions()) return [];
     await Spotify.ready;
@@ -1317,7 +1322,7 @@ export const Player = (() => {
       if (spotifyIdx > 0) ordered.unshift(...ordered.splice(spotifyIdx, 1));
       // This device's allow-list (Settings): sources it can't keep playing
       // are left out, unless one was picked by hand.
-      const playable = ordered.filter((x) => isProviderAllowed(x.provider) || x.identifier === s.source);
+      const playable = ordered.filter((x) => isProviderAllowed(x.provider) || x.identifier === handPicked);
       if (ordered.length && !playable.length) {
         // Sources exist, just none allowed here: say so and move on rather
         // than offering the finder.
@@ -1351,6 +1356,16 @@ export const Player = (() => {
     currentSourceIdx = idx;
     mountSource(currentSources[idx], opts);
   }
+
+  // Unticking the playing source in Settings takes effect now: the track
+  // is mounted again from an allowed source, or skipped if there is none.
+  window.addEventListener("allowedchange", () => {
+    const cur = currentSources?.[currentSourceIdx];
+    if (!isActive() || !snap?.current || !cur) return;
+    if (isProviderAllowed(cur.provider) || cur.identifier === handPicked) return;
+    mountedKey = null;
+    reconcileEngine(snap);
+  });
 
   // Brings the engine in line with a snapshot while this tab is active:
   // remount on a new track/source, seek on a new `seek_seq`, and
@@ -1588,7 +1603,10 @@ export const Player = (() => {
             current: src.identifier === picked,
             weight: src.preferred_weight || 0,
             editing: preferEditing,
-            onPick: () => Remote.command({ type: "select_source", identifier: src.identifier }).catch(() => {}),
+            onPick: () => {
+              handPicked = src.identifier;
+              Remote.command({ type: "select_source", identifier: src.identifier }).catch(() => {});
+            },
             setWeight: (w) => setSourceWeight(src, w),
           })
         );
@@ -1789,6 +1807,7 @@ export const Player = (() => {
   function playAttached(entryId, res) {
     sourcesCache.delete(entryId);
     if (snap?.current?.entry_id !== entryId) return;
+    handPicked = res.identifier;
     Remote.command({ type: "select_source", identifier: res.identifier }).catch((err) => setStatus(err.message));
   }
 

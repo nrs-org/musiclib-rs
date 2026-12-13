@@ -384,6 +384,7 @@ export const Settings = (() => {
     box.onchange = () => {
       const cur = getAllowedProviders() ?? Object.keys(PLATFORM_COLOR);
       setAllowedProviders(box.checked ? [...new Set([...cur, provider])] : cur.filter((p) => p !== provider));
+      window.dispatchEvent(new CustomEvent("allowedchange"));
     };
     return el("label", { className: "provider-pref-allow", title: "Allow on this device" }, [box, el("span", { text: "Allow" })]);
   }
