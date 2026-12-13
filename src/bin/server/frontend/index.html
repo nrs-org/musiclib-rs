@@ -7491,6 +7491,45 @@
     return { section };
   })();
 
+  // ---------- YouTube playback mode ----------
+  //
+  // Whether the YouTube embed plays signed in, and whether plays are also
+  // reported to the account's histories (`youtube_history.rs`): one server
+  // setting for every device. Signed out, the embed comes from
+  // youtube-nocookie.com, which never sees the browser's YouTube login.
+  // Read once per page load; the settings picker updates it in place
+  // (other open tabs pick a change up when reloaded).
+  const YouTubeMode = (() => {
+    const MODES = [
+      ["signed_out", "Signed out, no history", "Plays without your login (ads may show); nothing goes to your YouTube history."],
+      ["signed_out_history", "Signed out + history from the server", "Plays without your login (ads may show); the server adds plays to your YouTube and YouTube Music history."],
+      ["signed_in", "Signed in, YouTube's own history", "Plays with your browser's YouTube login (Premium); YouTube records what the embed plays."],
+      ["signed_in_history", "Signed in + history from the server", "Both. YouTube may stop Premium playback when the server reports a play on the same account."],
+    ];
+    let mode = "signed_in";
+    const ready = fetch("/api/youtube/playback")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((value) => {
+        if (value?.mode) mode = value.mode;
+      })
+      .catch(() => {});
+    return {
+      MODES,
+      ready,
+      get mode() {
+        return mode;
+      },
+      set(value) {
+        mode = value;
+      },
+      // The `host` for `YT.Player`: signed out plays from the
+      // privacy-enhanced domain; signed in, the API's default.
+      get host() {
+        return mode.startsWith("signed_out") ? "https://www.youtube-nocookie.com" : undefined;
+      },
+    };
+  })();
+
   // ---------- settings mode: YouTube account ----------
   //
   // The YouTube login the radios use (`/api/youtube/account`, kept by the
@@ -7509,34 +7548,44 @@
       return value;
     }
 
-    // Plays of tracks with a YouTube video added to the account's watch
-    // history (`youtube_history.rs`): the embed plays signed out.
-    function historyCheck() {
-      const box = el("input", { type: "checkbox", disabled: true });
-      fetch("/api/youtube/history")
-        .then((res) => res.json())
-        .then((value) => {
-          box.checked = !!value.enabled;
-          box.disabled = false;
-        })
-        .catch(() => {});
-      box.onchange = () => {
-        const wanted = box.checked;
-        box.disabled = true;
-        fetch("/api/youtube/history", {
+    // How the embed plays and whether plays go to the account's history
+    // (`YouTubeMode`, `youtube_history.rs`).
+    function modePicker() {
+      const select = el("select", { "aria-label": "YouTube playback", disabled: true },
+        YouTubeMode.MODES.map(([value, label]) => el("option", { value, text: label })));
+      const note = el("p", { className: "sub" });
+      const describe = () => (note.textContent = YouTubeMode.MODES.find(([v]) => v === select.value)?.[2] || "");
+      YouTubeMode.ready.then(() => {
+        select.value = YouTubeMode.mode;
+        select.disabled = false;
+        describe();
+      });
+      select.onchange = () => {
+        const wanted = select.value;
+        const previous = YouTubeMode.mode;
+        select.disabled = true;
+        describe();
+        fetch("/api/youtube/playback", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enabled: wanted }),
+          body: JSON.stringify({ mode: wanted }),
         })
           .then((res) => {
             if (!res.ok) throw new Error(res.statusText);
+            YouTubeMode.set(wanted);
+            note.textContent += " Applies from the next YouTube video; reload other open player tabs.";
           })
-          .catch(() => (box.checked = !wanted))
-          .finally(() => (box.disabled = false));
+          .catch(() => {
+            select.value = previous;
+            describe();
+          })
+          .finally(() => (select.disabled = false));
       };
-      return el("label", { className: "mix-check" }, [
-        box,
-        el("span", { text: "Add plays to YouTube and YouTube Music history (tracks with a YouTube video, from any source)" }),
+      return el("div", { className: "youtube-mode" }, [
+        el("h3", { text: "Playback" }),
+        el("p", { className: "sub", text: "Signed-in playback uses this browser's YouTube login. History from the server needs the login above." }),
+        select,
+        note,
       ]);
     }
 
@@ -7547,7 +7596,7 @@
       ]);
       const content = el("div");
       const message = el("p", { className: "sub", role: "status", "aria-live": "polite" });
-      box.append(content, message);
+      box.append(content, message, modePicker());
       let busy = false;
       async function act(action, pending) {
         if (busy) return;
@@ -7590,7 +7639,6 @@
         if (status.ytmusic_auth_file) {
           content.appendChild(el("p", { className: "sub", text: "YouTube Music uses its own sign-in file (ytmusic-auth.json) instead of this login." }));
         }
-        if (status.signed_in) content.appendChild(historyCheck());
 
         const buttons = el("div");
         const browser = status.source === "browser" && browsers.find((b) => b.label === status.label);
@@ -11110,13 +11158,14 @@
       const placeholder = el("div");
       wrapper.appendChild(placeholder);
       surfaceEl.appendChild(wrapper);
-      loadYoutubeApi().then((YT) => {
+      Promise.all([loadYoutubeApi(), YouTubeMode.ready]).then(([YT]) => {
         // The user may have skipped to a different track before the API
         // finished loading — the player would still spin up detached from
         // the dock, so bail rather than create an orphaned instance.
         if (!wrapper.isConnected || token !== mountToken) return;
         ytPlayer = new YT.Player(placeholder, {
           videoId,
+          host: YouTubeMode.host,
           playerVars: {
             playsinline: 1,
             autoplay: autoplay ? 1 : 0,
@@ -11750,10 +11799,11 @@
       surfaceEl.appendChild(wrapper);
       const m = { key, wrapper, player: null, ready: false, lastSeekAt: 0 };
       mirror = m;
-      loadYoutubeApi().then((YT) => {
+      Promise.all([loadYoutubeApi(), YouTubeMode.ready]).then(([YT]) => {
         if (mirror !== m) return;
         m.player = new YT.Player(placeholder, {
           videoId,
+          host: YouTubeMode.host,
           // No controls: the mirror follows the session, so its own
           // play/seek UI would only fight `syncMirror`.
           playerVars: { playsinline: 1, mute: 1, controls: 0, disablekb: 1, start: Math.floor(progressNow()) },

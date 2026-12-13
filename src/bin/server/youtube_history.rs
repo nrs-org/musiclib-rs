@@ -1,26 +1,29 @@
-//! The player's plays, added to the YouTube account's youtube.com and
-//! YouTube Music histories, which each recommend from their own. The
-//! embedded player plays signed out (its youtube.com cookies are
-//! third-party), so it records nothing there; instead each play of a track
-//! with a YouTube video source is reported to the ytmusicapi helper
-//! (`/history/*`, see `src/bin/ytmusicapi_server.py`), which sends each
-//! the pings its own web player sends, signed in with the helper's
-//! account. That holds for every play of such a track, whichever source
-//! the device played.
+//! How the player uses YouTube: whether its embed plays signed in, and
+//! whether the player's plays go to the YouTube account's youtube.com and
+//! YouTube Music histories, which each recommend from their own.
+//!
+//! The embed plays signed in when the browser lets it use its youtube.com
+//! login (Premium, and YouTube's own history from the embed), or signed out
+//! from `youtube-nocookie.com` (no login, so ads may show). Separately, each
+//! play of a track with a YouTube video source can be reported to the
+//! ytmusicapi helper (`/history/*`, see `src/bin/ytmusicapi_server.py`),
+//! which sends each history the pings its own web player sends, signed in
+//! with the helper's account, whichever source the device played. With a
+//! signed-in embed on the same Premium account that can stop the embed:
+//! YouTube takes the pings for the account playing somewhere else.
 //!
 //! `plays` calls `play_started` and `play_progressed` after each report it
 //! stores; both work in the background, and a failure is only logged.
 //!
-//! - `GET /api/youtube/history`: `{"enabled"}`.
-//! - `PUT /api/youtube/history` `{"enabled"}`: turns reporting on or off
-//!   (on unless turned off).
+//! - `GET /api/youtube/playback`: `{"mode", "signed_in", "history"}`.
+//! - `PUT /api/youtube/playback` `{"mode"}`: one of `Mode`'s names.
 
 use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context as _, bail};
 use hyper::{Method, StatusCode};
 use musiclib_rs::providers::backends::youtube_api::{self, canonicalize::match_video_url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::{debug, info, warn};
 
@@ -32,9 +35,43 @@ use crate::{
     youtube_radio,
 };
 
-const PATH: &str = "/api/youtube/history";
-/// The `setting` that turns reporting off when "0".
-const SETTING: &str = "youtube_history";
+const PATH: &str = "/api/youtube/playback";
+/// The `setting` holding the `Mode`.
+const SETTING: &str = "youtube_playback";
+
+/// Whether the embed plays signed in, and whether plays are reported to
+/// the account's histories.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    SignedOut,
+    SignedOutHistory,
+    /// How the player worked before it reported history.
+    #[default]
+    SignedIn,
+    SignedInHistory,
+}
+
+impl Mode {
+    fn signed_in(self) -> bool {
+        matches!(self, Self::SignedIn | Self::SignedInHistory)
+    }
+
+    fn history(self) -> bool {
+        matches!(self, Self::SignedOutHistory | Self::SignedInHistory)
+    }
+
+    fn name(self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .expect("a unit variant serializes to its name")
+    }
+
+    fn answer(self) -> Value {
+        json!({ "mode": self, "signed_in": self.signed_in(), "history": self.history() })
+    }
+}
 
 pub fn handles(path: &str) -> bool {
     path == PATH
@@ -43,24 +80,20 @@ pub fn handles(path: &str) -> bool {
 pub async fn route(state: &Arc<AppState>, method: &Method, body: &[u8]) -> HyperResponse {
     #[derive(Deserialize)]
     struct Body {
-        enabled: bool,
+        mode: Mode,
     }
     match *method {
-        Method::GET => respond::json(StatusCode::OK, json!({ "enabled": enabled(state).await })),
+        Method::GET => respond::json(StatusCode::OK, mode(state).await.answer()),
         Method::PUT => {
-            let Ok(Body { enabled }) = serde_json::from_slice(body) else {
+            let Ok(Body { mode }) = serde_json::from_slice(body) else {
                 return respond::error(
                     StatusCode::BAD_REQUEST,
                     "invalid_input",
-                    "expected {\"enabled\": <bool>}",
+                    "expected {\"mode\": \"signed_out\" | \"signed_out_history\" | \"signed_in\" | \"signed_in_history\"}",
                 );
             };
-            match state
-                .db
-                .set_setting(SETTING, if enabled { "1" } else { "0" })
-                .await
-            {
-                Ok(()) => respond::json(StatusCode::OK, json!({ "enabled": enabled })),
+            match state.db.set_setting(SETTING, &mode.name()).await {
+                Ok(()) => respond::json(StatusCode::OK, mode.answer()),
                 Err(e) => respond::error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "internal",
@@ -72,14 +105,19 @@ pub async fn route(state: &Arc<AppState>, method: &Method, body: &[u8]) -> Hyper
     }
 }
 
-async fn enabled(state: &AppState) -> bool {
+async fn mode(state: &AppState) -> Mode {
     match state.db.setting(SETTING).await {
-        Ok(value) => value.as_deref() != Some("0"),
+        Ok(Some(value)) => serde_json::from_value(Value::String(value)).unwrap_or_default(),
+        Ok(None) => Mode::default(),
         Err(e) => {
             warn!("reading the {SETTING} setting: {e}");
-            false
+            Mode::default()
         }
     }
+}
+
+async fn enabled(state: &AppState) -> bool {
+    mode(state).await.history()
 }
 
 /// What a play's progress report says of the watching, for YouTube's watch
@@ -204,6 +242,21 @@ async fn post(path: &str, body: Value) -> anyhow::Result<Option<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modes_round_trip_by_name_and_say_what_they_do() {
+        for (name, signed_in, history) in [
+            ("signed_out", false, false),
+            ("signed_out_history", false, true),
+            ("signed_in", true, false),
+            ("signed_in_history", true, true),
+        ] {
+            let mode: Mode = serde_json::from_value(Value::String(name.into())).unwrap();
+            assert_eq!(mode.name(), name);
+            assert_eq!((mode.signed_in(), mode.history()), (signed_in, history));
+        }
+        assert_eq!(Mode::default(), Mode::SignedIn);
+    }
 
     #[test]
     fn watch_reports_parse_with_and_without_details() {
