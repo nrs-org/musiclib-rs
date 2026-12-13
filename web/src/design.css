@@ -203,7 +203,6 @@ html[data-server="edge"] [data-mode="add"], html[data-server="edge"] .youtube-se
 body.topbar-hidden .topbar { transform: translateY(-100%); }
 @media (max-width: 760px) { body.topbar-hidden .entry-tabs { top: 0; } }
 #player-dock:not(.stage) { max-height: calc(100dvh - var(--player-bar-h) - var(--topbar-full) - 36px); }
-.player-stage-wrap { width: min(100%, calc((100dvh - var(--topbar-full) - var(--bar-h) - 72px) * 16 / 9)); max-width: none; margin: 0 auto; }
 
 /* Shuffle all: one split control, profile name showing */
 .shuffle-group { display: flex; align-items: stretch; gap: 0; }
@@ -259,3 +258,4 @@ html { scrollbar-gutter: stable; }
 .manifest-label { font-size: 13px; font-weight: 600; color: var(--ink); margin: 18px 0 6px; padding-top: 10px; }
 .card-meta, .preview-note { font-size: 13.5px; line-height: 1.5; color: var(--ink-soft); }
 .entry-tabs { margin: 0 0 18px; }
+#view-player.page { max-width: none; }
