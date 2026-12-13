@@ -5,7 +5,8 @@
 //! - `GET /api/jobs?limit=&before=`: `{"running": [...], "finished": [...]}`.
 //!   `running` is every pending or running job, oldest first; `finished` the
 //!   newest `limit` (default 50, at most 200) recorded jobs created before
-//!   `before` (unix seconds), for paging back through history.
+//!   `before` (unix seconds), for paging back through history. `q` keeps
+//!   jobs whose label, kind or error contains it.
 //! - `GET /api/jobs/events` (SSE): first `{"type": "snapshot", "running"}`,
 //!   then `{"type": "job", "job"}` whenever a job starts, reports progress
 //!   (at most about once a second) or ends. A client that falls behind gets
@@ -60,7 +61,7 @@ async fn list(state: &Arc<AppState>, query: &HashMap<String, String>) -> HyperRe
         StatusCode::OK,
         json!({
             "running": state.jobs.running(),
-            "finished": state.jobs.finished(limit, before).await,
+            "finished": state.jobs.finished(limit, before, query.get("q").map(String::as_str)).await,
         }),
     )
 }

@@ -538,9 +538,14 @@ impl JobManager {
 
     /// Finished jobs, newest first: up to `limit` created before `before`
     /// (unix seconds). From history; without one, those still in memory.
-    pub async fn finished(&self, limit: u64, before: Option<i64>) -> Vec<JobView> {
+    pub async fn finished(
+        &self,
+        limit: u64,
+        before: Option<i64>,
+        search: Option<&str>,
+    ) -> Vec<JobView> {
         if let Some(db) = &self.db {
-            return match db.job_runs(limit, before).await {
+            return match db.job_runs(limit, before, search).await {
                 Ok(rows) => rows
                     .into_iter()
                     .map(Self::view_of_row)
@@ -556,6 +561,10 @@ impl JobManager {
             .jobs
             .iter()
             .filter(|e| e.status.is_terminal() && before.is_none_or(|b| e.created_at < b))
+            .filter(|e| {
+                let q = search.map(|s| s.trim().to_lowercase()).unwrap_or_default();
+                q.is_empty() || Self::view_of(e.key(), e).label.to_lowercase().contains(&q)
+            })
             .map(|e| (e.created_at, Self::view_of(e.key(), &e)))
             .collect();
         out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.job_id.cmp(&a.1.job_id)));
@@ -704,7 +713,7 @@ mod tests {
                     }
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-                let finished = jobs.finished(10, None).await;
+                let finished = jobs.finished(10, None, None).await;
                 assert_eq!(finished.len(), 1);
                 assert_eq!(
                     finished[0].result,
@@ -732,7 +741,7 @@ mod tests {
                 assert!(jobs.cancel(&id));
                 assert_eq!(jobs.view(&id).unwrap().status, JobStatus::Canceled);
                 assert!(!jobs.cancel("nope"));
-                assert_eq!(jobs.finished(10, None).await.len(), 1);
+                assert_eq!(jobs.finished(10, None, None).await.len(), 1);
             })
             .await;
     }

@@ -240,3 +240,10 @@ body.topbar-hidden .topbar { transform: translateY(-100%); }
 .graph-add-results .result-group-label { grid-column: 1 / -1; }
 .graph-add-results .result { padding: 6px 8px; border-bottom: 0; cursor: grab; }
 .ghost-btn[aria-pressed="true"] { border-color: var(--color-primary); color: var(--color-primary); }
+
+/* Long lists: search field, clamped summaries */
+.list-search { width: 100%; margin: 4px 0 10px; padding: 8px 12px; border: 1px solid var(--color-base-300); border-radius: var(--radius-field); background: var(--color-base-200); }
+.list-search:focus { outline: none; border-color: var(--color-primary); }
+.job-row-summary, .job-row-label { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.job-row-label { -webkit-line-clamp: 1; }
+.job-history-item .ingest-jobs { margin-top: 6px; }

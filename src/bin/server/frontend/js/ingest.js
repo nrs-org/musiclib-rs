@@ -27,6 +27,8 @@ export const Ingest = (() => {
   // Update roots (GET /api/roots): the URLs the library update walks.
   let roots = [];
   let rootsError = null;
+  let rootsQuery = "";
+  let rootsShown = 20;
   // The filtering preview of the URL in the form:
   // { url, loading } | { url, data } | { url, error }.
   let preview = null;
@@ -37,7 +39,14 @@ export const Ingest = (() => {
   let editing = null;
 
   function render() {
+    const focused = document.activeElement?.id === "roots-search";
     viewEl.innerHTML = "";
+    queueMicrotask(() => {
+      if (!focused) return;
+      const input = document.getElementById("roots-search");
+      input?.focus();
+      input?.setSelectionRange(input.value.length, input.value.length);
+    });
 
     const urlInput = el("input", {
       className: "import-url-input",
@@ -351,6 +360,10 @@ export const Ingest = (() => {
   function renderRoots() {
     const enabled = roots.filter((r) => r.enabled).length;
     const updating = Jobs.isUpdating();
+    const needle = rootsQuery.trim().toLowerCase();
+    const shownRoots = needle
+      ? roots.filter((r) => `${rootName(r)} ${r.url}`.toLowerCase().includes(needle))
+      : roots;
     return [
       el("div", { className: "roots-head" }, [
         el("p", {
@@ -371,7 +384,34 @@ export const Ingest = (() => {
           : null,
       ]),
       rootsError ? el("p", { className: "rail-foot-error", text: rootsError }) : null,
-      roots.length ? el("ul", { className: "roots-list" }, roots.map(renderRoot)) : null,
+      roots.length > 8
+        ? el("input", {
+            id: "roots-search",
+            className: "list-search",
+            type: "search",
+            placeholder: "Search roots by name or URL",
+            "aria-label": "Search update roots",
+            value: rootsQuery,
+            oninput: (e) => {
+              rootsQuery = e.target.value;
+              rootsShown = 20;
+              render();
+            },
+          })
+        : null,
+      shownRoots.length ? el("ul", { className: "roots-list" }, shownRoots.slice(0, rootsShown).map(renderRoot)) : null,
+      roots.length && !shownRoots.length ? el("p", { className: "preview-note", text: `No roots match "${rootsQuery}".` }) : null,
+      shownRoots.length > rootsShown
+        ? el("button", {
+            className: "root-btn",
+            type: "button",
+            text: `Show ${Math.min(20, shownRoots.length - rootsShown)} more · ${shownRoots.length - rootsShown} left`,
+            onclick: () => {
+              rootsShown += 20;
+              render();
+            },
+          })
+        : null,
     ];
   }
 

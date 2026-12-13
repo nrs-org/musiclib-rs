@@ -19,12 +19,14 @@ import { el } from "./util.js";
 export const Jobs = (() => {
   const viewEl = document.getElementById("view-jobs");
   const badgeEls = document.querySelectorAll(".jobs-badge");
-  const HISTORY_PAGE = 50;
+  const HISTORY_PAGE = 25;
 
   const running = new Map(); // job_id -> JobView
   let finished = []; // JobView, newest first
   let historyLoaded = false;
   let moreHistory = true;
+  let historyQuery = "";
+  let historyTimer;
   let loadingHistory = false;
   let historyError = null;
   let connected = false;
@@ -408,7 +410,8 @@ export const Jobs = (() => {
     const last = finished[finished.length - 1];
     const before = more && last ? `&before=${Math.floor(Date.parse(last.created_at) / 1000)}` : "";
     try {
-      const data = await api(`/api/jobs?limit=${HISTORY_PAGE}${before}`);
+      const q = historyQuery ? `&q=${encodeURIComponent(historyQuery)}` : "";
+      const data = await api(`/api/jobs?limit=${HISTORY_PAGE}${before}${q}`);
       const page = data.finished || [];
       if (more) {
         const have = new Set(finished.map((f) => f.job_id));
@@ -427,6 +430,17 @@ export const Jobs = (() => {
     }
     loadingHistory = false;
     changed(null);
+  }
+
+  function searchHistory(q) {
+    historyQuery = q.trim();
+    clearTimeout(historyTimer);
+    historyTimer = setTimeout(() => {
+      finished = [];
+      moreHistory = true;
+      historyLoaded = false;
+      loadHistory(false);
+    }, 250);
   }
 
   async function cancel(id) {
@@ -524,7 +538,14 @@ export const Jobs = (() => {
   }
 
   function render() {
+    const focused = document.activeElement?.id === "job-history-search";
     viewEl.innerHTML = "";
+    queueMicrotask(() => {
+      if (!focused) return;
+      const input = document.getElementById("job-history-search");
+      input?.focus();
+      input?.setSelectionRange(input.value.length, input.value.length);
+    });
     const live = [...running.values()];
     viewEl.appendChild(
       el("div", { className: "import-view jobs-view" }, [
@@ -542,7 +563,16 @@ export const Jobs = (() => {
         el("p", { className: "preview-note", text: "No scheduled jobs yet." }),
         el("p", {
           className: "manifest-label",
-          text: historyLoaded && !finished.length ? "No finished jobs yet" : "History",
+          text: historyLoaded && !finished.length ? (historyQuery ? `No jobs match "${historyQuery}"` : "No finished jobs yet") : "History",
+        }),
+        el("input", {
+          id: "job-history-search",
+          className: "list-search",
+          type: "search",
+          placeholder: "Search history by title, kind or error",
+          "aria-label": "Search job history",
+          value: historyQuery,
+          oninput: (e) => searchHistory(e.target.value),
         }),
         historyError ? el("p", { className: "rail-foot-error", text: historyError }) : null,
         finished.length ? el("ul", { className: "job-history" }, finished.map(renderHistoryRow)) : null,

@@ -124,16 +124,39 @@ impl MusicDb {
 
     /// Newest first: up to `limit` rows created before `before` (unix
     /// seconds), or the newest when `None`.
-    pub async fn job_runs(&self, limit: u64, before: Option<i64>) -> Result<Vec<JobRunRow>, Error> {
+    pub async fn job_runs(
+        &self,
+        limit: u64,
+        before: Option<i64>,
+        search: Option<&str>,
+    ) -> Result<Vec<JobRunRow>, Error> {
         let rows = self
             .db
             .query_all_raw(Statement::from_sql_and_values(
                 self.db.get_database_backend(),
                 format!(
                     "SELECT {COLUMNS} FROM job_run WHERE created_at < ? \
+                     AND (? = '' OR label LIKE ? ESCAPE '\\' OR op LIKE ? ESCAPE '\\' \
+                          OR error LIKE ? ESCAPE '\\') \
                      ORDER BY created_at DESC, id DESC LIMIT ?"
                 ),
-                [before.unwrap_or(i64::MAX).into(), (limit as i64).into()],
+                {
+                    let q = search.unwrap_or("").trim();
+                    let like = format!(
+                        "%{}%",
+                        q.replace('\\', "\\\\")
+                            .replace('%', "\\%")
+                            .replace('_', "\\_")
+                    );
+                    [
+                        before.unwrap_or(i64::MAX).into(),
+                        q.into(),
+                        like.clone().into(),
+                        like.clone().into(),
+                        like.into(),
+                        (limit as i64).into(),
+                    ]
+                },
             ))
             .await?;
         rows.iter().map(row).collect()
@@ -206,8 +229,23 @@ mod tests {
         mdb.save_job_run(&done).await.unwrap();
 
         let ids = |rows: Vec<JobRunRow>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
-        assert_eq!(ids(mdb.job_runs(10, None).await.unwrap()), ["c", "b", "a"]);
-        assert_eq!(ids(mdb.job_runs(1, Some(now - 10)).await.unwrap()), ["b"]);
+        assert_eq!(
+            ids(mdb.job_runs(10, None, None).await.unwrap()),
+            ["c", "b", "a"]
+        );
+        assert_eq!(
+            ids(mdb.job_runs(1, Some(now - 10), None).await.unwrap()),
+            ["b"]
+        );
+        // Search matches the label (with LIKE wildcards taken literally).
+        let mut named = run("d", now - 5, "succeeded");
+        named.label = "Import 100% Pure_Name".into();
+        mdb.save_job_run(&named).await.unwrap();
+        assert_eq!(
+            ids(mdb.job_runs(10, None, Some("100% pure_")).await.unwrap()),
+            ["d"]
+        );
+        assert!(mdb.job_runs(10, None, Some("%")).await.unwrap().len() == 1);
         assert_eq!(
             mdb.job_run("a").await.unwrap().unwrap().finished_at,
             Some(now - 25)
