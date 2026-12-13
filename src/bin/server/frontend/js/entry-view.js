@@ -91,12 +91,11 @@ export async function viewEntry(entryId, opts = {}) {
     text: entry.entry_type === "artist" && !entry.release_date ? "" : releasedText(entry.release_date),
   });
   headingEl.appendChild(el("p", { className: "card-meta" }, [bylineEl, fromEl, dateEl]));
-  // Listening actions come first, in the heading column; the library
-  // maintenance buttons (reimport, add as root) sit quietly below them.
+  // One button bar under the hero: listening actions on the left, library
+  // maintenance (reimport, add as root) on the right.
   const actionsEl = el("div", { className: "entry-actions" });
-  headingEl.appendChild(actionsEl);
   const importActions = entryImportActions(entry.root_sources);
-  if (importActions) headingEl.appendChild(importActions);
+  const barEl = el("div", { className: "entry-bar" }, [actionsEl, importActions]);
   // Every entry shows its picture beside the heading (see `cover.rs` for
   // where it comes from — a track's is usually its release's).
   detail.appendChild(
@@ -105,6 +104,7 @@ export async function viewEntry(entryId, opts = {}) {
       headingEl,
     ])
   );
+  detail.appendChild(barEl);
 
   const dupesEl = el("section", { className: "nrs-dupes-warning", hidden: true, "data-kind": friendlyType(entry.entry_type).toLowerCase() });
   detail.appendChild(dupesEl);
