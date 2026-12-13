@@ -1,4 +1,5 @@
 // @ts-check
+import { Backend } from "./backend.js";
 import { api, postJson } from "./api.js";
 import { LiveEvents } from "./live.js";
 
@@ -93,7 +94,7 @@ export const Remote = (() => {
   }
 
   function report(fields) {
-    return fetch("/api/playback/report", {
+    return fetch(Backend.url("/api/playback/report"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ device_id: deviceId, ...fields }),

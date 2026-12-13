@@ -1,4 +1,5 @@
 // @ts-check
+import { Backend } from "./backend.js";
 
 // ---------- import mode: dedicated "add a song" screen — POST
 // /api/ingest, then poll GET /api/jobs/:id ----------
@@ -46,7 +47,7 @@ export const LiveEvents = (() => {
       retryTimer = null;
       lastSeen = Date.now();
       const old = source;
-      const s = (source = new EventSource(url));
+      const s = (source = new EventSource(Backend.url(url)));
       if (old) old.close();
       const live = () => s === source;
       s.onopen = () => {
@@ -91,6 +92,8 @@ export const LiveEvents = (() => {
   setInterval(checkAll, 5000);
   document.addEventListener("visibilitychange", () => document.hidden || checkAll());
   window.addEventListener("online", () => feeds.forEach((f) => f.reconnect()));
+  // The app moved to another server (`Backend`): every feed follows.
+  window.addEventListener("backendchange", () => feeds.forEach((f) => f.reconnect()));
   window.addEventListener("pageshow", (e) => e.persisted && feeds.forEach((f) => f.reconnect()));
   return { open };
 })();

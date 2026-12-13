@@ -1,4 +1,5 @@
 // @ts-check
+import { Backend } from "./backend.js";
 import { S } from "./state.js";
 import { renderSearchResults } from "./search.js";
 import { api, catalogNo, friendlyType, postJson } from "./api.js";
@@ -615,7 +616,7 @@ export function createGraphEditor() {
   // `different_song` block answers 409; `onBlocked` gets its message.
   async function songEdit(label, payload, { onBlocked } = {}) {
     errorEl.hidden = true;
-    const res = await fetch("/api/songs/edit", {
+    const res = await fetch(Backend.url("/api/songs/edit"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

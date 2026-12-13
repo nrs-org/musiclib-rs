@@ -10,3 +10,5 @@
 *.db-wal
 __pycache__
 /train
+dist/
+.cloudflare/

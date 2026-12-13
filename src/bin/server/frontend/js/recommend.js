@@ -1,4 +1,5 @@
 // @ts-check
+import { Backend } from "./backend.js";
 import { S } from "./state.js";
 import { api, postJson, setStatus } from "./api.js";
 import { shuffleLibraryBtn, shuffleMixBtn } from "./dom.js";
@@ -194,7 +195,7 @@ export const Recommend = (() => {
     pending = [];
     saving = (async () => {
       for (let attempt = 0; ; attempt++) {
-        const res = await fetch(PATH, {
+        const res = await fetch(Backend.url(PATH), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(doc),

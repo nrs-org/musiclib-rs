@@ -1,10 +1,11 @@
 // @ts-check
+import { Backend } from "./backend.js";
 import { S } from "./state.js";
 import { api } from "./api.js";
 import { el } from "./util.js";
 
 export function coverUrl(entryId) {
-  return `/api/entries/${entryId}/cover?rev=${S.coverRev}`;
+  return Backend.url(`/api/entries/${entryId}/cover?rev=${S.coverRev}`);
 }
 
 // A picture box: the entry's cover, faded in once loaded, over the title's

@@ -1,4 +1,5 @@
 // @ts-check
+import { Backend } from "./backend.js";
 import { api } from "./api.js";
 import { Server } from "./server.js";
 import { el } from "./util.js";
@@ -87,7 +88,7 @@ export const Spotify = (() => {
   }
 
   async function sendJson(method, path, payload) {
-    const res = await fetch(path, {
+    const res = await fetch(Backend.url(path), {
       method,
       headers: { "Content-Type": "application/json", "X-Musiclib-Spotify": "1" },
       body: payload === undefined ? undefined : JSON.stringify(payload),
@@ -175,7 +176,7 @@ export const Spotify = (() => {
     if (!status.connected) return null;
     accessRequest ||= (async () => {
       try {
-        const res = await fetch("/api/spotify/token", { headers: { "X-Musiclib-Spotify": "1" } });
+        const res = await fetch(Backend.url("/api/spotify/token"), { headers: { "X-Musiclib-Spotify": "1" } });
         if (res.status === 409) {
           // Spotify revoked the login, or another device disconnected it.
           await loadStatus();
@@ -350,7 +351,7 @@ export const Spotify = (() => {
     const token = await getValidAccessToken();
     if (!isCurrent()) return;
     wanted = true;
-    const res = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${device}`, {
+    const res = await fetch(Backend.url(`https://api.spotify.com/v1/me/player/play?device_id=${device}`), {
       method: "PUT",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ uris: spotifyIds.map((id) => `spotify:track:${id}`), position_ms: Math.round(positionMs) }),

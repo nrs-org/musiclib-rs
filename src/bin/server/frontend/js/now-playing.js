@@ -1,4 +1,5 @@
 // @ts-check
+import { Backend } from "./backend.js";
 import { S } from "./state.js";
 import { api, friendlyType, postJson } from "./api.js";
 import { editionKind } from "./editions.js";
@@ -159,7 +160,7 @@ export const NowPlaying = (() => {
 
   async function nrsStatus() {
     try {
-      const res = await fetch("/api/nrs/status");
+      const res = await fetch(Backend.url("/api/nrs/status"));
       nrs = res.status === 404 ? { available: false, absent: true } : await res.json();
     } catch (e) {
       nrs = { available: false, error: e.message };
@@ -169,7 +170,7 @@ export const NowPlaying = (() => {
 
   async function fetchAnchors() {
     try {
-      const res = await fetch("/api/nrs/anchors");
+      const res = await fetch(Backend.url("/api/nrs/anchors"));
       scoreAnchors = res.ok ? await res.json() : { available: false, lanes: {} };
     } catch {
       scoreAnchors = { available: false, lanes: {} };

@@ -136,3 +136,25 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
 /* Settings: the per-device "Allow" tick on each playback source. */
 .provider-pref-allow { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 10px; font-size: 13px; color: var(--ink-soft); cursor: pointer; }
 .provider-pref-allow input { width: 18px; height: 18px; accent-color: var(--color-primary); }
+
+/* Hosted app: first-run setup and the servers list. */
+.servers-setup { position: fixed; inset: 0; z-index: 200; overflow: auto; display: flex; justify-content: center; align-items: flex-start; padding: calc(40px + var(--safe-t)) 20px 40px; background: var(--color-base-100); }
+.servers-card { width: 100%; max-width: 560px; }
+.servers-card .page-title { margin-bottom: 8px; }
+.servers-lede { margin: 0 0 24px; color: var(--ink-soft); line-height: 1.5; }
+.servers-form { display: grid; gap: 14px; }
+.servers-row { display: grid; grid-template-columns: 120px 1fr auto; gap: 8px; align-items: center; }
+.servers-input { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; font-size: 16px; color: var(--ink); background: var(--color-base-200); border: 1px solid var(--color-base-300); border-radius: var(--radius-field); }
+.servers-input:focus { outline: none; border-color: var(--color-primary); box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-primary) 25%, transparent); }
+.servers-remove { min-height: 44px; }
+.servers-form > .ghost-btn { justify-self: start; min-height: 44px; }
+.servers-actions { margin-top: 18px; }
+.servers-actions .btn-primary { min-height: 48px; padding: 12px 28px; font-size: 16px; }
+@media (max-width: 560px) {
+  .servers-row { grid-template-columns: 1fr auto; }
+  .servers-row .servers-url { grid-column: 1 / -1; grid-row: 2; }
+  .servers-actions .btn-primary { width: 100%; }
+}
+.servers-status { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.servers-status li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.servers-why { color: var(--color-error); }

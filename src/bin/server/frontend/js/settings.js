@@ -1,5 +1,7 @@
 // @ts-check
+import { Backend } from "./backend.js";
 import { installSection } from "./install.js";
+import { serversSection } from "./servers.js";
 import { S } from "./state.js";
 import { api } from "./api.js";
 import { PLATFORM_COLOR, providerLabel } from "./consts.js";
@@ -29,7 +31,7 @@ export function discordSettings() {
   async function act(method, path, data) {
     content.querySelectorAll("button").forEach((b) => b.disabled = true);
     try {
-      const response = await fetch(`/api/discord/${path}`, {
+      const response = await fetch(Backend.url(`/api/discord/${path}`), {
         method, headers: { "Content-Type": "application/json", "X-Musiclib-Discord": "1" },
         body: data && JSON.stringify(data),
       });
@@ -84,7 +86,7 @@ export function discordSettings() {
 
 export const LastFmSettings = (() => {
   async function send(method, path, payload) {
-    const response = await fetch(`/api/lastfm/${path}`, {
+    const response = await fetch(Backend.url(`/api/lastfm/${path}`), {
       method,
       headers: { "Content-Type": "application/json" },
       body: payload === undefined ? undefined : JSON.stringify(payload),
@@ -174,7 +176,7 @@ export const YouTubeMode = (() => {
     ["signed_in_history", "Signed in + history from the server", "Both. YouTube may stop Premium playback when the server reports a play on the same account."],
   ];
   let mode = "signed_in";
-  const ready = fetch("/api/youtube/playback")
+  const ready = fetch(Backend.url("/api/youtube/playback"))
     .then((res) => (res.ok ? res.json() : null))
     .then((value) => {
       if (value?.mode) mode = value.mode;
@@ -205,7 +207,7 @@ export const YouTubeMode = (() => {
 // radio and the YouTube mix.
 export const YouTubeAccountSettings = (() => {
   async function send(method, path, payload) {
-    const response = await fetch(`/api/youtube/account${path}`, {
+    const response = await fetch(Backend.url(`/api/youtube/account${path}`), {
       method,
       headers: { "Content-Type": "application/json" },
       body: payload === undefined ? undefined : JSON.stringify(payload),
@@ -232,7 +234,7 @@ export const YouTubeAccountSettings = (() => {
       const previous = YouTubeMode.mode;
       select.disabled = true;
       describe();
-      fetch("/api/youtube/playback", {
+      fetch(Backend.url("/api/youtube/playback"), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: wanted }),
@@ -424,7 +426,7 @@ export const Settings = (() => {
     viewEl.appendChild(
       el("div", { className: "settings-view has-mix" }, [
         el("h1", { className: "page-title", text: "Settings" }),
-        el("div", { className: "settings-group" }, [el("h2", { className: "settings-group-title", text: "App" }), installSection()]),
+        el("div", { className: "settings-group" }, [el("h2", { className: "settings-group-title", text: "App" }), installSection(), serversSection()].filter(Boolean)),
         el("div", { className: "settings-group" }, [
           el("h2", { className: "settings-group-title", text: "Playback" }),
         el("div", { className: "settings-section" }, [

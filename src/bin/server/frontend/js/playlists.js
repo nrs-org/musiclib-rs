@@ -1,4 +1,5 @@
 // @ts-check
+import { Backend } from "./backend.js";
 import { S } from "./state.js";
 import { api, setStatus } from "./api.js";
 import { artBox } from "./art.js";
@@ -28,7 +29,7 @@ export const Playlists = (() => {
   let saving = Promise.resolve();
 
   async function send(method, path, payload) {
-    const res = await fetch(path, {
+    const res = await fetch(Backend.url(path), {
       method,
       headers: { "Content-Type": "application/json" },
       body: payload === undefined ? undefined : JSON.stringify(payload),

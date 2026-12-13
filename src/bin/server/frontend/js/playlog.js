@@ -1,4 +1,5 @@
 // @ts-check
+import { Backend } from "./backend.js";
 import { api, postJson } from "./api.js";
 import { ShuffleMix } from "./shuffle-mix.js";
 
@@ -53,10 +54,10 @@ export const PlayLog = (() => {
     play.reported = play.listened;
     if (final) play.sentFinal = true;
     if (useBeacon && navigator.sendBeacon) {
-      navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
+      navigator.sendBeacon(Backend.url(url), new Blob([body], { type: "application/json" }));
       return;
     }
-    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body })
+    fetch(Backend.url(url), { method: "POST", headers: { "Content-Type": "application/json" }, body })
       .then((res) => {
         if (!res.ok) throw new Error(res.statusText);
       })
