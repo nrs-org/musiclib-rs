@@ -22,21 +22,10 @@ export function pageOf(mode) {
   return mode === "library" || mode === "graph" ? "entry" : mode;
 }
 
-/** A short fade on the page that just appeared (skipped for reduced motion).
- *  Opacity only: no movement, so nothing shifts while content renders. */
-function enter(page) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const el = PAGES[page];
-  if (el.classList.contains("page-enter")) return; // already fading in
-  el.classList.add("page-enter");
-  el.addEventListener("animationend", () => el.classList.remove("page-enter"), { once: true });
-}
-
 let shownPage = null;
 
 export function setMode(mode) {
   const page = pageOf(mode);
-  const from = shownPage;
   shownPage = page;
   S.currentMode = mode;
   for (const [name, el] of Object.entries(PAGES)) el.hidden = name !== page;
@@ -57,7 +46,6 @@ export function setMode(mode) {
   Player.setStageMode(page === "player", playerStageMountEl);
   if (page === "player") refreshPlayerStageVisibility();
   if (page !== "entry" || !S.keepScroll) window.scrollTo(0, 0);
-  if (from !== null && from !== page) enter(page);
 }
 
 /** The entry page's Details tab: reuses what's rendered when it's current. */

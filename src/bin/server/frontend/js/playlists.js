@@ -219,12 +219,17 @@ export const Playlists = (() => {
 
   // ---------- the index ----------
 
-  async function showIndex({ push = true } = {}) {
+  // `quiet`: the index is already on screen (coming back to the tab), so
+  // keep it there while the list reloads, and swap the fresh copy in after.
+  async function showIndex({ push = true, quiet = false } = {}) {
     shownId = null;
     setPath("/playlists", push);
     setMode("playlists");
-    const page = el("div", { className: "detail playlists-index enter" });
-    viewEl.replaceChildren(page);
+    const prev = viewEl.firstChild;
+    const page = el("div", { className: "detail playlists-index" + (quiet ? "" : " enter") });
+    if (!quiet) viewEl.replaceChildren(page);
+    const mounted = () => viewEl.firstChild === (quiet ? prev : page);
+    const finish = () => { if (quiet && mounted()) viewEl.replaceChildren(page); };
     page.appendChild(el("h1", { className: "page-title", text: "Playlists" }));
 
     const input = el("input", {
@@ -261,9 +266,10 @@ export const Playlists = (() => {
       playlists = await list();
     } catch (err) {
       page.appendChild(el("p", { className: "note", text: err.message }));
+      finish();
       return;
     }
-    if (viewEl.firstChild !== page) return;
+    if (!mounted()) return;
     if (!playlists.length) {
       page.appendChild(
         el("p", {
@@ -271,6 +277,7 @@ export const Playlists = (() => {
           text: "No playlists yet. Name one above, or add a track to a new one from its add-to-playlist button.",
         })
       );
+      finish();
       return;
     }
     page.appendChild(
@@ -302,6 +309,7 @@ export const Playlists = (() => {
         )
       )
     );
+    finish();
   }
 
   function changedText(unix) {
@@ -603,6 +611,9 @@ export const Playlists = (() => {
     show,
     addButton,
     // The mode switcher: back to the playlist last shown, else the index.
-    open: () => (shownId == null ? showIndex() : show(shownId)),
+    open: () =>
+      shownId == null
+        ? showIndex({ quiet: !!viewEl.querySelector(".playlists-index") })
+        : show(shownId, { enter: false }),
   };
 })();
