@@ -9,7 +9,10 @@ use tracing::warn;
 
 use crate::providers::types::{Alias, Contribution, EntrySpecificData, EntryType, Privacy};
 
+pub mod edge;
 pub mod listening;
+
+pub use edge::{EDGE_ID_BASE, EdgeOpRecord, RejectedEdgeOp};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -4918,9 +4921,20 @@ impl MusicDb {
     /// Starts a play of `entry_id` at `started_at` (unix seconds), with
     /// nothing heard yet. Returns the play's id.
     pub async fn start_play(&self, entry_id: i64, started_at: i64) -> Result<i64, Error> {
+        self.start_play_as(None, entry_id, started_at).await
+    }
+
+    /// `start_play`, as row `id` when given (an edge-created play, see
+    /// `edge`) rather than the next free one.
+    pub async fn start_play_as(
+        &self,
+        id: Option<i64>,
+        entry_id: i64,
+        started_at: i64,
+    ) -> Result<i64, Error> {
         let _guard = self.write_lock.lock().await;
         let result = play_event::Entity::insert(play_event::ActiveModel {
-            id: sea_orm::ActiveValue::NotSet,
+            id: id.map_or(sea_orm::ActiveValue::NotSet, Set),
             entry_id: Set(entry_id),
             started_at: Set(started_at),
             listened_seconds: Set(0.0),

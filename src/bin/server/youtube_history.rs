@@ -12,8 +12,8 @@
 //! signed-in embed on the same Premium account that can stop the embed:
 //! YouTube takes the pings for the account playing somewhere else.
 //!
-//! `plays` calls `play_started` and `play_progressed` after each report it
-//! stores; both work in the background, and a failure is only logged.
+//! `plays` calls `report` after storing a live play or progress update.
+//! Reporting runs in the background and a failure is only logged.
 //!
 //! - `GET /api/youtube/playback`: `{"mode", "signed_in", "history"}`.
 //! - `PUT /api/youtube/playback` `{"mode"}`: one of `Mode`'s names.
@@ -22,8 +22,12 @@ use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context as _, bail};
 use hyper::{Method, StatusCode};
+use musiclib_rs::player::{
+    plays::{Event, Watch},
+    youtube::{Mode, PATH, SETTING, mode},
+};
 use musiclib_rs::providers::backends::youtube_api::{self, canonicalize::match_video_url};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::{debug, info, warn};
 
@@ -34,44 +38,6 @@ use crate::{
     state::AppState,
     youtube_radio,
 };
-
-const PATH: &str = "/api/youtube/playback";
-/// The `setting` holding the `Mode`.
-const SETTING: &str = "youtube_playback";
-
-/// Whether the embed plays signed in, and whether plays are reported to
-/// the account's histories.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Mode {
-    SignedOut,
-    SignedOutHistory,
-    /// How the player worked before it reported history.
-    #[default]
-    SignedIn,
-    SignedInHistory,
-}
-
-impl Mode {
-    fn signed_in(self) -> bool {
-        matches!(self, Self::SignedIn | Self::SignedInHistory)
-    }
-
-    fn history(self) -> bool {
-        matches!(self, Self::SignedOutHistory | Self::SignedInHistory)
-    }
-
-    fn name(self) -> String {
-        serde_json::to_value(self)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .expect("a unit variant serializes to its name")
-    }
-
-    fn answer(self) -> Value {
-        json!({ "mode": self, "signed_in": self.signed_in(), "history": self.history() })
-    }
-}
 
 pub fn handles(path: &str) -> bool {
     path == PATH
@@ -105,59 +71,32 @@ pub async fn route(state: &Arc<AppState>, method: &Method, body: &[u8]) -> Hyper
     }
 }
 
-async fn mode(state: &AppState) -> Mode {
-    match state.db.setting(SETTING).await {
-        Ok(Some(value)) => serde_json::from_value(Value::String(value)).unwrap_or_default(),
-        Ok(None) => Mode::default(),
-        Err(e) => {
-            warn!("reading the {SETTING} setting: {e}");
-            Mode::default()
-        }
-    }
-}
-
 async fn enabled(state: &AppState) -> bool {
     mode(state).await.history()
 }
 
-/// What a play's progress report says of the watching, for YouTube's watch
-/// time (see `plays`).
-#[derive(Debug, Default, Deserialize)]
-pub struct Watch {
-    /// `[from, to]` positions heard since the last report; `None` from a
-    /// client that doesn't say (the helper then counts the time heard).
-    #[serde(default)]
-    pub segments: Option<Vec<[f64; 2]>>,
-    #[serde(default)]
-    pub position: Option<f64>,
-    /// The play's last report: it ended, was skipped or stopped.
-    #[serde(default, rename = "final")]
-    pub is_final: bool,
-}
-
-/// Play `play_id` of `entry_id` started (or resumed on another device),
-/// queued from `list` if a YouTube playlist.
-pub fn play_started(state: &Arc<AppState>, play_id: i64, entry_id: i64, list: Option<YoutubeList>) {
+/// Only the primary server reports live plays to the account.
+pub fn report(state: &Arc<AppState>, event: Event) {
     let state = Arc::clone(state);
     tokio::spawn(async move {
         if !enabled(&state).await {
             return;
         }
-        if let Err(e) = start(&state, play_id, entry_id, list).await {
-            warn!(play_id, entry_id, "youtube history: {e:#}");
-        }
-    });
-}
-
-/// Play `play_id` reported more listening.
-pub fn play_progressed(state: &Arc<AppState>, play_id: i64, watch: Watch) {
-    let state = Arc::clone(state);
-    tokio::spawn(async move {
-        if !enabled(&state).await {
-            return;
-        }
-        if let Err(e) = progress(&state, play_id, watch).await {
-            warn!(play_id, "youtube history: {e:#}");
+        match event {
+            Event::Started {
+                play_id,
+                entry_id,
+                list,
+            } => {
+                if let Err(e) = start(&state, play_id, entry_id, list).await {
+                    warn!(play_id, entry_id, "youtube history: {e:#}");
+                }
+            }
+            Event::Progressed { play_id, watch } => {
+                if let Err(e) = progress(&state, play_id, watch).await {
+                    warn!(play_id, "youtube history: {e:#}");
+                }
+            }
         }
     });
 }
@@ -242,21 +181,6 @@ async fn post(path: &str, body: Value) -> anyhow::Result<Option<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn modes_round_trip_by_name_and_say_what_they_do() {
-        for (name, signed_in, history) in [
-            ("signed_out", false, false),
-            ("signed_out_history", false, true),
-            ("signed_in", true, false),
-            ("signed_in_history", true, true),
-        ] {
-            let mode: Mode = serde_json::from_value(Value::String(name.into())).unwrap();
-            assert_eq!(mode.name(), name);
-            assert_eq!((mode.signed_in(), mode.history()), (signed_in, history));
-        }
-        assert_eq!(Mode::default(), Mode::SignedIn);
-    }
 
     #[test]
     fn watch_reports_parse_with_and_without_details() {

@@ -4,23 +4,20 @@
 //! Every other source is public. Whatever shares from the library
 //! (`discord_presence`) shares only a source this says is public.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, LazyLock},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::LazyLock, time::Duration};
 
-use hyper::StatusCode;
-use musiclib_rs::{
+use crate::{
     musicdb::{MusicDb, PairPrivacy},
     providers::types::Privacy,
 };
+use hyper::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{
+use crate::player::{
+    Core,
+    ops::Op,
     respond::{self, HyperResponse},
-    state::AppState,
 };
 
 type Pair = (String, String);
@@ -209,7 +206,7 @@ struct SetRequest {
 /// `POST /api/source-privacy` — `{source, identifier, privacy}`: the user's
 /// own call on who can see a YouTube source (`"public"`, `"unlisted"`,
 /// `"private"`), or `null` to go by what YouTube says.
-pub async fn set(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
+pub async fn set(state: &Core, body: &[u8]) -> HyperResponse {
     let req: SetRequest = match serde_json::from_slice(body) {
         Ok(req) => req,
         Err(e) => return respond::error(StatusCode::BAD_REQUEST, "invalid_input", &e.to_string()),
@@ -221,20 +218,17 @@ pub async fn set(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
             "only YouTube sources have a privacy",
         );
     }
-    match state
-        .db
-        .set_manual_privacy(&req.source, &req.identifier, req.privacy)
-        .await
-    {
-        Ok(()) => respond::json(
+    let op = Op::SourcePrivacy {
+        source: req.source.clone(),
+        identifier: req.identifier.clone(),
+        privacy: req.privacy,
+    };
+    match state.submit(op).await {
+        Ok(_) => respond::json(
             StatusCode::OK,
             json!({ "source": req.source, "identifier": req.identifier, "manual": req.privacy }),
         ),
-        Err(e) => respond::error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
-            &e.to_string(),
-        ),
+        Err(e) => respond::op_error(e),
     }
 }
 

@@ -20,19 +20,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::musicdb::{DisplayGroups, MainCredit, MusicDb};
 use bytes::Bytes;
 use futures::StreamExt as _;
 use http_body_util::{BodyExt as _, StreamBody};
 use hyper::{Response, StatusCode, body::Frame};
-use musiclib_rs::musicdb::{DisplayGroups, MainCredit, MusicDb};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::watch;
 
-use crate::{
-    preferences,
+use crate::player::{
+    Core, preferences,
     respond::{self, HyperResponse},
-    state::AppState,
 };
 
 /// Keep at least this many tracks ahead of the current one (when repeat is
@@ -485,13 +484,13 @@ struct Credited {
 
 /// One name on the artist line, with the artist entry it opens.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct CreditedArtist {
-    pub(crate) entry_id: i64,
-    pub(crate) name: String,
-    pub(crate) join_phrase: String,
+pub struct CreditedArtist {
+    pub entry_id: i64,
+    pub name: String,
+    pub join_phrase: String,
 }
 
-pub(crate) fn credit_line(artists: &[CreditedArtist]) -> String {
+pub fn credit_line(artists: &[CreditedArtist]) -> String {
     artists
         .iter()
         .map(|a| format!("{}{}", a.name, a.join_phrase))
@@ -738,7 +737,7 @@ impl PlaybackHub {
         if items.is_empty() {
             return;
         }
-        if let Err(e) = crate::preferences::fill_titles(&db, &mut items).await {
+        if let Err(e) = crate::player::preferences::fill_titles(&db, &mut items).await {
             tracing::warn!("couldn't fill the queue's missing titles: {e:#}");
             return;
         }
@@ -977,14 +976,14 @@ impl Drop for ConnectionGuard {
 /// credits it as on this track, else the canonical name of its artist
 /// identity — so an auto-generated YouTube "… - Topic" channel linked to the
 /// artist reads as the artist.
-pub(crate) async fn artist_line(
+pub async fn artist_line(
     db: &MusicDb,
     entry_id: i64,
     mounted: Option<&str>,
 ) -> anyhow::Result<Vec<CreditedArtist>> {
     // Every entry soft-linked to the track: its sources are spread over
     // them (a Discogs track, the MusicBrainz recording, the YouTube upload).
-    let members = crate::entries::component_members(db, entry_id).await?;
+    let members = crate::player::entries::component_members(db, entry_id).await?;
     let credits: Vec<MainCredit> = db
         .main_artist_credits(&members)
         .await?
@@ -993,7 +992,7 @@ pub(crate) async fn artist_line(
         .collect();
     let credits = credited_artists(&credits, mounted);
     let ids: Vec<_> = credits.iter().map(|c| c.artist_entry_id).collect();
-    let summaries = crate::entries::entry_summaries(db, &ids).await?;
+    let summaries = crate::player::entries::entry_summaries(db, &ids).await?;
     let overrides = db.credit_display_names(&members).await?;
     Ok(render_artist_line(
         &credits, &summaries, &overrides, &members,
@@ -1002,7 +1001,7 @@ pub(crate) async fn artist_line(
 
 /// `artist_line` of each of `ids`, with no mounted source, in one batch of
 /// queries rather than a batch per track, for pages that show editions.
-pub(crate) async fn artist_lines(
+pub async fn artist_lines(
     db: &MusicDb,
     ids: &[i64],
 ) -> anyhow::Result<HashMap<i64, Vec<CreditedArtist>>> {
@@ -1011,7 +1010,7 @@ pub(crate) async fn artist_lines(
 }
 
 /// Credits and artist names from each graph node's own sources.
-pub(crate) async fn own_artist_lines(
+pub async fn own_artist_lines(
     db: &MusicDb,
     ids: &[i64],
 ) -> anyhow::Result<HashMap<i64, Vec<CreditedArtist>>> {
@@ -1061,9 +1060,9 @@ async fn artist_lines_with_groups(
         .into_iter()
         .collect();
     let summaries = if groups.is_some() {
-        crate::entries::entry_summaries(db, &artist_ids).await?
+        crate::player::entries::entry_summaries(db, &artist_ids).await?
     } else {
-        crate::entries::own_entry_summaries(db, &artist_ids).await?
+        crate::player::entries::own_entry_summaries(db, &artist_ids).await?
     };
     let overrides = db.credit_display_names(&all_members).await?;
     Ok(credited
@@ -1080,7 +1079,7 @@ async fn artist_lines_with_groups(
 /// `members` (`overrides` may hold other tracks' too).
 fn render_artist_line(
     credits: &[&MainCredit],
-    summaries: &HashMap<i64, crate::entries::EntrySummary>,
+    summaries: &HashMap<i64, crate::player::entries::EntrySummary>,
     overrides: &[(i64, i64, String)],
     members: &[i64],
 ) -> Vec<CreditedArtist> {
@@ -1094,7 +1093,7 @@ fn render_artist_line(
             c.artist_entry_id == artist.entry_id
                 || artist.soft_linked_ids.contains(&c.artist_entry_id)
         })
-        && let Some(name) = crate::entries::credit_name(overrides, members, artist)
+        && let Some(name) = crate::player::entries::credit_name(overrides, members, artist)
     {
         let imported_line: Option<String> = credits
             .iter()
@@ -1121,7 +1120,7 @@ fn render_artist_line(
         let Some(artist) = summaries.get(&c.artist_entry_id) else {
             continue;
         };
-        let name = crate::entries::credit_name(overrides, members, artist)
+        let name = crate::player::entries::credit_name(overrides, members, artist)
             .filter(|_| !use_imported_credit)
             .or(c.credited_name.as_deref().filter(|n| !n.is_empty()))
             .or(artist.title.as_deref());
@@ -1183,7 +1182,7 @@ fn credited_artists<'a>(
 
 /// `GET /api/playback` — the current snapshot (debugging; the frontend
 /// uses the SSE feed).
-pub fn snapshot(state: &Arc<AppState>) -> HyperResponse {
+pub fn snapshot(state: &Core) -> HyperResponse {
     respond::json(StatusCode::OK, state.playback.lock().snapshot())
 }
 
@@ -1191,10 +1190,7 @@ pub fn snapshot(state: &Arc<AppState>) -> HyperResponse {
 /// caller as a device for as long as the stream stays open, and streams a
 /// full snapshot (`data:` line) on every change. `page` is the caller's
 /// page load, which tells a reconnect from a reload.
-pub fn events(
-    state: &Arc<AppState>,
-    query: &std::collections::HashMap<String, String>,
-) -> HyperResponse {
+pub fn events(state: &Core, query: &std::collections::HashMap<String, String>) -> HyperResponse {
     let Some(device) = query.get("device_id").filter(|d| !d.is_empty()) else {
         return respond::error(
             StatusCode::BAD_REQUEST,
@@ -1227,7 +1223,7 @@ pub fn events(
                 let snap = rx.borrow_and_update().clone();
                 Bytes::from(format!("data: {snap}\n\n"))
             }
-            _ = tokio::time::sleep(KEEPALIVE) => Bytes::from_static(crate::jobs_api::PING),
+            _ = tokio::time::sleep(KEEPALIVE) => Bytes::from_static(crate::player::respond::PING),
         };
         Some((chunk, (rx, guard, false)))
     });
@@ -1336,7 +1332,7 @@ struct CommandRequest {
 type CommandError = (StatusCode, &'static str);
 
 /// `POST /api/playback/command` — `{device_id, type, ...}`.
-pub async fn command(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
+pub async fn command(state: &Core, body: &[u8]) -> HyperResponse {
     let mut req: CommandRequest = match serde_json::from_slice(body) {
         Ok(r) => r,
         Err(e) => {
@@ -1570,7 +1566,7 @@ struct Advanced {
 /// `POST /api/playback/report` — the active device saying what its embed
 /// is actually doing. Anything from another device, or about a track that
 /// has since been replaced, is ignored (`accepted: false`).
-pub fn report(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
+pub fn report(state: &Core, body: &[u8]) -> HyperResponse {
     let r: Report = match serde_json::from_slice(body) {
         Ok(r) => r,
         Err(e) => {
@@ -1657,8 +1653,8 @@ mod tests {
 
     #[tokio::test]
     async fn queued_stubs_follow_their_source_through_a_merge() {
-        use musiclib_rs::pipeline::{ingest::save_stubs, state::StubInfo};
-        use musiclib_rs::providers::types::EntryType;
+        use crate::pipeline::{ingest::save_stubs, state::StubInfo};
+        use crate::providers::types::EntryType;
         let db = MusicDb::new("sqlite::memory:").await.unwrap();
         let stub = |url: &str| {
             let info = StubInfo {
@@ -2054,7 +2050,7 @@ mod tests {
 
     #[tokio::test]
     async fn graph_credits_use_each_tracks_own_artists() {
-        use musiclib_rs::{
+        use crate::{
             musicdb::{PROVIDER_ORIGIN, SAME_IDENTITY},
             providers::types::{Alias, Contribution, EntryType},
         };
@@ -2121,7 +2117,7 @@ mod tests {
 
     #[tokio::test]
     async fn artist_credits_preserve_names_punctuation_and_renames() {
-        use musiclib_rs::providers::types::{Alias, Contribution, EntryType};
+        use crate::providers::types::{Alias, Contribution, EntryType};
 
         let db = MusicDb::new("sqlite::memory:").await.unwrap();
         let mut ids = Vec::new();
@@ -2196,7 +2192,9 @@ mod tests {
             serde_json::to_value(&renamed).unwrap()[1]["join_phrase"],
             ") & "
         );
-        let edited = crate::entries::entry_credits(&db, ids[0]).await.unwrap();
+        let edited = crate::player::entries::entry_credits(&db, ids[0])
+            .await
+            .unwrap();
         assert_eq!(
             edited.iter().find(|c| c.artist_id == ids[2]).unwrap().name,
             "Renamed actor"
@@ -2206,7 +2204,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(artist_line(&db, ids[0], None).await.unwrap(), line);
-        let reset = crate::entries::entry_credits(&db, ids[0]).await.unwrap();
+        let reset = crate::player::entries::entry_credits(&db, ids[0])
+            .await
+            .unwrap();
         assert_eq!(
             reset.iter().find(|c| c.artist_id == ids[2]).unwrap().name,
             "Same name"

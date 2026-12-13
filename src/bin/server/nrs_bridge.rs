@@ -1235,6 +1235,27 @@ struct ScoreRequest {
     add: Vec<Map<String, Value>>,
 }
 
+/// A score the edge queued (docs/plan-edge-server.md), sent to NRS now.
+/// An NRS that can't be reached is worth retrying; one that turns the score
+/// down won't take it later either.
+pub(crate) async fn score_from_edge(
+    state: &Arc<AppState>,
+    request: &Value,
+) -> Result<(), musiclib_rs::player::ops::OpError> {
+    use musiclib_rs::player::ops::OpError;
+    if status(state).await["available"] != json!(true) {
+        return Err(OpError::Internal("the NRS app isn't reachable".into()));
+    }
+    let body = serde_json::to_vec(request).map_err(|e| OpError::Invalid(e.to_string()))?;
+    match score(state, &body).await {
+        Ok(_) => Ok(()),
+        Err(BridgeError::BadRequest(m)) => Err(OpError::Invalid(m)),
+        Err(BridgeError::NotFound) => Err(OpError::Invalid("not found in NRS".into())),
+        Err(BridgeError::Nrs(e)) => Err(OpError::Invalid(format!("NRS: {e:#}"))),
+        Err(BridgeError::Internal(e)) => Err(OpError::Internal(format!("{e:#}"))),
+    }
+}
+
 async fn score(state: &Arc<AppState>, body: &[u8]) -> Result<Value, BridgeError> {
     let request: ScoreRequest = serde_json::from_slice(body)
         .map_err(|e| BridgeError::BadRequest(format!("bad score request: {e}")))?;

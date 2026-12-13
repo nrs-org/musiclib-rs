@@ -33,9 +33,13 @@
           musiclib = pkgs.callPackage ./nix/musiclib.nix { craneLib = crane.mkLib pkgs; };
           ytdlp-server = pkgs.callPackage ./nix/ytdlp-server.nix { inherit musiclib; };
           ytmusicapi-server = pkgs.callPackage ./nix/ytmusicapi-server.nix { };
+          musiclib-edge = pkgs.callPackage ./nix/musiclib-edge.nix { craneLib = crane.mkLib pkgs; };
           default = musiclib;
         }
       );
+
+      # The edge server on a NixOS VPS (docs/plan-edge-server.md).
+      nixosModules.edge = import ./nix/edge-module.nix self.packages;
 
       checks = forEachSystem (system: {
         pre-commit-check = git-hooks.lib.${system}.run {

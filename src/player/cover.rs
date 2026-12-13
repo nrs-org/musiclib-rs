@@ -22,11 +22,11 @@
 
 use std::collections::HashSet;
 
+use crate::musicdb::{MusicDb, PairImageRow};
 use bytes::Bytes;
 use hyper::StatusCode;
-use musiclib_rs::musicdb::{MusicDb, PairImageRow};
 
-use crate::{
+use crate::player::{
     entries::component_members,
     respond::{self, HyperResponse},
 };
@@ -50,7 +50,7 @@ const FOUND_MAX_AGE: u32 = 24 * 60 * 60;
 const MISSING_MAX_AGE: u32 = 10 * 60;
 
 /// Where `source` falls in `PROVIDER_ORDER`, unlisted ones last.
-pub(crate) fn provider_rank(source: &str) -> usize {
+pub fn provider_rank(source: &str) -> usize {
     PROVIDER_ORDER
         .iter()
         .position(|p| *p == source)
@@ -221,7 +221,7 @@ pub async fn cover(db: &MusicDb, entry_id: i64) -> HyperResponse {
 
 #[cfg(test)]
 mod tests {
-    use musiclib_rs::musicdb::PairImageRow;
+    use crate::musicdb::PairImageRow;
 
     use super::{best, best_square};
 

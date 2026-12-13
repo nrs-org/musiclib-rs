@@ -45,6 +45,10 @@ name = "server"
 path = "src/bin/server/main.rs"
 
 [[bin]]
+name = "edge"
+path = "src/bin/edge/main.rs"
+
+[[bin]]
 name = "migrate_http_cache"
 path = "src/bin/migrate_http_cache.rs"
 

@@ -39,7 +39,7 @@ use serde_json::json;
 
 use crate::{
     entries::component_members,
-    player::embed_for,
+    library::embed_for,
     respond::{self, HyperResponse},
     state::AppState,
 };

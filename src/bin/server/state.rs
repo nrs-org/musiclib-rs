@@ -6,7 +6,6 @@ use std::sync::{Arc, atomic::AtomicBool};
 
 use musiclib_rs::{
     http::{HttpClient, quota::QuotaLedger},
-    musicdb::MusicDb,
     pipeline::softmatch::SoftMatchConfig,
     providers::{
         FetchProvider,
@@ -17,15 +16,19 @@ use musiclib_rs::{
 use sea_orm::DatabaseConnection;
 
 use crate::jobs::JobManager;
-#[cfg(feature = "player")]
-use crate::playback::PlaybackHub;
 
 /// Shared server state, handed to every request handler behind one `Arc`.
 /// Both route groups (`store_protocol`, `player`) read from the same
 /// `MusicDb`/provider set so there's exactly one process writing to
 /// `musiclib.db`.
 pub struct AppState {
-    pub db: MusicDb,
+    /// The library DB, playback session and settings the player shares
+    /// with the edge server (`musiclib_rs::player`). `AppState` derefs to it,
+    /// so `state.db` and `state.playback` read as before.
+    #[cfg(feature = "player")]
+    pub core: musiclib_rs::player::Core,
+    #[cfg(not(feature = "player"))]
+    pub db: musiclib_rs::musicdb::MusicDb,
     /// Built over a listing store that serves snapshots (`ListingMode::Cached`):
     /// an ingest sees what the last update saw. A job that refreshes
     /// listings (an update, an ingest asking to) builds its own from
@@ -67,10 +70,6 @@ pub struct AppState {
     pub nrs_anchors_db: Option<PathBuf>,
     #[cfg(feature = "nrs")]
     pub nrs_pool: Mutex<Option<Arc<crate::nrs_pool::NrsPool>>>,
-    /// The player's one playback session (queue, devices, position) — see
-    /// `playback`.
-    #[cfg(feature = "player")]
-    pub playback: Arc<PlaybackHub>,
     #[cfg(feature = "nrs")]
     pub nrs_bridge: crate::nrs_bridge::BridgeState,
     /// The player's Spotify login, shared by every device — see
@@ -79,7 +78,13 @@ pub struct AppState {
     pub spotify: crate::spotify_auth::SpotifyAuth,
     #[cfg(feature = "player")]
     pub lastfm: crate::lastfm::LastFm,
-    /// The player's recommendation profiles — see `recommend_profiles`.
-    #[cfg(feature = "player")]
-    pub recommend_profiles: crate::recommend_profiles::Store,
+}
+
+#[cfg(feature = "player")]
+impl std::ops::Deref for AppState {
+    type Target = musiclib_rs::player::Core;
+
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
 }

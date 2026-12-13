@@ -19,9 +19,10 @@ use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 use tracing::warn;
 
-use crate::{
+use crate::player::{
+    Core,
+    ops::{Op, Outcome},
     respond::{self, HyperResponse},
-    state::AppState,
 };
 
 const PATH: &str = "/api/recommend/profiles";
@@ -41,6 +42,32 @@ impl Store {
             path,
             lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// The stored document (`{"revision": 0}` before anything was saved).
+    pub async fn current(&self) -> anyhow::Result<Value> {
+        let _held = self.lock.lock().await;
+        self.read().await
+    }
+
+    /// Saves `doc` if its `revision` is the stored one, as the next
+    /// revision: `Ok(saved)`, or `Err(current)` when someone else saved
+    /// since.
+    pub async fn save(&self, mut doc: Value) -> anyhow::Result<Result<Value, Value>> {
+        let _held = self.lock.lock().await;
+        let stored = self.read().await?;
+        if revision(&doc) != revision(&stored) {
+            return Ok(Err(stored));
+        }
+        doc["revision"] = json!(revision(&stored) + 1);
+        self.write(&doc).await?;
+        Ok(Ok(doc))
+    }
+
+    /// Replaces the stored document outright (the edge, taking the PC's).
+    pub async fn replace(&self, doc: &Value) -> anyhow::Result<()> {
+        let _held = self.lock.lock().await;
+        self.write(doc).await
     }
 
     async fn read(&self) -> anyhow::Result<Value> {
@@ -67,22 +94,20 @@ pub fn handles(path: &str) -> bool {
     path == PATH
 }
 
-pub async fn route(state: &AppState, method: &Method, body: Bytes) -> HyperResponse {
+pub async fn route(state: &Core, method: &Method, body: Bytes) -> HyperResponse {
     let store = &state.recommend_profiles;
-    let _held = store.lock.lock().await;
-    let stored = match store.read().await {
-        Ok(doc) => doc,
-        Err(e) => {
-            warn!("reading {}: {e:#}", store.path.display());
-            return respond::error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "read_failed",
-                &e.to_string(),
-            );
-        }
-    };
     match *method {
-        Method::GET => respond::json(StatusCode::OK, stored),
+        Method::GET => match store.current().await {
+            Ok(doc) => respond::json(StatusCode::OK, doc),
+            Err(e) => {
+                warn!("reading {}: {e:#}", store.path.display());
+                respond::error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "read_failed",
+                    &e.to_string(),
+                )
+            }
+        },
         Method::PUT => {
             if body.len() > MAX_BYTES {
                 return respond::error(
@@ -91,7 +116,7 @@ pub async fn route(state: &AppState, method: &Method, body: Bytes) -> HyperRespo
                     "profiles document too large",
                 );
             }
-            let mut doc: Value = match serde_json::from_slice(&body) {
+            let doc: Value = match serde_json::from_slice(&body) {
                 Ok(v) => v,
                 Err(e) => {
                     return respond::error(
@@ -104,22 +129,15 @@ pub async fn route(state: &AppState, method: &Method, body: Bytes) -> HyperRespo
             if let Err(why) = check(&doc) {
                 return respond::error(StatusCode::BAD_REQUEST, "invalid_input", why);
             }
-            if revision(&doc) != revision(&stored) {
-                return respond::json(
+            match state.submit(Op::RecommendProfiles { doc }).await {
+                Ok(Outcome::Profiles(saved)) => respond::json(StatusCode::OK, saved),
+                Ok(Outcome::Conflict(current)) => respond::json(
                     StatusCode::CONFLICT,
-                    json!({ "code": "conflict", "current": stored }),
-                );
+                    json!({ "code": "conflict", "current": current }),
+                ),
+                Ok(other) => respond::op_unexpected(&other),
+                Err(e) => respond::op_error(e),
             }
-            doc["revision"] = json!(revision(&stored) + 1);
-            if let Err(e) = store.write(&doc).await {
-                warn!("writing {}: {e:#}", store.path.display());
-                return respond::error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "write_failed",
-                    &e.to_string(),
-                );
-            }
-            respond::json(StatusCode::OK, doc)
         }
         _ => respond::method_not_allowed(),
     }

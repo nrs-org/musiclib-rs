@@ -21,13 +21,17 @@
 #![allow(clippy::result_large_err)]
 
 mod allocator;
-mod cover;
-mod discography;
+// The player's shared half lives in the library, so the edge server can
+// serve it too (docs/plan-edge-server.md).
+pub(crate) use musiclib_rs::player::{cover, entries, respond};
+#[cfg(feature = "player")]
+pub(crate) use musiclib_rs::player::{library, playback, privacy, recommend_profiles};
 #[cfg(all(feature = "discord_presence", unix))]
 mod discord_presence;
-mod entries;
 mod idle;
 pub(crate) use musiclib_rs::fetch_presets as fetch_options;
+#[cfg(feature = "player")]
+mod edge_sync;
 #[cfg(feature = "player")]
 mod find_source;
 mod ingest_progress;
@@ -47,22 +51,9 @@ mod nrs_bridge;
 mod nrs_pool;
 mod offload;
 #[cfg(feature = "player")]
-mod playback;
-#[cfg(feature = "player")]
 mod player;
 #[cfg(feature = "player")]
-mod playlists;
-#[cfg(feature = "player")]
-mod plays;
-#[cfg(feature = "player")]
-mod preferences;
-#[cfg(feature = "player")]
-mod privacy;
-#[cfg(feature = "player")]
 mod radio;
-#[cfg(feature = "player")]
-mod recommend_profiles;
-mod respond;
 #[cfg(feature = "player")]
 mod roots;
 #[cfg(feature = "player")]
@@ -205,10 +196,6 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
         return Ok(nrs_bridge::route(&state, &method, &path, &query, body).await);
     }
     #[cfg(feature = "player")]
-    if recommend_profiles::handles(&path) {
-        return Ok(recommend_profiles::route(&state, &method, body).await);
-    }
-    #[cfg(feature = "player")]
     if lastfm::handles(&path) {
         return Ok(lastfm::route(&state, &method, &path, body).await);
     }
@@ -233,10 +220,6 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
         return Ok(youtube_radio::route(&state, &path, &method, body).await);
     }
     #[cfg(feature = "player")]
-    if playlists::handles(&path) {
-        return Ok(playlists::route(&state, &method, &path, body).await);
-    }
-    #[cfg(feature = "player")]
     if roots::handles(&path) {
         return Ok(roots::route(&state, &method, &path, body).await);
     }
@@ -249,12 +232,20 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
         return Ok(jobs_api::route(&state, &method, &path, &respond::parse_query(&query)).await);
     }
     #[cfg(feature = "player")]
-    if plays::handles(&path) {
-        return Ok(plays::route(&state, &method, &path, &query, body).await);
+    if edge_sync::handles(&path) {
+        return Ok(edge_sync::route(&state, &method, &path, body).await);
     }
     #[cfg(feature = "player")]
-    if player::handles(&path) {
-        return Ok(player::route(&state, &method, &path, &query, body).await);
+    if let Some(response) = player::route(&state, &method, &path, &query, &body).await {
+        return Ok(response);
+    }
+    #[cfg(feature = "player")]
+    if let Some(response) = library::route(&state, &method, &path, &query, body.clone(), |event| {
+        youtube_history::report(&state, event)
+    })
+    .await
+    {
+        return Ok(response);
     }
     let _ = (&method, &path, &query, &body);
     Ok(respond::not_found())
@@ -394,7 +385,20 @@ async fn main() -> anyhow::Result<()> {
     let jobs = JobManager::new(Some(db.clone()));
     jobs.close_stale().await;
 
+    #[cfg(feature = "player")]
+    let core = musiclib_rs::player::Core::new(
+        db,
+        // Next to the DB, so a `--db` scratch library gets its own session.
+        playback::PlaybackHub::load(db_path.with_file_name("playback.json")),
+        Arc::new(recommend_profiles::Store::new(
+            db_path.with_file_name("recommend_profiles.json"),
+        )),
+        musiclib_rs::player::ops::Writer::Direct,
+    );
     let state = Arc::new(AppState {
+        #[cfg(feature = "player")]
+        core,
+        #[cfg(not(feature = "player"))]
         db,
         providers,
         registry: Arc::new(registry_config),
@@ -414,17 +418,10 @@ async fn main() -> anyhow::Result<()> {
         nrs_anchors_db,
         #[cfg(feature = "nrs")]
         nrs_pool: Default::default(),
-        // Next to the DB, so a `--db` scratch library gets its own session.
-        #[cfg(feature = "player")]
-        playback: playback::PlaybackHub::load(db_path.with_file_name("playback.json")),
         #[cfg(feature = "player")]
         spotify: spotify_auth::SpotifyAuth::load(db_path.with_file_name("spotify.json")),
         #[cfg(feature = "player")]
         lastfm: lastfm::LastFm::load(db_path.with_file_name("lastfm.json")),
-        #[cfg(feature = "player")]
-        recommend_profiles: recommend_profiles::Store::new(
-            db_path.with_file_name("recommend_profiles.json"),
-        ),
         #[cfg(feature = "nrs")]
         nrs_bridge: Default::default(),
     });
