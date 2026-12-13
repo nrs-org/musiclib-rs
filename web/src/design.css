@@ -188,7 +188,6 @@ html[data-server="edge"] [data-mode="add"], html[data-server="edge"] .youtube-se
   .player-stage-wrap { max-width: none; }
 }
 .settings-view, .settings-view.has-mix { padding: 0; }
-body[data-tab="graph"] #view-entry.page { max-width: none; }
 .add-grid .card-kicker { display: none; }
 .add-grid h1.card-title { font-family: var(--font-display); font-size: 26px; font-weight: 700; letter-spacing: -.02em; margin: 0 0 6px; }
 .add-grid > div + div { border-left: 1px solid var(--color-base-300); padding-left: 40px; }
@@ -247,3 +246,16 @@ body.topbar-hidden .topbar { transform: translateY(-100%); }
 .job-row-summary, .job-row-label { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .job-row-label { -webkit-line-clamp: 1; }
 .job-history-item .ingest-jobs { margin-top: 6px; }
+
+/* ---- consistency: one heading scale, one gutter, one page padding ---- */
+html { scrollbar-gutter: stable; }
+.section-title { font-family: var(--font-display); font-size: 22px; font-weight: 700; letter-spacing: -.02em; line-height: 1.15; margin: 0 0 8px; }
+.page > .page-title, .page .playlists-index > .page-title { margin-bottom: 18px; }
+.page-head { margin-bottom: 18px; }
+#view-player.page { height: auto; overflow: visible; padding: 32px clamp(16px, 3vw, 40px) calc(var(--bar-h) + 56px); }
+@media (max-width: 760px) { #view-player.page { padding: 20px 16px calc(var(--tabbar-h) + var(--bar-h) + 24px); } }
+
+/* Section labels and small print: one size, readable */
+.manifest-label { font-size: 13px; font-weight: 600; color: var(--ink); margin: 18px 0 6px; padding-top: 10px; }
+.card-meta, .preview-note { font-size: 13.5px; line-height: 1.5; color: var(--ink-soft); }
+.entry-tabs { margin: 0 0 18px; }

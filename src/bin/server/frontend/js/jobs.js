@@ -549,8 +549,7 @@ export const Jobs = (() => {
     const live = [...running.values()];
     viewEl.appendChild(
       el("div", { className: "import-view jobs-view" }, [
-        el("p", { className: "card-kicker", text: "Jobs" }),
-        el("h1", { className: "card-title", text: "Activity" }),
+        el("h2", { className: "section-title", text: "Activity" }),
         el("p", {
           className: "card-meta",
           text: connected

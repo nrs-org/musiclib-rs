@@ -225,7 +225,7 @@ export const Playlists = (() => {
     setMode("playlists");
     const page = el("div", { className: "detail playlists-index enter" });
     viewEl.replaceChildren(page);
-    page.appendChild(el("h1", { className: "card-title", text: "Playlists" }));
+    page.appendChild(el("h1", { className: "page-title", text: "Playlists" }));
 
     const input = el("input", {
       type: "text",

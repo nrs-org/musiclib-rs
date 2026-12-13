@@ -106,8 +106,7 @@ export const Ingest = (() => {
 
     viewEl.appendChild(
       el("div", { className: "import-view" }, [
-        el("p", { className: "card-kicker", text: "Import" }),
-        el("h1", { className: "card-title", text: reimport ? "Reimport entry" : "Add to your library" }),
+        el("h2", { className: "section-title", text: reimport ? "Reimport entry" : "Import from a URL" }),
         el("p", {
           className: "card-meta",
           text: reimport

@@ -127,6 +127,7 @@ export const Player = (() => {
   // it, the engine adopts what's already playing instead of remounting.
   let adoptPending = null;
   let expanded = false;
+  let expandedBeforeStage = false;
   // Whether the dock is currently overlaid on Player mode's big stage
   // (see `setStageMode`) instead of floating over Library/Graph. Affects
   // whether the "up next" panel renders the full queue or just what's
@@ -680,8 +681,11 @@ export const Player = (() => {
     document.body.classList.toggle("player-stage", active);
     dockEl.classList.toggle("stage", active);
     if (active) {
+      expandedBeforeStage = expanded;
       setExpanded(true);
     } else {
+      // The stage opened the dock; leaving it puts the dock back as it was.
+      setExpanded(expandedBeforeStage);
       dockEl.style.left = "";
       dockEl.style.top = "";
       dockEl.style.width = "";
