@@ -126,7 +126,7 @@ export const Player = (() => {
   // the one before (`reportAdvanced`): once the server's snapshot names
   // it, the engine adopts what's already playing instead of remounting.
   let adoptPending = null;
-  let expanded = true;
+  let expanded = false;
   // Whether the dock is currently overlaid on Player mode's big stage
   // (see `setStageMode`) instead of floating over Library/Graph. Affects
   // whether the "up next" panel renders the full queue or just what's

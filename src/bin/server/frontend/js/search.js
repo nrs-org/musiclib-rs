@@ -41,6 +41,15 @@ export async function runSearch() {
     return;
   }
   setStatus("");
+  renderSearchResults(data, resultsEl, (id) => viewEntry(id));
+}
+
+/**
+ * Fills `list` with a search response's results, grouped by type. `onPick`
+ * gets the entry id of the row clicked. Rows can also be dragged out: the
+ * graph takes them as new nodes.
+ */
+export function renderSearchResults(data, list, onPick) {
   const groups = new Map();
   for (const r of data.results) {
     const key = r.entry_type || "unknown";
@@ -52,7 +61,7 @@ export async function runSearch() {
     ...[...groups.keys()].filter((k) => !TYPE_ORDER.includes(k)),
   ];
   for (const key of orderedKeys) {
-    resultsEl.appendChild(
+    list.appendChild(
       el("li", { className: "result-group-label", role: "presentation" }, [
         el("span", { text: TYPE_LABEL[key] || friendlyType(key) }),
       ])
@@ -63,7 +72,7 @@ export async function runSearch() {
       // and show that edition's cover and open it instead.
       const matched = r.matched_edition != null && (r.editions || []).find((ed) => ed.entry_id === r.matched_edition);
       const targetId = matched ? matched.entry_id : r.entry_id;
-      resultsEl.appendChild(
+      list.appendChild(
         el(
           "li",
           {
@@ -89,7 +98,7 @@ export async function runSearch() {
                 // place instead of navigating away to Library mode — the
                 // graph stays the thing on screen, just pointed at a
                 // different entry.
-                onclick: () => viewEntry(targetId),
+                onclick: () => onPick(targetId),
               },
               [
                 artBox(targetId, "result-thumb", r.title),

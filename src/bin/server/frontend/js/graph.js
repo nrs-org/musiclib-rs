@@ -1,5 +1,6 @@
 // @ts-check
 import { S } from "./state.js";
+import { renderSearchResults } from "./search.js";
 import { api, catalogNo, friendlyType, postJson } from "./api.js";
 import { releaseYear } from "./artist.js";
 import { PLATFORM_COLOR } from "./consts.js";
@@ -2602,10 +2603,10 @@ export function createGraphEditor() {
     graphHost.classList.add("drag-over");
   });
   graphHost.addEventListener("dragleave", () => graphHost.classList.remove("drag-over"));
-  graphHost.addEventListener("drop", async (e) => {
-    e.preventDefault();
-    graphHost.classList.remove("drag-over");
-    const droppedId = Number(e.dataTransfer.getData("text/plain"));
+  // Puts an entry on the graph as a loose node: dropped there from a search
+  // list (`at`, in graph coordinates) or added from the "Add to graph"
+  // panel (no point: it appears beside the anchor).
+  async function addNodeById(droppedId, at = null) {
     if (!lastData || !Number.isInteger(droppedId) || currentNodesById.has(String(droppedId))) return;
     let dropped;
     try {
@@ -2615,7 +2616,9 @@ export function createGraphEditor() {
       return;
     }
     const ownMember = (dropped.members || []).find((m) => m.entry_id === dropped.entry_id);
-    const [x, y] = d3.pointer(e, viewport);
+    const anchor = currentNodesById.get(String(currentEntryId));
+    const base = anchor && Number.isFinite(anchor.x) ? [anchor.x, anchor.y] : [GRAPH_CANVAS_WIDTH / 2, GRAPH_CANVAS_HEIGHT / 2];
+    const [x, y] = at || [base[0] + (Math.random() - 0.5) * 260, base[1] + 90 + Math.random() * 70];
     const fields = {
       id: String(dropped.entry_id),
       entry_id: dropped.entry_id,
@@ -2629,7 +2632,7 @@ export function createGraphEditor() {
       // No other versions: attaching it can't split anything.
       alone: (dropped.editions || []).length <= 1,
     };
-    // Pinned where it was dropped for this build only; later builds
+    // Pinned where it was put for this build only; later builds
     // keep wherever it's been dragged since.
     droppedHere.set(fields.id, { ...fields, x, y, userPinned: true });
     buildGraph(lastData);
@@ -2638,7 +2641,53 @@ export function createGraphEditor() {
     selection.add(fields.id);
     d3.select(nodeLayer).selectAll(".node").attr("class", nodeClass);
     renderDetail(currentNodesById.get(fields.id));
+  }
+
+  graphHost.addEventListener("drop", (e) => {
+    e.preventDefault();
+    graphHost.classList.remove("drag-over");
+    addNodeById(Number(e.dataTransfer.getData("text/plain")), d3.pointer(e, viewport));
   });
+
+  // "Add to graph": search the library here and drag a result onto the
+  // graph, or click it to drop it in beside the anchor.
+  const addBtn = el("button", { className: "ghost-btn", type: "button", text: "Add to graph…" });
+  const addPanel = el("div", { className: "graph-add", hidden: true });
+  const addInput = el("input", { type: "search", placeholder: "Search the library to add an entry", "aria-label": "Search the library to add an entry", autocomplete: "off" });
+  const addStatus = el("p", { className: "graph-add-status", hidden: true });
+  const addList = el("ul", { className: "results graph-add-results", role: "listbox" });
+  addPanel.append(addInput, addStatus, addList);
+  let addToken = 0;
+  let addTimer;
+  addInput.addEventListener("input", () => {
+    clearTimeout(addTimer);
+    addTimer = setTimeout(async () => {
+      const q = addInput.value.trim();
+      const mine = ++addToken;
+      addList.innerHTML = "";
+      addStatus.hidden = true;
+      if (!q) return;
+      try {
+        const data = await api(`/api/library/search?q=${encodeURIComponent(q)}`);
+        if (mine !== addToken) return;
+        if (!data.results.length) {
+          addStatus.textContent = `No matches for "${q}".`;
+          addStatus.hidden = false;
+          return;
+        }
+        renderSearchResults(data, addList, (id) => addNodeById(Number(id)));
+      } catch (err) {
+        if (mine === addToken) showError(err.message);
+      }
+    }, 200);
+  });
+  addBtn.addEventListener("click", () => {
+    addPanel.hidden = !addPanel.hidden;
+    addBtn.setAttribute("aria-pressed", String(!addPanel.hidden));
+    if (!addPanel.hidden) addInput.focus();
+  });
+  toolbar.appendChild(addBtn);
+  section.appendChild(addPanel);
 
   const mergeBtn = el("button", { className: "ghost-btn", type: "button", text: "Merge with…" });
   const pickerHost = el("div", { className: "merge-picker", hidden: true });
@@ -2725,7 +2774,7 @@ export const graphEditor = createGraphEditor();
 
 export const graphEmptyEl = el("div", { className: "graph-empty" }, [
   el("p", { className: "lede", text: "Nothing to show yet." }),
-  el("p", { className: "sub", text: "Search your library on the left to inspect an entry's relations." }),
+  el("p", { className: "sub", text: "Search your library, then open an entry's Graph tab to inspect an entry's relations." }),
 ]);
 
 // Graph mode's own router entry point (mirrors `viewEntry` for Library

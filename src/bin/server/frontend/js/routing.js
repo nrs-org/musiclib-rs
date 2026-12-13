@@ -37,6 +37,7 @@ export function routeFromUrl(push) {
     if (q !== searchEl.value) searchEl.value = q;
     runSearch();
   } else {
-    showInvite();
+    // The home page is what's playing.
+    setMode("player");
   }
 }

@@ -25,17 +25,26 @@ document.addEventListener("click", (e) => {
     goToMode(btn.dataset.mode);
     return;
   }
+  const go = e.target.closest("[data-goto]");
+  if (go instanceof HTMLElement) {
+    goToMode(go.dataset.goto);
+    return;
+  }
+  if (e.target.closest("#player-empty-shuffle")) {
+    shuffleLibrary();
+    return;
+  }
   const tab = e.target.closest("[data-entry-tab]");
   if (tab instanceof HTMLElement) {
     if (tab.dataset.entryTab === "graph") showGraph();
     else showDetails();
     return;
   }
-  // The wordmark goes to Search (the home page) without a reload.
+  // The wordmark goes home (what's playing) without a reload.
   const brand = e.target.closest("a.brand");
   if (brand && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
     e.preventDefault();
-    goToMode("search");
+    goToMode("player");
   }
 });
 
