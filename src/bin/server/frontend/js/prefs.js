@@ -30,6 +30,37 @@ export function setProviderPreference(list) {
   } catch {}
 }
 
+// ---------- providers allowed on this device ----------
+//
+// A phone's player keeps running with the screen off, but only a source the
+// OS lets play in the background keeps going: Spotify's own session does,
+// while a YouTube, SoundCloud or Niconico embed is frozen with the page and
+// the notification's next/previous then do nothing. So touch devices
+// default to Spotify only; anywhere else every provider is allowed. A track
+// with no allowed source is skipped (an explicit pick from the source
+// switcher still plays). Per browser, like the order above.
+export const ALLOWED_PROVIDERS_KEY = "allowed_providers";
+
+/** The stored allow-list, or the default: Spotify on touch devices, `null` (everything) elsewhere. */
+export function getAllowedProviders() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ALLOWED_PROVIDERS_KEY) || "null");
+    if (Array.isArray(raw) && raw.every((p) => typeof p === "string")) return raw;
+  } catch {}
+  return matchMedia("(pointer: coarse)").matches ? ["spotify"] : null;
+}
+
+export function setAllowedProviders(list) {
+  try {
+    localStorage.setItem(ALLOWED_PROVIDERS_KEY, JSON.stringify(list));
+  } catch {}
+}
+
+export function isProviderAllowed(provider) {
+  const allowed = getAllowedProviders();
+  return !allowed || allowed.includes(provider);
+}
+
 // Smart transitions: tracks that follow each other on an album (the
 // server's `run_ahead`) play from Spotify together when they all can,
 // and Spotify moves from one to the next itself, with no gap. Per

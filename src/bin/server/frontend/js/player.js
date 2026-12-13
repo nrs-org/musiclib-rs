@@ -11,7 +11,7 @@ import { svgIcon } from "./icons.js";
 import { LibraryChanges } from "./library-changes.js";
 import { Playlists } from "./playlists.js";
 import { PlayLog } from "./playlog.js";
-import { getSmartTransitions, sortByProviderPreference } from "./prefs.js";
+import { getSmartTransitions, isProviderAllowed, sortByProviderPreference } from "./prefs.js";
 import { Remote } from "./remote.js";
 import { YouTubeMode } from "./settings.js";
 import { SPOTIFY_TRACK_PREFIX, Spotify } from "./spotify.js";
@@ -1315,6 +1315,21 @@ export const Player = (() => {
         ? ordered.findIndex((x) => x.provider === "spotify" && x.identifier.startsWith(SPOTIFY_TRACK_PREFIX))
         : -1;
       if (spotifyIdx > 0) ordered.unshift(...ordered.splice(spotifyIdx, 1));
+      // This device's allow-list (Settings): sources it can't keep playing
+      // are left out, unless one was picked by hand.
+      const playable = ordered.filter((x) => isProviderAllowed(x.provider) || x.identifier === s.source);
+      if (ordered.length && !playable.length) {
+        // Sources exist, just none allowed here: say so and move on rather
+        // than offering the finder.
+        surfaceEl.className = "player-dock-surface compact";
+        surfaceEl.appendChild(
+          el("p", { className: "player-dock-spotify-sub", text: "Skipped: no source allowed on this device (Settings → Playback)." })
+        );
+        const token = mountToken;
+        setTimeout(() => reportEnded(token), 700);
+        return;
+      }
+      ordered.splice(0, ordered.length, ...playable);
       if (!ordered.length) {
         // Nothing this device can play: offer the finder, then skip,
         // same as when every source fails.

@@ -4,7 +4,7 @@ import { S } from "./state.js";
 import { api } from "./api.js";
 import { PLATFORM_COLOR, providerLabel } from "./consts.js";
 import { svgIcon } from "./icons.js";
-import { getProviderPreference, getSmartTransitions, setProviderPreference, setSmartTransitions } from "./prefs.js";
+import { getAllowedProviders, getProviderPreference, getSmartTransitions, setAllowedProviders, setProviderPreference, setSmartTransitions } from "./prefs.js";
 import { Recommend } from "./recommend.js";
 import { Server } from "./server.js";
 import { el } from "./util.js";
@@ -374,6 +374,18 @@ export const Settings = (() => {
     render();
   }
 
+  // "Allowed here": whether this device may play from the source at all.
+  function allowBox(provider) {
+    const allowed = getAllowedProviders();
+    const box = el("input", { type: "checkbox", "aria-label": `Allow ${providerLabel(provider)} on this device` });
+    box.checked = !allowed || allowed.includes(provider);
+    box.onchange = () => {
+      const cur = getAllowedProviders() ?? Object.keys(PLATFORM_COLOR);
+      setAllowedProviders(box.checked ? [...new Set([...cur, provider])] : cur.filter((p) => p !== provider));
+    };
+    return el("label", { className: "provider-pref-allow", title: "Allow on this device" }, [box, el("span", { text: "Allow" })]);
+  }
+
   function moveButton(label, disabled, iconName, onclick) {
     const btn = el("button", { type: "button", "aria-label": label, disabled, onclick });
     btn.innerHTML = svgIcon(iconName, 13);
@@ -395,6 +407,7 @@ export const Settings = (() => {
             style: `background:${PLATFORM_COLOR[provider] || "var(--ink-faint)"}`,
           }),
           el("span", { className: "provider-pref-name", text: providerLabel(provider) }),
+          allowBox(provider),
           el("span", { className: "provider-pref-moves" }, [
             moveButton(`Move ${providerLabel(provider)} up`, i === 0, "chevron-up", () => move(order, i, i - 1)),
             moveButton(
@@ -419,7 +432,7 @@ export const Settings = (() => {
             el("p", {
               className: "sub",
               text:
-                "When a track is available from more than one source, the player uses the first one from this order. Move a source up to prefer it.",
+                "When a track is available from more than one source, the player uses the first one from this order. Move a source up to prefer it. Untick a source to never play it on this device: on a phone only Spotify keeps playing with the screen off, so that's the default there, and tracks with no allowed source are skipped.",
             }),
             list,
           ]),

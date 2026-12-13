@@ -132,3 +132,7 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
   .playlist-row .manifest-title { font-size: 17px; line-height: 1.25; font-weight: 550; padding: 2px; margin: -2px; }
   .playlist-row .playlist-row-sub { font-size: 14px; margin-top: 2px; }
 }
+
+/* Settings: the per-device "Allow" tick on each playback source. */
+.provider-pref-allow { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 10px; font-size: 13px; color: var(--ink-soft); cursor: pointer; }
+.provider-pref-allow input { width: 18px; height: 18px; accent-color: var(--color-primary); }
