@@ -180,6 +180,25 @@ fn resolve_fetch_options(s: &str) -> PathBuf {
 }
 
 async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperResponse, BoxError> {
+    // The hosted PWA's origin (`MUSICLIB_CORS_ORIGINS`): answer its
+    // preflights here, and let it read every other response.
+    let origin = respond::cors::origin_if_allowed(req.headers());
+    if let Some(origin) = &origin {
+        if req.method() == hyper::Method::OPTIONS {
+            return Ok(respond::cors::preflight(req.headers(), origin.clone()));
+        }
+    }
+    let mut response = route_request(state, req).await?;
+    if let Some(origin) = origin {
+        respond::cors::apply(&mut response, origin);
+    }
+    Ok(response)
+}
+
+async fn route_request(
+    state: Arc<AppState>,
+    req: Request<Incoming>,
+) -> Result<HyperResponse, BoxError> {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or("").to_string();

@@ -45,6 +45,15 @@ in
       default = "musiclib-edge";
       description = "Runs the server, and is who the PC's sync logs in as.";
     };
+    corsOrigins = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "https://musiclib.example.workers.dev" ];
+      description = ''
+        Exact origins of the hosted PWA (see docs/hosted-pwa.md) that may call
+        this server from a browser. Empty: none.
+      '';
+    };
     syncKeys = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -76,7 +85,12 @@ in
         Group = cfg.user;
         Restart = "always";
         RestartSec = 5;
-        Environment = "RUST_LOG=warn,edge=info";
+        Environment = [
+          "RUST_LOG=warn,edge=info"
+        ]
+        ++ lib.optional (
+          cfg.corsOrigins != [ ]
+        ) "MUSICLIB_CORS_ORIGINS=${lib.concatStringsSep "," cfg.corsOrigins}";
         NoNewPrivileges = true;
         PrivateTmp = true;
         ProtectSystem = "strict";
