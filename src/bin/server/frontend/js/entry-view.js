@@ -91,6 +91,10 @@ export async function viewEntry(entryId, opts = {}) {
     text: entry.entry_type === "artist" && !entry.release_date ? "" : releasedText(entry.release_date),
   });
   headingEl.appendChild(el("p", { className: "card-meta" }, [bylineEl, fromEl, dateEl]));
+  // Listening actions come first, in the heading column; the library
+  // maintenance buttons (reimport, add as root) sit quietly below them.
+  const actionsEl = el("div", { className: "entry-actions" });
+  headingEl.appendChild(actionsEl);
   const importActions = entryImportActions(entry.root_sources);
   if (importActions) headingEl.appendChild(importActions);
   // Every entry shows its picture beside the heading (see `cover.rs` for
@@ -157,9 +161,9 @@ export async function viewEntry(entryId, opts = {}) {
           Playlists.addButton("ghost-btn queue-cta", "Add to playlist", () => [entryId], "Playlist")
         );
       }
-      detail.appendChild(cta);
+      actionsEl.appendChild(cta);
     } else if (entry.entry_type === "track") {
-      detail.appendChild(buildFindCta(entry));
+      actionsEl.appendChild(buildFindCta(entry));
     }
   }
 

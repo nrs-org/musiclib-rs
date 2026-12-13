@@ -262,3 +262,13 @@ html { scrollbar-gutter: stable; }
 .invite, .player-stage-empty, .graph-empty { max-width: 520px; margin: 12vh auto 0; padding: 0 16px; text-align: center; }
 .invite .shuffle-group, .player-stage-empty .shuffle-group { justify-content: center; }
 .invite p.lede, .player-stage-empty .lede, .graph-empty .lede { margin-left: auto; margin-right: auto; }
+
+/* Entry hero: play actions, then quiet maintenance links */
+.entry-actions:empty { display: none; }
+.entry-actions .play-cta-row, .entry-actions .find-cta { margin: 16px 0 0; flex-wrap: wrap; gap: 10px; }
+.entry-actions .play-cta-hint { flex-basis: 100%; margin-top: 2px; font-size: 12.5px; }
+.entry-import { margin-top: 14px; }
+.entry-import .root-actions { gap: 4px; }
+.entry-import .root-btn { border-color: transparent; background: transparent; color: var(--ink-soft); padding: 4px 8px; }
+.entry-import .root-btn:hover { color: var(--color-primary); background: var(--color-base-200); }
+.entry-import .root-actions:first-child::before { content: "Library"; align-self: center; margin-right: 6px; color: var(--ink-soft); font-size: 12.5px; }
