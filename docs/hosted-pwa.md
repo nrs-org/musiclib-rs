@@ -52,9 +52,10 @@ the repo root. Under direnv: `direnv exec ~/dev/nrs-org/nrs-next npx cf@latest .
 `<meta name="musiclib-hosted">` to `index.html`, starts the app at `/`, and
 writes `_headers`. `cf deploy <dir>` publishes the folder as an assets-only
 Worker at `<name>.<account>.workers.dev` (the name comes from the folder).
-Workers assets have no rewrite rules, so a route the host doesn't know
-(`/playlists/10` on reload) is answered by the service worker with the
-app shell; the first visit should be the root. Rebuild and redeploy after frontend
+Workers assets have no rewrite rules, so the build writes a
+`cloudflare.config.ts` with `notFoundHandling: "single-page-application"`:
+a route the host doesn't know (`/settings` on reload) gets `index.html`.
+Rebuild and redeploy after frontend
 changes; the service worker updates the installed app on the next visit.
 
 ## Local check

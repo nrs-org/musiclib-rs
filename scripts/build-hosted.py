@@ -39,8 +39,20 @@ assert '"start_url": "/player"' in manifest, "manifest changed"
 (out / "manifest.webmanifest").write_text(manifest.replace('"start_url": "/player"', '"start_url": "/"', 1))
 shutil.copy2(src / "sw.js", out / "sw.js")
 
-# No _redirects: Workers static assets don't do rewrites. Unknown routes are
-# answered by the service worker (sw.js) with the app shell instead.
+# No _redirects: Workers static assets don't do rewrites. Instead the Worker
+# config below answers unknown routes (/settings on reload) with index.html;
+# the service worker does the same once it controls the page.
+(out / "cloudflare.config.ts").write_text(
+    "export default {\n"
+    "  worker: {\n"
+    '    name: "musiclib",\n'
+    '    compatibilityDate: "2026-12-08",\n'
+    '    assets: { notFoundHandling: "single-page-application" },\n'
+    "  },\n"
+    "};\n"
+)
+# An (empty) .assetsignore replaces cf's defaults; keep the config off the site.
+(out / ".assetsignore").write_text("cloudflare.config.ts\n.cloudflare\n")
 (out / "_headers").write_text(
     "/sw.js\n  Cache-Control: no-cache\n"
     "/index.html\n  Cache-Control: no-cache\n"
