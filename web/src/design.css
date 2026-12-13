@@ -104,7 +104,6 @@ html[data-server="edge"] [data-mode="add"], html[data-server="edge"] .youtube-se
 #view-search .result::before { display: none; }
 #view-search .result[aria-selected="true"] { background: color-mix(in oklab, var(--color-primary) 12%, transparent); }
 #view-search .results:not(:empty) ~ .invite { display: none; }
-.invite { max-width: none; margin: 10vh 0 0; padding: 0; }
 .invite p.lede { font-size: clamp(26px, 4vw, 38px); }
 
 /* Entry: Details | Graph */
@@ -117,7 +116,6 @@ html[data-server="edge"] [data-mode="add"], html[data-server="edge"] .youtube-se
 
 /* Player page */
 #view-player { height: auto; overflow: visible; padding-top: 24px; }
-.player-stage-empty { margin: 10vh 0 0; padding: 0; }
 
 /* Add: import and activity side by side */
 .add-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
@@ -259,3 +257,8 @@ html { scrollbar-gutter: stable; }
 .card-meta, .preview-note { font-size: 13.5px; line-height: 1.5; color: var(--ink-soft); }
 .entry-tabs { margin: 0 0 18px; }
 #view-player.page { max-width: none; }
+
+/* Full-page empty and error states: centred in the page, one rule */
+.invite, .player-stage-empty, .graph-empty { max-width: 520px; margin: 12vh auto 0; padding: 0 16px; text-align: center; }
+.invite .shuffle-group, .player-stage-empty .shuffle-group { justify-content: center; }
+.invite p.lede, .player-stage-empty .lede, .graph-empty .lede { margin-left: auto; margin-right: auto; }
