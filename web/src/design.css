@@ -20,7 +20,9 @@ kbd { border-radius: 4px; }
 .search-slot { border-color: var(--color-base-300); background: var(--color-base-100); }
 .search-slot:focus-within { border-color: var(--color-primary); box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-primary) 25%, transparent); }
 .ghost-btn { font-weight: 550; }
-.ghost-btn:hover { border-color: var(--color-primary); color: var(--color-primary); }
+@media (hover: hover) {
+  .ghost-btn:hover { border-color: var(--color-primary); color: var(--color-primary); }
+}
 
 /* Now-playing bar */
 .player-bar {
@@ -34,7 +36,9 @@ kbd { border-radius: 4px; }
   opacity: .9;
 }
 .bar-btn-accent { background: var(--color-primary); color: var(--color-primary-content); width: 40px; height: 40px; }
-.bar-btn-accent:hover:not(:disabled) { color: var(--color-primary-content); filter: brightness(1.12); }
+@media (hover: hover) {
+  .bar-btn-accent:hover:not(:disabled) { color: var(--color-primary-content); filter: brightness(1.12); }
+}
 .bar-btn-accent:disabled { background: var(--color-base-300); color: var(--color-base-content); }
 .bar-btn[aria-pressed="true"] { color: var(--color-primary); }
 .bar-btn-badge { background: var(--color-accent); box-shadow: 0 0 0 2px var(--color-base-200); }
@@ -75,12 +79,16 @@ body:has(.player-bar:not([hidden])) { --bar-h: var(--player-bar-h); }
   color: var(--ink-soft); font-weight: 550; font-size: 14px;
   border-radius: var(--radius-field);
 }
-.nav-item:hover { color: var(--ink); background: color-mix(in oklab, var(--color-base-content) 7%, transparent); }
+@media (hover: hover) {
+  .nav-item:hover { color: var(--ink); background: color-mix(in oklab, var(--color-base-content) 7%, transparent); }
+}
 .nav-item[aria-pressed="true"] { color: var(--color-primary); background: color-mix(in oklab, var(--color-primary) 13%, transparent); }
 .nav-item svg { flex: none; }
 .mode-badge { background: var(--color-accent); color: var(--color-accent-content); margin-left: 2px; }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: 0; border-radius: var(--radius-field); background: transparent; color: var(--ink-soft); cursor: pointer; }
-.icon-btn:hover { color: var(--ink); background: color-mix(in oklab, var(--color-base-content) 7%, transparent); }
+@media (hover: hover) {
+  .icon-btn:hover { color: var(--ink); background: color-mix(in oklab, var(--color-base-content) 7%, transparent); }
+}
 .tabbar { display: none; }
 html[data-server="edge"] [data-mode="add"], html[data-server="edge"] .youtube-settings { display: none !important; }
 .edge-note { margin: 0; padding: 6px clamp(16px, 3vw, 40px); background: color-mix(in oklab, var(--color-accent) 14%, transparent); font-family: var(--font-sans); font-size: 13px; color: var(--ink); }
@@ -90,7 +98,9 @@ html[data-server="edge"] [data-mode="add"], html[data-server="edge"] .youtube-se
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
 .page-title { font-family: var(--font-display); font-size: clamp(26px, 4vw, 36px); font-weight: 700; letter-spacing: -.03em; line-height: 1.05; margin: 0; }
 .btn-primary { border: 0; border-radius: var(--radius-field); background: var(--color-primary); color: var(--color-primary-content); padding: 9px 16px; font-weight: 600; cursor: pointer; }
-.btn-primary:hover { filter: brightness(1.1); }
+@media (hover: hover) {
+  .btn-primary:hover { filter: brightness(1.1); }
+}
 .shuffle-group { display: flex; align-items: center; gap: 8px; }
 
 /* Search */
@@ -212,7 +222,9 @@ body.topbar-hidden .topbar { transform: translateY(-100%); }
 #shuffle-mix { margin-left: 8px; border-radius: var(--radius-field); }
 .player-stage-empty .shuffle-group { margin-top: 20px; gap: 10px; }
 .btn-secondary { border: 1px solid var(--color-base-300); background: var(--color-base-200); color: var(--ink); border-radius: var(--radius-field); padding: 10px 16px; font-weight: 600; cursor: pointer; }
-.btn-secondary:hover { border-color: var(--color-primary); color: var(--color-primary); }
+@media (hover: hover) {
+  .btn-secondary:hover { border-color: var(--color-primary); color: var(--color-primary); }
+}
 .player-stage-empty .btn-primary { border-radius: var(--radius-field); }
 .player-stage-empty .btn-primary::before { display: none; }
 

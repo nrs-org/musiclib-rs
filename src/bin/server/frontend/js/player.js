@@ -712,6 +712,9 @@ export const Player = (() => {
   // `context` is what the queue was played from (a playlist), linked
   // after the rest.
   let barSubKey = null;
+  const stageTitleEl = document.getElementById("player-stage-title");
+  const stageSubEl = document.getElementById("player-stage-sub");
+  let stageTitleKey = null;
   function updateBarMeta(title, artists, rest, thumbUrl, context) {
     const titleText = title || "(untitled)";
     if (titleBtn.textContent !== titleText) {
@@ -723,26 +726,38 @@ export const Player = (() => {
     const subKey = JSON.stringify([artists, rest, context]);
     if (subKey !== barSubKey) {
       barSubKey = subKey;
-      const nodes = [];
-      artists.forEach((a, i) => {
-        nodes.push(entryLink(a.entry_id, a.name, "player-bar-artist"));
-        nodes.push(a.join_phrase ?? (i + 1 < artists.length ? ", " : ""));
-      });
-      for (const text of rest) {
-        if (nodes.length) nodes.push(" · ");
-        nodes.push(text);
-      }
-      if (context?.kind === "playlist") {
-        if (nodes.length) nodes.push(" · ");
-        const link = el("a", { className: "player-bar-artist", href: `/playlists/${context.id}`, text: `from ${context.name}` });
-        link.addEventListener("click", (e) => {
-          if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-          e.preventDefault();
-          Playlists.show(context.id);
+      // Built twice: the bar and the Playing page each need their own links.
+      const build = () => {
+        const nodes = [];
+        artists.forEach((a, i) => {
+          nodes.push(entryLink(a.entry_id, a.name, "player-bar-artist"));
+          nodes.push(a.join_phrase ?? (i + 1 < artists.length ? ", " : ""));
         });
-        nodes.push(link);
-      }
-      Marquee.set(subEl, nodes);
+        for (const text of rest) {
+          if (nodes.length) nodes.push(" · ");
+          nodes.push(text);
+        }
+        if (context?.kind === "playlist") {
+          if (nodes.length) nodes.push(" · ");
+          const link = el("a", { className: "player-bar-artist", href: `/playlists/${context.id}`, text: context.name });
+          link.addEventListener("click", (e) => {
+            if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            Playlists.show(context.id);
+          });
+          nodes.push("from ", link);
+        }
+        return nodes;
+      };
+      Marquee.set(subEl, build());
+      stageSubEl.replaceChildren(...build());
+    }
+    // The Playing page's own header: the title links to the song's details.
+    const entryId = snap?.current?.entry_id;
+    const stageKey = `${entryId}|${titleText}`;
+    if (stageKey !== stageTitleKey) {
+      stageTitleKey = stageKey;
+      stageTitleEl.replaceChildren(entryId != null ? entryLink(entryId, titleText, "player-stage-title-link") : titleText);
     }
     // Shown once it loads: a 404 (no cover) leaves the placeholder icon.
     if (!thumbUrl) {

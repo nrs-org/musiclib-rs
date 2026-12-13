@@ -52,7 +52,7 @@
   .app {
     display: grid;
     grid-template-columns: 320px 1fr;
-    height: 100vh;
+    height: 100dvh;
   }
 
   /* ---------- rail: the drawer ---------- */
@@ -132,7 +132,9 @@
     cursor: pointer;
   }
 
-  .mode-switcher button:hover { color: var(--ink); }
+  @media (hover: hover) {
+    .mode-switcher button:hover { color: var(--ink); }
+  }
 
   .mode-switcher button[aria-pressed="true"] {
     border-color: var(--brass);
@@ -197,7 +199,9 @@
     background: transparent;
   }
 
-  .result:hover { background: var(--paper-deep); }
+  @media (hover: hover) {
+    .result:hover { background: var(--paper-deep); }
+  }
 
   .result[aria-selected="true"] {
     background: var(--paper-deep);
@@ -308,7 +312,9 @@
     white-space: nowrap;
   }
 
-  .ghost-btn:hover { border-color: var(--brass); color: var(--brass-ink); }
+  @media (hover: hover) {
+    .ghost-btn:hover { border-color: var(--brass); color: var(--brass-ink); }
+  }
 
   .rail-head-actions { display: inline-flex; flex: none; gap: 4px; }
   .rail-head-title .wordmark { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -344,9 +350,11 @@
     cursor: default;
   }
 
-  .ghost-btn[disabled]:hover {
+  @media (hover: hover) {
+    .ghost-btn[disabled]:hover {
     border-color: var(--rail);
     color: inherit;
+  }
   }
 
   .redirect-box {
@@ -550,7 +558,9 @@
     align-self: flex-start;
   }
 
-  .ingest-job-cancel:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+  @media (hover: hover) {
+    .ingest-job-cancel:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+  }
   .ingest-job-cancel:disabled { opacity: 0.6; cursor: default; }
 
   .ingest-job-download {
@@ -565,7 +575,9 @@
     align-self: flex-start;
   }
 
-  .ingest-job-download:hover { border-color: var(--brass); color: var(--brass); }
+  @media (hover: hover) {
+    .ingest-job-download:hover { border-color: var(--brass); color: var(--brass); }
+  }
 
   .ingest-job-link {
     display: inline-block;
@@ -580,7 +592,9 @@
     cursor: pointer;
   }
 
-  .ingest-job-link:hover { text-decoration: underline; }
+  @media (hover: hover) {
+    .ingest-job-link:hover { text-decoration: underline; }
+  }
 
   .ingest-job-dismiss {
     flex: none;
@@ -593,7 +607,9 @@
     line-height: 1;
   }
 
-  .ingest-job-dismiss:hover { color: var(--ink); }
+  @media (hover: hover) {
+    .ingest-job-dismiss:hover { color: var(--ink); }
+  }
 
   /* ---------- import mode: dedicated full-page "add a song" screen,
      replacing the old rail-foot mini box — same job-row markup/CSS above,
@@ -693,7 +709,9 @@
     text-align: left;
     cursor: pointer;
   }
-  .job-row:hover .job-row-label { color: var(--brass); }
+  @media (hover: hover) {
+    .job-row:hover .job-row-label { color: var(--brass); }
+  }
   .job-mark { flex: none; width: 1.2em; font-family: var(--mono); font-size: 13px; }
   .job-mark.done { color: var(--verdigris); }
   .job-mark.error { color: var(--danger); }
@@ -719,9 +737,13 @@
     font-size: 12px;
     cursor: pointer;
   }
-  .root-btn:hover:not(:disabled) { border-color: var(--brass); color: var(--brass); }
+  @media (hover: hover) {
+    .root-btn:hover:not(:disabled) { border-color: var(--brass); color: var(--brass); }
+  }
   .root-btn:disabled { opacity: 0.6; cursor: default; }
-  .root-btn.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+  @media (hover: hover) {
+    .root-btn.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+  }
   .root-btn.armed { border-color: var(--danger); color: var(--danger); }
 
   .roots-head {
@@ -924,7 +946,9 @@
     cursor: pointer;
   }
 
-  .provider-pref-moves button:hover:not([disabled]) { border-color: var(--brass); color: var(--brass-ink); }
+  @media (hover: hover) {
+    .provider-pref-moves button:hover:not([disabled]) { border-color: var(--brass); color: var(--brass-ink); }
+  }
 
   .provider-pref-moves button[disabled] {
     opacity: 0.3;
@@ -957,7 +981,9 @@
   }
 
   .mix-seg button + button { border-left: 1px solid var(--rail); }
-  .mix-seg button:hover { color: var(--brass-ink); }
+  @media (hover: hover) {
+    .mix-seg button:hover { color: var(--brass-ink); }
+  }
 
   .mix-seg button[aria-pressed="true"] {
     background: var(--paper-deeper);
@@ -1148,7 +1174,9 @@
     background: var(--paper-deep);
   }
 
-  .profile-list button:hover { background: var(--paper-deeper); }
+  @media (hover: hover) {
+    .profile-list button:hover { background: var(--paper-deeper); }
+  }
   .profile-list button[aria-pressed="true"] {
     background: var(--paper-deeper);
     box-shadow: inset 3px 0 0 var(--brass);
@@ -1208,7 +1236,9 @@
     cursor: pointer;
   }
 
-  .split-chip .chip-x:hover { color: var(--danger); }
+  @media (hover: hover) {
+    .split-chip .chip-x:hover { color: var(--danger); }
+  }
 
 
   .split-bar {
@@ -1260,8 +1290,10 @@
     box-shadow: 0 0 0 1px var(--ink);
   }
 
-  .split-handle:hover::after,
   .split-handle:focus-visible::after { background: var(--brass-ink); }
+  @media (hover: hover) {
+    .split-handle:hover::after { background: var(--brass-ink); }
+  }
   .split-handle:focus-visible { outline: none; }
 
   .split-chips {
@@ -1293,7 +1325,9 @@
     cursor: pointer;
   }
 
-  .split-even:hover { text-decoration: underline; }
+  @media (hover: hover) {
+    .split-even:hover { text-decoration: underline; }
+  }
 
   .mix-chart svg {
     display: block;
@@ -1514,10 +1548,15 @@
     cursor: pointer;
   }
 
-  .rename-toggle:hover,
   .rename-toggle:focus-visible {
     color: var(--ink);
     text-decoration: underline;
+  }
+  @media (hover: hover) {
+    .rename-toggle:hover {
+    color: var(--ink);
+    text-decoration: underline;
+  }
   }
 
   .rename-toggle[hidden] { display: none; }
@@ -1569,7 +1608,9 @@
     overflow-wrap: anywhere;
   }
 
-  .rename-alias:hover { border-color: var(--ink-soft); color: var(--ink); }
+  @media (hover: hover) {
+    .rename-alias:hover { border-color: var(--ink-soft); color: var(--ink); }
+  }
 
   .rename-alias[aria-pressed="true"] { border-color: var(--brass); color: var(--brass-ink); }
 
@@ -1630,8 +1671,10 @@
     text-decoration: none;
   }
 
-  .credit-name:hover,
   .credit-name:focus-visible { text-decoration: underline; }
+  @media (hover: hover) {
+    .credit-name:hover { text-decoration: underline; }
+  }
 
   .credit-artist {
     font-family: var(--mono);
@@ -1710,7 +1753,9 @@
     background: var(--paper-deep);
   }
 
-  a.stamp:hover { border-color: var(--ink-soft); color: var(--ink); }
+  @media (hover: hover) {
+    a.stamp:hover { border-color: var(--ink-soft); color: var(--ink); }
+  }
 
   .stamp .dot {
     width: 7px;
@@ -1775,7 +1820,9 @@
     cursor: pointer;
   }
 
-  .edition-row:hover { background: var(--paper-deep); }
+  @media (hover: hover) {
+    .edition-row:hover { background: var(--paper-deep); }
+  }
 
   .edition-row[aria-current="true"] {
     border-left-color: var(--verdigris);
@@ -1833,8 +1880,10 @@
     cursor: pointer;
   }
 
-  .edition-more:hover,
   .edition-more:focus-visible { color: var(--ink); text-decoration: underline; }
+  @media (hover: hover) {
+    .edition-more:hover { color: var(--ink); text-decoration: underline; }
+  }
 
   /* ---------- an entry's sources (`fillSources`) ---------- */
   .sources { margin-bottom: 20px; }
@@ -1882,7 +1931,9 @@
     cursor: pointer;
   }
 
-  .privacy-chip:hover { color: var(--ink); border-color: var(--ink-soft); }
+  @media (hover: hover) {
+    .privacy-chip:hover { color: var(--ink); border-color: var(--ink-soft); }
+  }
 
   .privacy-chip:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 1px; }
 
@@ -1915,7 +1966,9 @@
     cursor: pointer;
   }
 
-  .edition-btn:hover { border-color: var(--ink-soft); color: var(--ink); }
+  @media (hover: hover) {
+    .edition-btn:hover { border-color: var(--ink-soft); color: var(--ink); }
+  }
 
   .edition-btn[aria-current="true"] {
     border-color: var(--verdigris);
@@ -1929,7 +1982,9 @@
      is dashed, and can still be picked. */
   .edition-btn[data-playability="unlinked"] { border-style: dashed; }
   .edition-btn[data-playability="unavailable"] { opacity: 0.45; cursor: not-allowed; }
-  .edition-btn[data-playability="unavailable"]:hover { border-color: var(--rail); color: var(--ink-soft); }
+  @media (hover: hover) {
+    .edition-btn[data-playability="unavailable"]:hover { border-color: var(--rail); color: var(--ink-soft); }
+  }
 
   /* ---------- manual soft-merge (dedup calibration) ---------- */
 
@@ -2162,9 +2217,11 @@
      never itself match `:hover` — the interactive element is `.edge-hit`,
      a sibling under the same `.edge-item` group, so hover state has to key
      off that ancestor instead of the line being recolored. */
-  .edge-item:hover .edge.dedup.active-manual,
-  .edge-item:hover .edge.dedup.active-heuristic {
+  @media (hover: hover) {
+    .edge-item:hover .edge.dedup.active-manual,
+    .edge-item:hover .edge.dedup.active-heuristic {
     stroke: var(--danger);
+  }
   }
 
   /* blocked: force-unlinked (different_identity) — a hard "no", shown
@@ -2173,8 +2230,10 @@
     stroke: var(--danger);
     stroke-width: 2.5px;
   }
-  .edge-item:hover .edge.dedup.blocked {
+  @media (hover: hover) {
+    .edge-item:hover .edge.dedup.blocked {
     stroke: var(--brass);
+  }
   }
 
   /* edition: an enabled `EDITION_KINDS` row — two editions of one work.
@@ -2183,8 +2242,10 @@
   .edge.dedup.edition {
     stroke: var(--brass-ink);
   }
-  .edge-item:hover .edge.dedup.edition {
+  @media (hover: hover) {
+    .edge-item:hover .edge.dedup.edition {
     stroke: var(--brass);
+  }
   }
 
   /* related: any other enabled row (medley, same_artist, ...) — a real
@@ -2193,8 +2254,10 @@
     stroke: var(--brass-ink);
     stroke-dasharray: 2 3;
   }
-  .edge-item:hover .edge.dedup.related {
+  @media (hover: hover) {
+    .edge-item:hover .edge.dedup.related {
     stroke: var(--brass);
+  }
   }
 
   /* removed: a disabled row — an unlinked link, a softened block, a
@@ -2204,9 +2267,11 @@
     stroke-dasharray: 1 4;
     opacity: 0.45;
   }
-  .edge-item:hover .edge.dedup.removed {
+  @media (hover: hover) {
+    .edge-item:hover .edge.dedup.removed {
     stroke: var(--ink-soft);
     opacity: 0.9;
+  }
   }
 
   /* The dangling "creating a link" line — see `pendingLine` — is purely
@@ -2431,7 +2496,9 @@
     stroke-width: 1.6px;
     pointer-events: none;
   }
-  .edge-item:hover .edge.tree { stroke-width: 2.6px; }
+  @media (hover: hover) {
+    .edge-item:hover .edge.tree { stroke-width: 2.6px; }
+  }
   .edge.identity-link {
     stroke: var(--ink-faint);
     stroke-width: 2.5px;
@@ -2507,7 +2574,9 @@
     font-size: 13px;
   }
 
-  .merge-picker-option:hover { background: var(--paper-deeper); }
+  @media (hover: hover) {
+    .merge-picker-option:hover { background: var(--paper-deeper); }
+  }
 
   .merge-picker-empty {
     color: var(--ink-faint);
@@ -2566,7 +2635,9 @@
     stroke-width: 3px;
   }
   .unmerge-graph .node-label { stroke: var(--paper); }
-  .unmerge-edge:hover .edge { stroke: var(--ink-soft); stroke-width: 3px; }
+  @media (hover: hover) {
+    .unmerge-edge:hover .edge { stroke: var(--ink-soft); stroke-width: 3px; }
+  }
   .unmerge-edge.cut .edge {
     stroke: var(--danger);
     stroke-dasharray: 3 4;
@@ -2634,7 +2705,9 @@
     cursor: pointer;
   }
 
-  .play-cta:hover { filter: brightness(1.1); }
+  @media (hover: hover) {
+    .play-cta:hover { filter: brightness(1.1); }
+  }
 
   .play-cta.is-playing {
     background: var(--paper-deep);
@@ -2732,8 +2805,10 @@
     cursor: pointer;
   }
 
-  .manifest-play:hover,
-  .manifest-queue:hover { background: var(--paper-deeper); color: var(--ink); }
+  @media (hover: hover) {
+    .manifest-play:hover,
+    .manifest-queue:hover { background: var(--paper-deeper); color: var(--ink); }
+  }
 
   .manifest-play[disabled],
   .manifest-queue[disabled] {
@@ -2741,8 +2816,10 @@
     cursor: default;
   }
 
-  .manifest-play[disabled]:hover,
-  .manifest-queue[disabled]:hover { background: transparent; }
+  @media (hover: hover) {
+    .manifest-play[disabled]:hover,
+    .manifest-queue[disabled]:hover { background: transparent; }
+  }
 
   .manifest-title {
     flex: 1;
@@ -2757,7 +2834,9 @@
     overflow-wrap: anywhere;
   }
 
-  .manifest-title:hover { text-decoration: underline; }
+  @media (hover: hover) {
+    .manifest-title:hover { text-decoration: underline; }
+  }
 
   .manifest-row.is-playing .manifest-no,
   .manifest-row.is-playing .manifest-play,
@@ -2818,7 +2897,9 @@
     text-decoration: none;
   }
 
-  .playlist-index-row:hover .playlist-index-name { text-decoration: underline; }
+  @media (hover: hover) {
+    .playlist-index-row:hover .playlist-index-name { text-decoration: underline; }
+  }
 
   .playlist-index-name {
     font-family: var(--serif);
@@ -2838,7 +2919,9 @@
     text-decoration: none;
   }
 
-  .playlist-back:hover { color: var(--ink); text-decoration: underline; }
+  @media (hover: hover) {
+    .playlist-back:hover { color: var(--ink); text-decoration: underline; }
+  }
 
   .playlist-delete { margin-left: auto; }
   .playlist-delete.is-armed { border-color: var(--danger); color: var(--danger); }
@@ -2878,8 +2961,10 @@
     touch-action: none;
   }
 
-  .playlist-grip:hover,
   .playlist-grip:focus-visible { color: var(--ink); }
+  @media (hover: hover) {
+    .playlist-grip:hover { color: var(--ink); }
+  }
 
   .playlist-items li.is-dragging { opacity: 0.4; }
 
@@ -2899,8 +2984,10 @@
     cursor: pointer;
   }
 
-  .manifest-label-action:hover,
   .manifest-label-action[aria-expanded="true"] { color: var(--brass-ink); }
+  @media (hover: hover) {
+    .manifest-label-action:hover { color: var(--brass-ink); }
+  }
 
   .manifest-queue[aria-expanded="true"] { background: var(--paper-deeper); color: var(--ink); }
 
@@ -2941,8 +3028,10 @@
     cursor: pointer;
   }
 
-  .playlist-picker-item:hover,
   .playlist-picker-item:focus-visible { background: var(--paper-deep); }
+  @media (hover: hover) {
+    .playlist-picker-item:hover { background: var(--paper-deep); }
+  }
 
   .playlist-picker-name { overflow-wrap: anywhere; }
 
@@ -3008,7 +3097,9 @@
     cursor: pointer;
   }
 
-  .disco-filter:hover { border-color: var(--ink-soft); color: var(--ink); }
+  @media (hover: hover) {
+    .disco-filter:hover { border-color: var(--ink-soft); color: var(--ink); }
+  }
 
   .disco-filter[aria-pressed="true"] {
     background: var(--ink);
@@ -3074,8 +3165,12 @@
     cursor: pointer;
   }
 
-  .release-open:hover .release-title { text-decoration: underline; }
-  .release-open:hover .release-cover img { filter: brightness(1.06); }
+  @media (hover: hover) {
+    .release-open:hover .release-title { text-decoration: underline; }
+  }
+  @media (hover: hover) {
+    .release-open:hover .release-cover img { filter: brightness(1.06); }
+  }
 
   .release-cover {
     width: 100%;
@@ -3146,7 +3241,9 @@
     cursor: pointer;
   }
 
-  .release-also button:hover { color: var(--brass-ink); }
+  @media (hover: hover) {
+    .release-also button:hover { color: var(--brass-ink); }
+  }
 
   .list-more {
     display: block;
@@ -3452,8 +3549,10 @@
     padding: 3px 8px;
     cursor: pointer;
   }
-  .find-head button:hover,
-  .find-form button:hover { color: var(--ink); border-color: var(--ink-soft); }
+  @media (hover: hover) {
+    .find-head button:hover,
+    .find-form button:hover { color: var(--ink); border-color: var(--ink-soft); }
+  }
 
   .find-reason { font-size: 12px; color: var(--danger); }
   .find-form { display: flex; gap: 6px; }
@@ -3483,7 +3582,9 @@
     text-align: left;
     cursor: pointer;
   }
-  .find-row:hover:not(:disabled) { border-color: var(--rail); background: var(--paper); }
+  @media (hover: hover) {
+    .find-row:hover:not(:disabled) { border-color: var(--rail); background: var(--paper); }
+  }
   .find-row:disabled { cursor: default; opacity: 0.5; }
   .find-row[aria-busy="true"] { opacity: 1; border-color: var(--brass); }
   .find-thumb { width: 36px; height: 36px; object-fit: cover; background: var(--paper-deeper); }
@@ -3530,7 +3631,9 @@
     cursor: pointer;
   }
 
-  .prefer-toggle:hover { color: var(--ink); border-color: var(--ink-soft); }
+  @media (hover: hover) {
+    .prefer-toggle:hover { color: var(--ink); border-color: var(--ink-soft); }
+  }
 
   .player-dock-switch .prefer-toggle[aria-pressed="true"],
   .player-dock-editions .prefer-toggle[aria-pressed="true"] {
@@ -3605,7 +3708,9 @@
     cursor: pointer;
   }
 
-  .player-dock-remote button:hover { border-color: var(--ink-soft); }
+  @media (hover: hover) {
+    .player-dock-remote button:hover { border-color: var(--ink-soft); }
+  }
 
   /* Under a remote's muted video mirror: where the audio is, and a way to
      take it over (the card carries this when there's no mirror). */
@@ -3640,7 +3745,9 @@
     cursor: pointer;
   }
 
-  .player-dock-remote-strip button:hover { border-color: var(--ink-soft); }
+  @media (hover: hover) {
+    .player-dock-remote-strip button:hover { border-color: var(--ink-soft); }
+  }
 
   /* The bar's device button turns brass while another device is playing —
      the "you're a remote right now" cue. */
@@ -3683,7 +3790,9 @@
     cursor: pointer;
   }
 
-  .player-devices button:hover { background: var(--paper-deeper); }
+  @media (hover: hover) {
+    .player-devices button:hover { background: var(--paper-deeper); }
+  }
 
   .player-devices button[aria-checked="true"] { color: var(--brass-ink); font-weight: 500; }
 
@@ -3755,7 +3864,9 @@
     white-space: nowrap;
   }
 
-  .player-dock-queue-jump:hover { text-decoration: underline; }
+  @media (hover: hover) {
+    .player-dock-queue-jump:hover { text-decoration: underline; }
+  }
 
   /* Where a recommended track came from (`originTag`). */
   .queue-origin {
@@ -3797,7 +3908,9 @@
     padding: 6px 10px;
   }
 
-  .player-dock-queue-remove:hover { color: var(--danger); }
+  @media (hover: hover) {
+    .player-dock-queue-remove:hover { color: var(--danger); }
+  }
 
   .player-dock-queue-row.is-current .player-dock-queue-jump {
     color: var(--brass-ink);
@@ -3985,7 +4098,9 @@
     text-overflow: ellipsis;
   }
 
-  .player-bar-title:hover { text-decoration: underline; }
+  @media (hover: hover) {
+    .player-bar-title:hover { text-decoration: underline; }
+  }
 
   /* Text too long for its box ellipsizes, or with `.is-scrolling`
      (`Marquee`) pans to its end and back, holding at each end. Hovering
@@ -3999,9 +4114,13 @@
     animation: marquee var(--marquee-duration, 10s) ease-in-out infinite;
   }
 
-  .marquee.is-scrolling:hover .marquee-inner,
   .marquee.is-scrolling:focus-within .marquee-inner {
     animation-play-state: paused;
+  }
+  @media (hover: hover) {
+    .marquee.is-scrolling:hover .marquee-inner {
+    animation-play-state: paused;
+  }
   }
 
   @keyframes marquee {
@@ -4027,10 +4146,15 @@
     cursor: pointer;
   }
 
-  .player-bar-artist:hover,
   .player-bar-artist:focus-visible {
     color: var(--ink);
     text-decoration: underline;
+  }
+  @media (hover: hover) {
+    .player-bar-artist:hover {
+    color: var(--ink);
+    text-decoration: underline;
+  }
   }
 
   .player-bar-center {
@@ -4062,7 +4186,9 @@
     font-size: 15px;
   }
 
-  .bar-btn:hover:not(:disabled) { color: var(--ink); }
+  @media (hover: hover) {
+    .bar-btn:hover:not(:disabled) { color: var(--ink); }
+  }
 
   .bar-btn:disabled { opacity: 0.35; cursor: default; }
 
@@ -4107,7 +4233,9 @@
     font-size: 13px;
   }
 
-  .bar-btn-accent:hover:not(:disabled) { color: var(--paper); filter: brightness(1.2); }
+  @media (hover: hover) {
+    .bar-btn-accent:hover:not(:disabled) { color: var(--paper); filter: brightness(1.2); }
+  }
   .bar-btn-accent:disabled { background: var(--rail); color: var(--paper); }
 
   .player-bar-progress {
@@ -4143,9 +4271,11 @@
     --range-fill: var(--ink-soft);
   }
 
-  .bar-range:hover:not(:disabled),
   .bar-range:active:not(:disabled),
-  .bar-range:focus-visible { --range-fill: var(--verdigris); }
+.bar-range:focus-visible { --range-fill: var(--verdigris); }
+  @media (hover: hover) {
+    .bar-range:hover:not(:disabled) { --range-fill: var(--verdigris); }
+  }
 
   .bar-range:focus-visible { outline: none; }
 
@@ -4184,13 +4314,17 @@
     opacity: 0;
   }
 
-  .bar-range:hover:not(:disabled)::-webkit-slider-thumb,
   .bar-range:active:not(:disabled)::-webkit-slider-thumb,
-  .bar-range:focus-visible::-webkit-slider-thumb { opacity: 1; }
+.bar-range:focus-visible::-webkit-slider-thumb { opacity: 1; }
+  @media (hover: hover) {
+    .bar-range:hover:not(:disabled)::-webkit-slider-thumb { opacity: 1; }
+  }
 
-  .bar-range:hover:not(:disabled)::-moz-range-thumb,
   .bar-range:active:not(:disabled)::-moz-range-thumb,
-  .bar-range:focus-visible::-moz-range-thumb { opacity: 1; }
+.bar-range:focus-visible::-moz-range-thumb { opacity: 1; }
+  @media (hover: hover) {
+    .bar-range:hover:not(:disabled)::-moz-range-thumb { opacity: 1; }
+  }
 
   .bar-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--brass); }
   .bar-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--brass); }
@@ -4230,7 +4364,9 @@
   }
 
   .player-bar-volume-mute { cursor: pointer; }
-  .player-bar-volume-mute:hover:not(:disabled) { color: var(--ink); }
+  @media (hover: hover) {
+    .player-bar-volume-mute:hover:not(:disabled) { color: var(--ink); }
+  }
   .player-bar-volume-mute:disabled { opacity: 0.35; cursor: default; }
   .player-bar-volume-mute[aria-pressed="true"] { color: var(--brass-ink); }
 
@@ -4248,7 +4384,7 @@
     left: 20px;
     bottom: calc(var(--player-bar-h) + 20px);
     width: min(380px, calc(100vw - 40px));
-    max-height: calc(100vh - var(--player-bar-h) - 40px);
+    max-height: calc(100dvh - var(--player-bar-h) - 40px);
     display: flex;
     flex-direction: column;
     z-index: 60;
@@ -4446,7 +4582,9 @@
     text-align: left;
   }
 
-  .np-kinds button:hover { color: var(--brass-ink); }
+  @media (hover: hover) {
+    .np-kinds button:hover { color: var(--brass-ink); }
+  }
 
   .np-kinds button small {
     font-family: var(--mono);
@@ -4528,10 +4666,12 @@
     transition: height 80ms, background-color 80ms;
   }
 
-  .np-tick:hover::before {
+  @media (hover: hover) {
+    .np-tick:hover::before {
     width: 2px;
     height: 12px;
     background: var(--brass-ink);
+  }
   }
 
   .np-tick.is-bracket::before {
@@ -4581,9 +4721,11 @@
     cursor: pointer;
   }
 
-  .np-ladder-row:hover {
+  @media (hover: hover) {
+    .np-ladder-row:hover {
     background: var(--paper-deep);
     color: var(--ink);
+  }
   }
 
   .np-ladder-row .mark,
@@ -4638,7 +4780,9 @@
     cursor: pointer;
   }
 
-  .np-ladder-btn:hover { color: var(--brass-ink); }
+  @media (hover: hover) {
+    .np-ladder-btn:hover { color: var(--brass-ink); }
+  }
 
   .np-ladder-btn[aria-pressed="true"] {
     border-color: var(--verdigris);
@@ -4709,9 +4853,11 @@
     cursor: pointer;
   }
 
-  .np-nb-row:hover {
+  @media (hover: hover) {
+    .np-nb-row:hover {
     background: var(--paper-deep);
     color: var(--ink);
+  }
   }
 
   .np-nb-row .mark,
@@ -4787,7 +4933,9 @@
     color: inherit;
   }
 
-  .np-link:hover { text-decoration: underline; }
+  @media (hover: hover) {
+    .np-link:hover { text-decoration: underline; }
+  }
 
   .np-album-head {
     display: flex;

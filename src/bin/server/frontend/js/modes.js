@@ -22,8 +22,22 @@ export function pageOf(mode) {
   return mode === "library" || mode === "graph" ? "entry" : mode;
 }
 
+/** A short fade on the page that just appeared (skipped for reduced motion).
+ *  Opacity only: no movement, so nothing shifts while content renders. */
+function enter(page) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const el = PAGES[page];
+  if (el.classList.contains("page-enter")) return; // already fading in
+  el.classList.add("page-enter");
+  el.addEventListener("animationend", () => el.classList.remove("page-enter"), { once: true });
+}
+
+let shownPage = null;
+
 export function setMode(mode) {
   const page = pageOf(mode);
+  const from = shownPage;
+  shownPage = page;
   S.currentMode = mode;
   for (const [name, el] of Object.entries(PAGES)) el.hidden = name !== page;
   viewLibraryEl.hidden = mode === "graph";
@@ -43,6 +57,7 @@ export function setMode(mode) {
   Player.setStageMode(page === "player", playerStageMountEl);
   if (page === "player") refreshPlayerStageVisibility();
   if (page !== "entry" || !S.keepScroll) window.scrollTo(0, 0);
+  if (from !== null && from !== page) enter(page);
 }
 
 /** The entry page's Details tab: reuses what's rendered when it's current. */
@@ -74,7 +89,9 @@ export function goToMode(mode) {
     const q = searchEl.value.trim();
     history.pushState({}, "", q ? `/search?q=${encodeURIComponent(q)}` : "/search");
     setMode("search");
-    searchEl.focus();
+    // On a phone, focusing would pop the keyboard over the page on every
+    // visit to Search; the user taps the field when they want to type.
+    if (!matchMedia("(max-width: 760px), (pointer: coarse)").matches) searchEl.focus();
   } else if (mode === "player") {
     history.pushState({}, "", "/player");
     setMode("player");

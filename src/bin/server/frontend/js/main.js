@@ -4,3 +4,4 @@
 import "./server.js";
 import "./init.js";
 import "./chrome.js";
+import "./touch.js";
