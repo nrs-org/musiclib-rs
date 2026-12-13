@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Build the hosted PWA and publish it to Cloudflare (docs/hosted-pwa.md).
+# Needs node/npx and python3 on PATH (the nrs-next dev shell provides them).
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+usage() { echo "Usage: $0 [--dry-run]"; }
+if (( $# > 1 )); then usage >&2; exit 2; fi
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  ""|--dry-run) ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+npm --prefix web run build
+python3 scripts/build-hosted.py
+# The Worker is named after the folder, and cf writes .cloudflare/ into the
+# working directory, so deploy from dist/musiclib.
+cd dist/musiclib
+exec npx --yes cf@latest deploy . ${1:+"$1"}
