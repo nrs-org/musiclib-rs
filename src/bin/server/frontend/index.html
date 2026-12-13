@@ -10421,6 +10421,9 @@
     let localControllable = false;
     let endedReported = false;
     let ytPlayer = null;
+    // The track and video a YouTube "doesn't allow embedding" error was
+    // already retried for (`mountYoutube`'s onError).
+    let ytRetried = null;
     // SoundCloud Widget JS API instance for whichever iframe is currently
     // mounted (see `mountSoundcloud`) — null whenever `provider` isn't
     // "soundcloud" or the widget hasn't fired its READY event yet.
@@ -11155,6 +11158,22 @@
             },
             onError: (e) => {
               if (!wrapper.isConnected || token !== mountToken) return;
+              // YouTube sometimes refuses a player with 101/150 ("doesn't
+              // allow embedding") for a video that does embed, often a few
+              // seconds into playback; a fresh player plays it. So build
+              // one more, where this one was, before calling the source
+              // unplayable.
+              const retryKey = `${mountedTrackSeq}:${videoId}`;
+              if ((e.data === 101 || e.data === 150) && ytRetried !== retryKey) {
+                ytRetried = retryKey;
+                let at = progress.pos || 0;
+                try {
+                  at = e.target.getCurrentTime() || at;
+                } catch {}
+                console.warn(`YouTube refused ${videoId} (error ${e.data}) at ${at.toFixed(1)}s: retrying with a fresh player`);
+                mountSourceAt(currentSourceIdx, { startAt: at, autoplay: !!snap?.playing });
+                return;
+              }
               if (sourceFailed(token)) return;
               const message = YT_ERROR_MESSAGES[e.data] || "This video can't be played here.";
               wrapper.innerHTML = "";
