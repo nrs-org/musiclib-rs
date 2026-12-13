@@ -1,0 +1,65 @@
+/* The player's look, layered over pages.css. Night = dark, sleeve = light.
+   The one loud element is the now-playing bar; everything else stays quiet
+   so the album art does the colouring. */
+
+body { font-family: var(--font-sans); font-size: 14px; }
+.wordmark { font-family: var(--font-display); font-weight: 700; font-size: 22px; letter-spacing: -.03em; }
+.lede { font-family: var(--font-display); font-weight: 650; letter-spacing: -.02em; }
+kbd { border-radius: 4px; }
+
+/* Labels: sentence case, weight does the work instead of capitals */
+.mix-group h3, .section-label, .source-section-label, .playlist-picker-label, .release-kind,
+.find-tag, .player-devices-label, .player-dock-queue-label, .player-dock-queue-divider {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 600;
+}
+
+/* Rail navigation: one column, the open view marked by a primary bar */
+.mode-switcher { grid-template-columns: 1fr; gap: 2px; margin: 4px 0 14px; }
+.mode-switcher button {
+  display: flex; align-items: center; justify-content: space-between;
+  border: 0; background: transparent;
+  padding: 8px 12px; font-size: 14px; font-weight: 550; text-align: left;
+  border-radius: var(--radius-field);
+}
+.mode-switcher button:hover { background: color-mix(in oklab, var(--color-base-content) 7%, transparent); color: var(--ink); }
+.mode-switcher button[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--color-primary) 15%, transparent);
+  color: var(--color-primary);
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+/* Fields and buttons */
+.ghost-btn, .search-slot, .mode-switcher button, .btn { border-radius: var(--radius-field); }
+.search-slot { border-color: var(--color-base-300); background: var(--color-base-100); }
+.search-slot:focus-within { border-color: var(--color-primary); box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-primary) 25%, transparent); }
+.ghost-btn { font-weight: 550; }
+.ghost-btn:hover { border-color: var(--color-primary); color: var(--color-primary); }
+.rail { background: var(--color-base-200); }
+
+/* Now-playing bar */
+.player-bar {
+  background: var(--color-base-200);
+  border-top: 0;
+  box-shadow: 0 -1px 0 var(--color-base-300);
+}
+.player-bar::before {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 2px;
+  background: linear-gradient(90deg, var(--color-secondary), var(--color-primary) 55%, var(--color-accent));
+  opacity: .9;
+}
+.bar-btn-accent { background: var(--color-primary); color: var(--color-primary-content); width: 40px; height: 40px; }
+.bar-btn-accent:hover:not(:disabled) { color: var(--color-primary-content); filter: brightness(1.12); }
+.bar-btn-accent:disabled { background: var(--color-base-300); color: var(--color-base-content); }
+.bar-btn[aria-pressed="true"] { color: var(--color-primary); }
+.bar-btn-badge { background: var(--color-accent); box-shadow: 0 0 0 2px var(--color-base-200); }
+.bar-range { --range-fill: var(--color-primary); }
+.bar-range:focus-visible { --range-fill: var(--color-secondary); }
+.bar-range::-webkit-slider-runnable-track, .bar-range::-moz-range-track { background: linear-gradient(to right, var(--range-fill) var(--fill), var(--color-base-300) var(--fill)); }
+.bar-range::-webkit-slider-thumb { background: var(--color-primary); }
+.bar-range::-moz-range-thumb { background: var(--color-primary); }
+.player-bar-title { font-family: var(--font-display); font-weight: 650; letter-spacing: -.01em; }
+
+/* Theme switch lives in the rail head */
+.theme-toggle { padding: 4px 8px; line-height: 1; }

@@ -144,6 +144,7 @@
 }
 
 @import "./pages.css";
+@import "./design.css";
 
 
 @layer base {
