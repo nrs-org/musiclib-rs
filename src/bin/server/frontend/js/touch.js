@@ -231,3 +231,11 @@ document.addEventListener("click", (e) => {
   if (!phone() || !(e.target instanceof Element)) return;
   if (e.target.closest("#player-bar-playpause, .tabbar .nav-item")) buzz(6);
 }, { passive: true });
+
+// ---- Playlist rows: tap the cover to play (the play button is hidden here) --
+document.addEventListener("click", (e) => {
+  if (!phone() || !(e.target instanceof Element)) return;
+  const thumb = e.target.closest(".playlist-row .track-thumb");
+  const play = thumb?.closest(".playlist-row")?.querySelector(".manifest-play");
+  if (play instanceof HTMLButtonElement && !play.disabled) { buzz(6); play.click(); }
+});

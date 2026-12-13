@@ -115,3 +115,20 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
   .player-stage-sub { margin: 2px 0 0; font-size: 15px; color: var(--ink-soft); line-height: 1.5; }
   .player-stage-sub a { display: inline-block; padding: 6px 0; color: var(--ink-soft); text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 35%, transparent); text-underline-offset: 3px; }
 }
+
+/* ============ Playlist track rows (phone) ============
+   Bigger cover and type, and the width back from the row number. */
+@media (max-width: 760px) {
+  .playlist-row { gap: 10px; padding: 10px 0; min-height: 68px; }
+  .playlist-row .manifest-no { display: none; }
+  .playlist-row { gap: 8px; }
+  .playlist-row .playlist-grip { width: 24px; min-width: 24px; height: 44px; margin-right: -4px; }
+  /* The cover is the play button (touch.js); the row keeps its width for the title. */
+  .playlist-row .manifest-play { display: none; }
+  .playlist-row .track-thumb { cursor: pointer; }
+  .playlist-row .manifest-queue { width: 36px; min-width: 36px; height: 44px; min-height: 44px; margin-right: -6px; }
+  .playlist-row .track-thumb { width: 52px; height: 52px; border-radius: 6px; flex: none; }
+  .playlist-row .track-thumb .art-initial { font-size: 20px; }
+  .playlist-row .manifest-title { font-size: 17px; line-height: 1.25; font-weight: 550; padding: 2px; margin: -2px; }
+  .playlist-row .playlist-row-sub { font-size: 14px; margin-top: 2px; }
+}
