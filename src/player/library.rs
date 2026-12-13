@@ -59,7 +59,8 @@ pub async fn route(
     };
     let response = match path {
         p if get && p.starts_with("/assets/") => frontend_asset(&p["/assets/".len()..]),
-        "/" | "/graph" | "/player" | "/import" | "/jobs" | "/settings" | "/playlists" => {
+        "/" | "/search" | "/graph" | "/player" | "/add" | "/import" | "/jobs" | "/settings"
+        | "/playlists" => {
             if get {
                 frontend()
             } else {

@@ -6,27 +6,8 @@ import { TYPE_LABEL, TYPE_ORDER } from "./consts.js";
 import { resultsEl, searchEl } from "./dom.js";
 import { editionKind } from "./editions.js";
 import { viewEntry } from "./entry-view.js";
-import { viewGraph } from "./graph.js";
 import { Player } from "./player.js";
 import { el } from "./util.js";
-
-// The rail collapses to a strip; remembered per browser.
-export const appEl = document.querySelector(".app");
-
-export const railToggle = document.getElementById("rail-toggle");
-
-export const RAIL_COLLAPSED_KEY = "rail_collapsed";
-
-export function setRailCollapsed(collapsed) {
-  appEl.classList.toggle("rail-collapsed", collapsed);
-  railToggle.setAttribute("aria-expanded", String(!collapsed));
-  const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
-  railToggle.title = label;
-  railToggle.setAttribute("aria-label", label);
-  try { localStorage.setItem(RAIL_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch {}
-  // Moves `#player-stage-mount` without a window resize.
-  Player.syncStagePosition();
-}
 
 // A link/unlink edit can change which entries a live query matches (a
 // newly-hidden duplicate, a newly-restored one) — re-run the visible
@@ -103,12 +84,12 @@ export async function runSearch() {
                 type: "button",
                 "data-entry-id": String(targetId),
                 "aria-selected":
-                  String(targetId) === String(S.currentMode === "graph" ? S.graphActiveId : S.activeId),
+                  String(targetId) === String(S.activeId),
                 // In Graph mode, a result re-anchors the open graph in
                 // place instead of navigating away to Library mode — the
                 // graph stays the thing on screen, just pointed at a
                 // different entry.
-                onclick: () => (S.currentMode === "graph" ? viewGraph(targetId) : viewEntry(targetId)),
+                onclick: () => viewEntry(targetId),
               },
               [
                 artBox(targetId, "result-thumb", r.title),

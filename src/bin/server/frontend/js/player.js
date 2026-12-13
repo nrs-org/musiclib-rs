@@ -698,7 +698,7 @@ export const Player = (() => {
   // resizing the window, or scrolling `#view-player` itself — has to
   // re-measure it explicitly.
   window.addEventListener("resize", syncStagePosition);
-  document.getElementById("view-player").addEventListener("scroll", syncStagePosition);
+  window.addEventListener("scroll", syncStagePosition, { passive: true });
   // …and so can the dock's own height changing (queue re-render, source
   // switch between a video and the compact Spotify surface).
   new ResizeObserver(syncStagePosition).observe(dockEl);

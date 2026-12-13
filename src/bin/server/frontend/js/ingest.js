@@ -121,8 +121,12 @@ export const Ingest = (() => {
     );
   }
 
+  // The Add page lists every job beside this form, so nothing repeats here.
   function renderRecentJobs() {
     if (!jobsHost) return;
+    jobsHost.innerHTML = "";
+    return;
+    // eslint-disable-next-line no-unreachable
     const shown = Jobs.recent(["ingest", "update"], RECENT_SHOWN + dismissed.size)
       .filter((v) => !dismissed.has(v.job_id))
       .slice(0, RECENT_SHOWN);
@@ -130,7 +134,7 @@ export const Ingest = (() => {
     jobsHost.appendChild(
       el("div", { className: "roots-head" }, [
         el("p", { className: "manifest-label", text: shown.length ? "Recent jobs" : "No imports yet" }),
-        el("button", { className: "root-btn", type: "button", text: "All jobs →", onclick: () => goToMode("jobs") }),
+        el("button", { className: "root-btn", type: "button", text: "All jobs →", onclick: () => goToMode("add") }),
       ])
     );
     if (shown.length) {
@@ -566,7 +570,7 @@ export const Ingest = (() => {
     preview = null;
     submitError = null;
     render();
-    goToMode("import");
+    goToMode("add");
     viewEl.querySelector(".import-select")?.focus();
   }
 

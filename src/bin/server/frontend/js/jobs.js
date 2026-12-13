@@ -18,7 +18,7 @@ import { el } from "./util.js";
 // own kinds through `recent` and `renderCard`.
 export const Jobs = (() => {
   const viewEl = document.getElementById("view-jobs");
-  const badgeEl = document.getElementById("jobs-badge");
+  const badgeEls = document.querySelectorAll(".jobs-badge");
   const HISTORY_PAGE = 50;
 
   const running = new Map(); // job_id -> JobView
@@ -351,9 +351,11 @@ export const Jobs = (() => {
 
   function changed(view) {
     const n = running.size;
-    badgeEl.hidden = n === 0;
-    badgeEl.textContent = n ? String(n) : "";
-    badgeEl.title = n ? `${plural(n, "job")} running` : "";
+    for (const badgeEl of badgeEls) {
+      badgeEl.hidden = n === 0;
+      badgeEl.textContent = n ? String(n) : "";
+      badgeEl.title = n ? `${plural(n, "job")} running` : "";
+    }
     for (const fn of listeners) fn(view || null);
     if (!viewEl.hidden && !renderQueued) {
       renderQueued = true;
@@ -527,7 +529,7 @@ export const Jobs = (() => {
     viewEl.appendChild(
       el("div", { className: "import-view jobs-view" }, [
         el("p", { className: "card-kicker", text: "Jobs" }),
-        el("h1", { className: "card-title", text: "What the server is doing" }),
+        el("h1", { className: "card-title", text: "Activity" }),
         el("p", {
           className: "card-meta",
           text: connected

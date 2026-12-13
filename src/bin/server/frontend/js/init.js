@@ -2,26 +2,41 @@
 import { S } from "./state.js";
 import { api } from "./api.js";
 import { coverUrl } from "./art.js";
-import { modeSwitcherEl, resultsEl, searchEl, shuffleLibraryBtn, shuffleMixBtn, viewGraphEl } from "./dom.js";
+import { resultsEl, searchEl, shuffleLibraryBtn, shuffleMixBtn, viewGraphEl } from "./dom.js";
 import { graphEditor, graphEmptyEl } from "./graph.js";
 import { Ingest } from "./ingest.js";
 import { Jobs } from "./jobs.js";
 import { LibraryChanges } from "./library-changes.js";
-import { goToMode } from "./modes.js";
+import { goToMode, showDetails, showGraph } from "./modes.js";
 import { NowPlaying } from "./now-playing.js";
 import { Player, refreshPlayIndicators, refreshPlayerStageVisibility } from "./player.js";
 import { queueItem, shuffleLibrary } from "./queue.js";
 import { RECOMMEND_BATCH, RECOMMEND_RETRY_MS, Recommend } from "./recommend.js";
 import { Remote } from "./remote.js";
 import { routeFromUrl } from "./routing.js";
-import { RAIL_COLLAPSED_KEY, appEl, railToggle, runSearch, setRailCollapsed } from "./search.js";
+import { runSearch } from "./search.js";
 import { Settings } from "./settings.js";
 import { Spotify } from "./spotify.js";
 
-modeSwitcherEl.addEventListener("click", (e) => {
+document.addEventListener("click", (e) => {
+  if (!(e.target instanceof Element)) return;
   const btn = e.target.closest("button[data-mode]");
-  if (!btn) return;
-  goToMode(btn.dataset.mode);
+  if (btn instanceof HTMLElement) {
+    goToMode(btn.dataset.mode);
+    return;
+  }
+  const tab = e.target.closest("[data-entry-tab]");
+  if (tab instanceof HTMLElement) {
+    if (tab.dataset.entryTab === "graph") showGraph();
+    else showDetails();
+    return;
+  }
+  // The wordmark goes to Search (the home page) without a reload.
+  const brand = e.target.closest("a.brand");
+  if (brand && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    e.preventDefault();
+    goToMode("search");
+  }
 });
 
 Player.onChange(() => {
@@ -64,15 +79,15 @@ shuffleMixBtn.addEventListener("click", () => {
   document.getElementById("recommend-settings")?.scrollIntoView({ block: "start" });
 });
 
-try { if (localStorage.getItem(RAIL_COLLAPSED_KEY) === "1") setRailCollapsed(true); } catch {}
-
-railToggle.addEventListener("click", () => {
-  setRailCollapsed(!appEl.classList.contains("rail-collapsed"));
-});
-
 searchEl.addEventListener("input", () => {
   clearTimeout(S.debounceHandle);
-  S.debounceHandle = setTimeout(runSearch, 200);
+  S.debounceHandle = setTimeout(() => {
+    const q = searchEl.value.trim();
+    if (S.currentMode === "search" || location.pathname === "/search" || location.pathname === "/") {
+      history.replaceState({}, "", q ? `/search?q=${encodeURIComponent(q)}` : "/search");
+    }
+    runSearch();
+  }, 200);
 });
 
 document.addEventListener("keydown", (e) => {
@@ -85,7 +100,7 @@ document.addEventListener("keydown", (e) => {
   const inTextField = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA");
   if (e.key === "/" && active !== searchEl && !inTextField) {
     e.preventDefault();
-    if (appEl.classList.contains("rail-collapsed")) setRailCollapsed(false);
+    if (S.currentMode !== "search") goToMode("search");
     searchEl.focus();
     searchEl.select();
   }
@@ -128,3 +143,17 @@ Settings.render();
 Spotify.render();
 
 Spotify.handleRedirect();
+
+// On a phone the mini player opens the Now playing page instead of the
+// floating dock.
+document.addEventListener(
+  "click",
+  (e) => {
+    if (!(e.target instanceof Element) || !matchMedia("(max-width: 760px)").matches) return;
+    if (!e.target.closest("#player-bar-art, #player-bar-title, #player-bar-sub")) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    goToMode("player");
+  },
+  true
+);

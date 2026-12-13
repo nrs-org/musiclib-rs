@@ -2733,6 +2733,7 @@ export const graphEmptyEl = el("div", { className: "graph-empty" }, [
 // full-screen instead of inside a card.
 export async function viewGraph(entryId, opts = {}) {
   S.graphActiveId = entryId;
+  S.activeId = entryId;
   for (const btn of resultsEl.querySelectorAll(".result")) {
     btn.setAttribute("aria-selected", String(btn.dataset.entryId === String(entryId)));
   }
@@ -2750,7 +2751,7 @@ export async function viewGraph(entryId, opts = {}) {
     return;
   }
   if (S.graphActiveId !== entryId) return;
-  const url = `/graph/${entryId}`;
+  const url = `/entry/${entryId}/graph`;
   if (opts.push !== false && location.pathname !== url) {
     history.pushState({ graphEntryId: entryId }, "", url);
   } else {

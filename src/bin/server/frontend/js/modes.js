@@ -1,54 +1,88 @@
 // @ts-check
 import { S } from "./state.js";
-import { modeSwitcherEl, playerStageMountEl, viewGraphEl, viewImportEl, viewJobsEl, viewLibraryEl, viewPlayerEl, viewPlaylistsEl, viewSettingsEl } from "./dom.js";
+import { playerStageMountEl, searchEl, viewAddEl, viewEntryEl, viewGraphEl, viewLibraryEl, viewPlayerEl, viewPlaylistsEl, viewSearchEl, viewSettingsEl } from "./dom.js";
 import { viewEntry } from "./entry-view.js";
 import { viewGraph } from "./graph.js";
 import { Jobs } from "./jobs.js";
 import { Player, refreshPlayerStageVisibility } from "./player.js";
 import { Playlists } from "./playlists.js";
 
+// The pages. An entry is one page with two tabs, so "library" (its
+// details) and "graph" are modes of the `entry` page, not pages of their own.
+const PAGES = {
+  search: viewSearchEl,
+  entry: viewEntryEl,
+  player: viewPlayerEl,
+  playlists: viewPlaylistsEl,
+  add: viewAddEl,
+  settings: viewSettingsEl,
+};
+
+export function pageOf(mode) {
+  return mode === "library" || mode === "graph" ? "entry" : mode;
+}
+
 export function setMode(mode) {
+  const page = pageOf(mode);
   S.currentMode = mode;
-  viewLibraryEl.hidden = mode !== "library";
+  for (const [name, el] of Object.entries(PAGES)) el.hidden = name !== page;
+  viewLibraryEl.hidden = mode === "graph";
   viewGraphEl.hidden = mode !== "graph";
-  viewPlayerEl.hidden = mode !== "player";
-  viewImportEl.hidden = mode !== "import";
-  viewJobsEl.hidden = mode !== "jobs";
-  if (mode === "jobs") Jobs.render();
-  viewSettingsEl.hidden = mode !== "settings";
-  viewPlaylistsEl.hidden = mode !== "playlists";
-  for (const btn of modeSwitcherEl.querySelectorAll("button[data-mode]")) {
-    btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode));
+  for (const tab of viewEntryEl.querySelectorAll("[data-entry-tab]")) {
+    const on = tab.dataset.entryTab === (mode === "graph" ? "graph" : "details");
+    tab.setAttribute("aria-selected", String(on));
   }
-  Player.setStageMode(mode === "player", playerStageMountEl);
-  if (mode === "player") refreshPlayerStageVisibility();
+  // An entry belongs to the section you found it through.
+  const section = page === "entry" ? "search" : page;
+  for (const btn of document.querySelectorAll("[data-mode]")) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.mode === section));
+  }
+  document.body.dataset.page = page;
+  document.body.dataset.tab = mode === "graph" ? "graph" : "details";
+  if (page === "add") Jobs.render();
+  Player.setStageMode(page === "player", playerStageMountEl);
+  if (page === "player") refreshPlayerStageVisibility();
+  if (page !== "entry" || !S.keepScroll) window.scrollTo(0, 0);
+}
+
+/** The entry page's Details tab: reuses what's rendered when it's current. */
+export function showDetails() {
+  const id = S.activeId;
+  if (id == null) return;
+  if (S.detailsId === id) {
+    history.pushState({ entryId: id }, "", `/entry/${id}`);
+    setMode("library");
+  } else {
+    viewEntry(id);
+  }
+}
+
+/** The entry page's Graph tab. */
+export function showGraph() {
+  const id = S.activeId;
+  if (id == null) return;
+  if (S.graphActiveId === id) {
+    history.pushState({ graphEntryId: id }, "", `/entry/${id}/graph`);
+    setMode("graph");
+  } else {
+    viewGraph(id);
+  }
 }
 
 export function goToMode(mode) {
-  if (mode === "library") {
-    const entryId = (S.currentMode === "graph" && S.graphActiveId) || S.activeId;
-    if (entryId) viewEntry(entryId);
-    else {
-      history.pushState({}, "", "/");
-      setMode("library");
-    }
-  } else if (mode === "graph") {
-    if (S.graphActiveId) viewGraph(S.graphActiveId);
-    else {
-      history.pushState({}, "", "/graph");
-      setMode("graph");
-    }
+  if (mode === "search") {
+    const q = searchEl.value.trim();
+    history.pushState({}, "", q ? `/search?q=${encodeURIComponent(q)}` : "/search");
+    setMode("search");
+    searchEl.focus();
   } else if (mode === "player") {
     history.pushState({}, "", "/player");
     setMode("player");
   } else if (mode === "playlists") {
     Playlists.open();
-  } else if (mode === "import") {
-    history.pushState({}, "", "/import");
-    setMode("import");
-  } else if (mode === "jobs") {
-    history.pushState({}, "", "/jobs");
-    setMode("jobs");
+  } else if (mode === "add") {
+    history.pushState({}, "", "/add");
+    setMode("add");
   } else if (mode === "settings") {
     history.pushState({}, "", "/settings");
     setMode("settings");

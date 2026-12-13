@@ -39,6 +39,7 @@ export async function viewEntry(entryId, opts = {}) {
     return;
   }
 
+  S.detailsId = entryId;
   const url = `/entry/${entryId}`;
   if (opts.push !== false && location.pathname !== url) {
     history.pushState({ entryId }, "", url);
@@ -300,20 +301,11 @@ export function renderError(message) {
 
 export function showInvite() {
   S.activeId = null;
+  S.detailsId = null;
   S.cardEls = null;
-  setMode("library");
+  setMode("search");
   for (const btn of resultsEl.querySelectorAll(".result")) {
     btn.setAttribute("aria-selected", "false");
   }
   mainEl.innerHTML = "";
-  mainEl.appendChild(
-    el("div", { className: "invite", id: "invite" }, [
-      el("p", { className: "lede", text: "Find something to play." }),
-      el("p", { className: "sub" }, [
-        document.createTextNode("Search across every source you've catalogued — press "),
-        el("kbd", { text: "/" }),
-        document.createTextNode(" to jump to search."),
-      ]),
-    ])
-  );
 }

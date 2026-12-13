@@ -17,6 +17,9 @@ export const modeSwitcherEl = document.getElementById("mode-switcher");
 
 export const viewLibraryEl = mainEl;
 
+export const viewSearchEl = document.getElementById("view-search");
+export const viewEntryEl = document.getElementById("view-entry");
+export const viewAddEl = document.getElementById("view-add");
 export const viewGraphEl = document.getElementById("view-graph");
 
 export const viewPlayerEl = document.getElementById("view-player");

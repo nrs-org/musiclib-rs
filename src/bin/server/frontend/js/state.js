@@ -10,5 +10,8 @@ export const S = {
   recommendFailedAt: -Infinity,
   dupePanels: 0,
   debounceHandle: undefined,
+  // The entry whose details are rendered in the Details tab.
+  detailsId: null,
+  keepScroll: false,
   coverRev: Date.now().toString(36),
 };

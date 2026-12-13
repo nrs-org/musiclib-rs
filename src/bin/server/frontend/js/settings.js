@@ -358,6 +358,10 @@ export const YouTubeAccountSettings = (() => {
   return { section };
 })();
 
+// Spotify draws into this element wherever it sits; it lives here, in
+// Settings, and is re-mounted on every render.
+const spotifyPanel = document.getElementById("spotify-panel");
+
 export const Settings = (() => {
   const viewEl = document.getElementById("view-settings");
 
@@ -405,27 +409,42 @@ export const Settings = (() => {
 
     viewEl.appendChild(
       el("div", { className: "settings-view has-mix" }, [
-        Recommend.section(),
-        LastFmSettings.section(),
-        discordSettings(),
-        YouTubeAccountSettings.section(),
+        el("h1", { className: "page-title", text: "Settings" }),
+        el("div", { className: "settings-group" }, [
+          el("h2", { className: "settings-group-title", text: "Playback" }),
         el("div", { className: "settings-section" }, [
-          el("h2", { text: "Playback source" }),
-          el("p", {
-            className: "sub",
-            text:
-              "When a track is available from more than one source, the player uses the first one from this order. Move a source up to prefer it.",
-          }),
-          list,
+            el("h2", { text: "Playback source" }),
+            el("p", {
+              className: "sub",
+              text:
+                "When a track is available from more than one source, the player uses the first one from this order. Move a source up to prefer it.",
+            }),
+            list,
+          ]),
+          el("div", { className: "settings-section" }, [
+            el("h2", { text: "Transitions" }),
+            el("p", {
+              className: "sub",
+              text:
+                "Smart transitions play an album's consecutive tracks from Spotify, whatever the order above, and let Spotify go from one to the next without a gap. A source picked for a track still wins, and ends the run there.",
+            }),
+            smartTransitionsCheck(),
+          ]),
         ]),
-        el("div", { className: "settings-section" }, [
-          el("h2", { text: "Transitions" }),
-          el("p", {
-            className: "sub",
-            text:
-              "Smart transitions play an album's consecutive tracks from Spotify, whatever the order above, and let Spotify go from one to the next without a gap. A source picked for a track still wins, and ends the run there.",
-          }),
-          smartTransitionsCheck(),
+        el("div", { className: "settings-group" }, [
+          el("h2", { className: "settings-group-title", text: "Recommendations" }),
+          Recommend.section(),
+        ]),
+        el("div", { className: "settings-group" }, [
+          el("h2", { className: "settings-group-title", text: "Accounts" }),
+          el("div", { className: "settings-section", id: "settings-spotify" }, [
+            el("h2", { text: "Spotify" }),
+            el("p", { className: "sub", text: "Connect to play tracks through Spotify and mix them into recommendations." }),
+            spotifyPanel,
+          ]),
+          YouTubeAccountSettings.section(),
+          LastFmSettings.section(),
+          discordSettings(),
         ]),
       ])
     );
