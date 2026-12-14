@@ -1,97 +1,60 @@
 # musiclib-rs
 
-Metadata storage for music.
+A self-hosted music library and player. musiclib-rs imports music metadata
+from MusicBrainz, Discogs, Spotify, YouTube and more, merges the duplicates,
+keeps it current, and plays it back in a web player.
 
-The player supports [Last.fm scrobbling](docs/lastfm.md), configured in Settings.
-Its auto-recommend and Shuffle all draw from [recommendation profiles](docs/radio.md):
-shuffle mixes, the playing track's Spotify, YouTube Music and YouTube radios,
-and blends of them.
+## Why
 
-## Motivation
-
-Basically we have N video sharing platforms and M music streaming services.
-Professionally licensed music is *mostly* available on Spotify and others but
-everything else goes into YouTube or in some case, Niconico. Sometimes the song
-is only officially released on SoundCloud and random osu! players reuploaded
-that to YouTube.
+There are N video sharing platforms and M music streaming services.
+Professionally licensed music is *mostly* on Spotify and similar services, but
+everything else lands on YouTube or, sometimes, Niconico. Some songs are only
+officially released on SoundCloud, and random osu! players reuploaded them to
+YouTube.
 
 [plst4](https://github.com/btmxh/plst4) was born as a media playback service
-using these platforms' playback APIs. However, the system is not designed
-exclusively for music, so it was nothing but a web player. `musiclib-rs` aims to
-fill the remaining gap: to store and process music metadata efficiently while
-keeping track with upstream APIs.
+on top of these platforms' playback APIs, but it isn't designed for music
+specifically, so it was little more than a web player. musiclib-rs fills the
+gap: it stores and processes music metadata efficiently while keeping up with
+upstream APIs.
 
-## Usage
+## What you get
 
-`musiclib-rs` is highly configurable. The HTTP client (which controls caching,
-retrying, etc.) and API providers can be configured by modifying
-`$CONFIG_DIR/musiclib-rs/{http,providers}.yaml` (where `$CONFIG_DIR` is
-your system config dir, look it up). See [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md)
-for a full reference of all config files, and [docs/DEV.md](docs/DEV.md) for
-setup instructions, binary usage, and development workflow.
+- **Import** an artist, release or track from any supported URL, with
+  per-source fetch presets ([Following artists](guide/following-artists.md)).
+- **Deduplicate** the same recording across providers, with barriers you
+  control.
+- **Play** it in a web player with shuffle mixes, [radios](docs/radio.md) and
+  [Last.fm scrobbling](docs/lastfm.md), also as a
+  [hosted PWA](docs/hosted-pwa.md).
+- **Stay current** with a scheduled library update
+  ([Keeping it up to date](guide/usage.md#keeping-it-up-to-date)).
+- **Optionally connect to [NRS](guide/usage.md#with-or-without-nrs)**, a separate scoring app.
+  musiclib-rs doesn't need it.
 
-The NRS Store Protocol exposes structured artist credits in
-`resolve.extra.credits`; see [artist credits for NRS](docs/ARTIST_CREDITS.md)
-for the response format, provider coverage, and remaining work.
+## Documentation
 
-### Nix packages
+Read these in order:
 
-The flake provides three packages, one for each service:
+1. [How it fits together](guide/architecture.md): the pieces, and what each is for.
+2. [The ideas behind musiclib](guide/concepts.md): entries, sources, editions, and how duplicates are handled.
+3. [Setting it up](guide/configuration.md): keys, config files and presets.
+4. [Using musiclib](guide/usage.md): getting started, keeping it up to date,
+   Last.fm, privacy, NRS, backups and troubleshooting.
+5. [The player](guide/player.md): playing, devices, queue, playlists.
+6. [Following artists](guide/following-artists.md): update roots and fetch presets.
+7. [What plays next](guide/recommendations.md): shuffle, radios and blends.
+8. [Your own MusicBrainz and Discogs](guide/own-copies.md): no more rate limits.
+9. [Your own entries](guide/local-entries.md): music that no website has.
+10. [The edge server](guide/edge-server.md): playing when your PC is off.
+11. [The phone app and Discord](guide/web-app-and-discord.md)
 
-| Package | Executables |
-| --- | --- |
-| `musiclib` (default) | Every binary except `update_fixtures`, prefixed `musiclib-` (for example `musiclib-server`, `musiclib-import`), built with `ffi-system` |
-| `ytdlp-server` | `ytdlp-server`; `YTDLP_PATH` defaults to the locked yt-dlp |
-| `ytmusicapi-server` | `ytmusicapi-server`, with ytmusicapi from Nixpkgs |
+Design notes and plans (`docs/plan-*.md`), calibration data and agent
+handoffs are in [`docs/`](docs/). They describe how things work and why;
+they aren't a user manual.
 
-yt-dlp often needs a newer release than the lock provides. Set `YTDLP_PATH`
-to use another yt-dlp without rebuilding.
+## Contributing
 
-### Self-hosting
-
-Default fetching can be very slow. One major bottleneck is Musicbrainz
-`resolve_external_source` (maps non-MB URLs to a MB URL). This can be sped up by
-building an URL cache to eliminate false-positives. Run the `mb_extract_urls` to
-build a URL cache database in `$DATA_DIR/musiclib-rs/mb_mirror.db`. This must be
-maintained to be in-sync with the remote MB server, which can be done by
-triggering the replication process `mb_sync_replication`.
-This is much faster than performing replication on a self-hosted MB database.
-
-If you want to go further, you can
-self-host Musicbrainz by following the instructions in the
-[musicbrainz-docker](https://github.com/metabrainz/musicbrainz-docker) repo.
-Currently searching is not required, so you can skip setting up search indexes.
-Even then, the storage requirement is still considerable (approximately 100GB).
-Once finished, replace the base URL of Musicbrainz with the locally-hosted
-endpoint. Make sure that your self-hosted DB is kept up-to-date using periodic
-replication.
-
-As for Discogs, we currently don't support self-hosting that. The platform does
-not have a replication process to keep metadata up-to-date, neither is there a
-API-compatible service for us to query from. Discogs is rarely a bottleneck that
-makes the effort of supporting self-hosted not really necessary.
-
-### Fetch options
-
-As of right now, the main binary of `musiclib-rs` is `import`, which
-automatically import entries from a source URL. This URL can be from any source
-(MB `resolve_external_source` could resolve it to the canonical MB URL), but
-prefer something that links to other URLs (e.g. Discogs, MB URLs).
-The binary accepts a fetch options YAML file, which controls how **child entries**
-are fetched.
-
-The samples in `config/fetch_options/` cover standard artist discographies,
-discographies with YouTube uploads, utaite, VTubers, and single-entry fetches.
-Copy the presets you want into your Musiclib config directory’s `fetch_options/`
-folder to use them in Import and Update Roots. The picker shows each named
-preset’s optional YAML `title`. See the
-[fetch-options reference](docs/CONFIG_REFERENCE.md#fetch-options-yaml) for the
-format and preset behavior.
-
-It is advised to fetch as many children from an entry as possible to prevent an
-entry from being in an **incomplete** state. As this is impossible without
-pretty much fetching everything from remote APIs, a good tradeoff is allowing
-artists entry to be incomplete, which means there will be only artist entries
-with partial information (their discographies are not fully-available).
-Incomplete tracks lead to incorrect artist attributions (WIP), and incomplete
-releases breaks music recommendation.
+See the [developer guide](docs/DEV.md) for building, testing and the
+workflow. `CLAUDE.md` describes the architecture for coding agents and is a
+useful overview for people too.

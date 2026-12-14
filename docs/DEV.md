@@ -244,9 +244,10 @@ script needs neither: it uses a dependency-free naive token-hash embedder. See [
 for the `match.rhai` format.
 
 Candidate retrieval is a union of bounded exact-name, token, character-ngram,
-duration/credit, release-tracklist, and optional semantic-ANN channels. Import-time
-soft-match is suggestion-only: it may warm embeddings and score focused pairs,
-but does not write relationships or merge entries.
+duration/credit, release-tracklist, and optional semantic-ANN channels. Soft-match
+also runs after every import, on the entries that are new or changed, and
+links them the same soft way `--apply` does. Running `softmatch` by hand is only
+needed for a library imported before there was a script.
 
 ### `ytdlp_server` — local yt-dlp HTTP server
 
