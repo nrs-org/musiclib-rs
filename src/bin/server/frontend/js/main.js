@@ -4,6 +4,7 @@
 import "./backend.js";
 import "./servers.js";
 import "./server.js";
+import "./native-device.js";
 import "./init.js";
 import "./chrome.js";
 import "./touch.js";

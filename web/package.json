@@ -1,6 +1,7 @@
 {
   "name": "musiclib-web",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "build": "tailwindcss -i src/app.css -o ../src/bin/server/frontend/css/ui.css --minify",

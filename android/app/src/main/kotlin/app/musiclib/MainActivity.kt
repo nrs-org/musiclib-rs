@@ -1,0 +1,67 @@
+package app.musiclib
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import org.json.JSONObject
+
+/** Hosts the player UI. The UI is a remote: playback is [PlaybackService]'s
+ *  [PlaybackDevice]. The page's only message is `configure` (which server,
+ *  which device id); see js/native-bridge.js and docs/native-architecture.md. */
+class MainActivity : ComponentActivity() {
+    private lateinit var web: WebView
+
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Without this (Android 13+) the playback notification is hidden.
+        if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        web = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = WebViewClient()
+            addJavascriptInterface(Bridge(), "MusiclibNative")
+        }
+        setContentView(web)
+        web.loadUrl(APP_URL)
+    }
+
+    inner class Bridge {
+        @JavascriptInterface
+        fun send(json: String) {
+            val msg = runCatching { JSONObject(json) }.getOrNull() ?: return
+            if (msg.optString("cmd") != "configure") return
+            // The page re-sends this every 30 s, also while the app is in the
+            // background, where starting a service can be refused: the running
+            // service already has the settings then.
+            runCatching {
+                startService(
+                    Intent(this@MainActivity, PlaybackService::class.java)
+                        .setAction(PlaybackService.ACTION_CONFIGURE)
+                        .putExtra(PlaybackService.EXTRA_SERVER, msg.optString("serverUrl"))
+                        .putExtra(PlaybackService.EXTRA_DEVICE, msg.optString("deviceId"))
+                        .putExtra(PlaybackService.EXTRA_PROVIDERS, msg.optJSONArray("providerOrder")?.toString()),
+                )
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        web.destroy()
+        super.onDestroy()
+    }
+
+    private companion object {
+        // Milestone default; a settings screen comes later.
+        const val APP_URL = "https://musiclib-rs.btmxh.workers.dev/"
+    }
+}

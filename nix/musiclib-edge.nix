@@ -33,9 +33,11 @@ craneLib.buildPackage (
   // {
     inherit cargoArtifacts;
     postInstall = ''
+      install -Dm644 ${../LICENSE} $out/share/doc/musiclib-edge/LICENSE
       mv $out/bin/edge $out/bin/musiclib-edge
     '';
     meta = {
+      license = lib.licenses.agpl3Plus;
       description = "Always-on musiclib player, serving a copy of the PC's library";
       mainProgram = "musiclib-edge";
     };

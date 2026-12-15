@@ -1,5 +1,6 @@
 // @ts-check
 import { PLATFORM_COLOR } from "./consts.js";
+import { Native } from "./native-bridge.js";
 
 // ---------- playback source preference ----------
 //
@@ -79,6 +80,28 @@ export function setSmartTransitions(on) {
   try {
     localStorage.setItem(SMART_TRANSITIONS_KEY, on ? "on" : "off");
   } catch {}
+}
+
+// Video mirror: while another device plays a YouTube track, this screen
+// shows a muted copy of its video. Streaming it costs battery and data, so
+// it is off by default in the Android app (the audio plays natively there)
+// and on elsewhere. Per browser.
+export const MIRROR_VIDEO_KEY = "mirror_video";
+
+export function getMirrorVideo() {
+  try {
+    const v = localStorage.getItem(MIRROR_VIDEO_KEY);
+    if (v === "on") return true;
+    if (v === "off") return false;
+  } catch {}
+  return !Native.available;
+}
+
+export function setMirrorVideo(on) {
+  try {
+    localStorage.setItem(MIRROR_VIDEO_KEY, on ? "on" : "off");
+  } catch {}
+  document.dispatchEvent(new Event("mirrorvideochange"));
 }
 
 export function sortByProviderPreference(sources) {

@@ -1,0 +1,78 @@
+name: android
+
+on:
+  push:
+    branches: [master]
+    paths: ["android/**", ".github/workflows/android.yml"]
+    tags: ["v*"]
+  pull_request:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # attaches the APK to a release for a v* tag
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.4"
+
+      # Spotify's App Remote SDK is linked, not committed (see
+      # android/app/build.gradle.kts): fetch the release it names.
+      - name: Fetch Spotify App Remote SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.8.0-appremote_v2.1.0-auth -R spotify/android-sdk \
+            -p 'spotify-app-remote-release-0.8.0.aar' -D android/app/libs
+
+      # The key registered with the Spotify dashboard: base64 of the keystore
+      # in the MUSICLIB_KEYSTORE_B64 secret. Without it, a fresh debug key is
+      # used and App Remote will refuse the build.
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.MUSICLIB_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/musiclib.keystore"
+            echo "MUSICLIB_KEYSTORE=$RUNNER_TEMP/musiclib.keystore" >> "$GITHUB_ENV"
+          else
+            echo "::warning::MUSICLIB_KEYSTORE_B64 is not set: the APK gets a random debug key, so Spotify App Remote will not accept it."
+          fi
+
+      - name: Build
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Show signing fingerprint
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs \
+            android/app/build/outputs/apk/debug/app-debug.apk | grep -i "SHA-1"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: musiclib-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk musiclib-${GITHUB_REF_NAME}.apk
+          gh release create "$GITHUB_REF_NAME" "musiclib-${GITHUB_REF_NAME}.apk" --generate-notes \
+            || gh release upload "$GITHUB_REF_NAME" "musiclib-${GITHUB_REF_NAME}.apk" --clobber

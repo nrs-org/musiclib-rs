@@ -6,7 +6,7 @@ import { S } from "./state.js";
 import { api } from "./api.js";
 import { PLATFORM_COLOR, providerLabel } from "./consts.js";
 import { svgIcon } from "./icons.js";
-import { getAllowedProviders, getProviderPreference, getSmartTransitions, setAllowedProviders, setProviderPreference, setSmartTransitions } from "./prefs.js";
+import { getAllowedProviders, getProviderPreference, getMirrorVideo, getSmartTransitions, setAllowedProviders, setMirrorVideo, setProviderPreference, setSmartTransitions } from "./prefs.js";
 import { Recommend } from "./recommend.js";
 import { Server } from "./server.js";
 import { el } from "./util.js";
@@ -448,6 +448,15 @@ export const Settings = (() => {
             }),
             smartTransitionsCheck(),
           ]),
+          el("div", { className: "settings-section" }, [
+            el("h2", { text: "Video" }),
+            el("p", {
+              className: "sub",
+              text:
+                "While another device plays a YouTube track, show a muted copy of its video here. It streams the video, which costs battery and data, so it is off by default in the Android app. The sound is never affected.",
+            }),
+            mirrorVideoCheck(),
+          ]),
         ]),
         el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [
           el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "Recommendations" }),
@@ -466,6 +475,13 @@ export const Settings = (() => {
         ]),
       ])
     );
+  }
+
+  function mirrorVideoCheck() {
+    const box = el("input", { type: "checkbox" });
+    box.checked = getMirrorVideo();
+    box.onchange = () => setMirrorVideo(box.checked);
+    return el("label", { className: "mix-check" }, [box, el("span", { text: "Show video mirror" })]);
   }
 
   function smartTransitionsCheck() {

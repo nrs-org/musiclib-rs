@@ -54,7 +54,7 @@ Player.onChange(() => {
 });
 
 Remote.subscribe(async (s) => {
-  if (!s.wants_recommend || s.active_device !== Remote.deviceId) return;
+  if (!s.wants_recommend || s.active_device !== Remote.playHereId) return;
   if (S.recommendInFlight || performance.now() - S.recommendFailedAt < RECOMMEND_RETRY_MS) return;
   S.recommendInFlight = true;
   try {

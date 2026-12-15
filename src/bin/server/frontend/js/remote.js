@@ -2,6 +2,7 @@
 import { Backend } from "./backend.js";
 import { api, postJson } from "./api.js";
 import { LiveEvents } from "./live.js";
+import { Native } from "./native-bridge.js";
 
 // ---------- remote: this tab as one device of the server's single
 // playback session ----------
@@ -101,8 +102,13 @@ export const Remote = (() => {
     }).catch(() => {});
   }
 
+  // The device "play here" means. In the native shell the page itself is a
+  // silent remote and the shell's service plays (native-device.js).
+  const playHereId = Native.available ? Native.deviceId : deviceId;
+
   return {
     deviceId,
+    playHereId,
     connect,
     command,
     report,

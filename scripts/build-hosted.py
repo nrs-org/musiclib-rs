@@ -38,6 +38,7 @@ manifest = (src / "manifest.webmanifest").read_text()
 assert '"start_url": "/player"' in manifest, "manifest changed"
 (out / "manifest.webmanifest").write_text(manifest.replace('"start_url": "/player"', '"start_url": "/"', 1))
 shutil.copy2(src / "sw.js", out / "sw.js")
+shutil.copy2(root / "LICENSE", out / "LICENSE.txt")
 
 # No _redirects: Workers static assets don't do rewrites. Instead the Worker
 # config below answers unknown routes (/settings on reload) with index.html;
