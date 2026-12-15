@@ -12,6 +12,8 @@ import java.util.concurrent.TimeUnit
 /** What Spotify reports about playback on its device. */
 data class SpotifyState(
     val trackId: String?,
+    /** Set when Spotify played a regional equivalent of the track we asked for. */
+    val linkedFromId: String?,
     val playing: Boolean,
     val positionMs: Long,
     val durationMs: Long,
@@ -156,6 +158,7 @@ class SpotifyController(private val server: String, private val context: Context
         val item = j.optJSONObject("item")
         return SpotifyState(
             trackId = item?.optString("id")?.takeIf { it.isNotEmpty() },
+            linkedFromId = item?.optJSONObject("linked_from")?.optString("id")?.takeIf { it.isNotEmpty() },
             playing = j.optBoolean("is_playing"),
             positionMs = j.optLong("progress_ms"),
             durationMs = item?.optLong("duration_ms") ?: 0L,

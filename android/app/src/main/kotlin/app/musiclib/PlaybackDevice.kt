@@ -55,6 +55,8 @@ class PlaybackDevice(
     private var spLastPos = 0L
     private var spLastDur = 0L
     private var spPolls = 0
+    private var spSeenPlaying = false
+    private var spNulls = 0
     private var spVolume = -1
     private var spTitle = ""
     private var spArtist = ""
@@ -394,6 +396,8 @@ class PlaybackDevice(
         spLastPos = startAt
         spLastDur = 0
         spPolls = 0
+        spSeenPlaying = false
+        spNulls = 0
         spVolume = -1
         spTitle = title
         spArtist = artist
@@ -424,24 +428,35 @@ class PlaybackDevice(
 
     private fun onSpotifyState(st: SpotifyState?) {
         val id = spotifyTrack ?: return
-        if (!spotifyMode || st == null || spotifyPending != null) return
+        if (spPolls++ % 5 == 0) {
+            Log.d("MLSP", "poll want=$id got=${st?.trackId} linked=${st?.linkedFromId} playing=${st?.playing} pos=${st?.positionMs} dur=${st?.durationMs} ours-pos=$spLastPos pending=${spotifyPending != null} seen=$spSeenPlaying")
+        }
+        if (!spotifyMode || spotifyPending != null) return
+        if (st == null) {
+            // Nothing plays on the account any more: a track that was within
+            // seconds of its end has finished (a few misses in a row, so a
+            // network blip mid-track doesn't skip it).
+            val nearEnd = spLastDur > 0 && spLastPos >= spLastDur - 10_000
+            if (spPlaying && spSeenPlaying && nearEnd && ++spNulls >= 3) endSpotifyTrack()
+            return
+        }
+        spNulls = 0
         // Android may keep the service foreground only while it is told so.
-        if (++spPolls % 5 == 0) spotifyForeground(spTitle to spArtist)
-        val ours = st.trackId == id
-        val nearEnd = spLastDur > 0 && spLastPos >= spLastDur - 4000
-        // Spotify finished the track: it stopped at 0, or went on by itself
-        // to something else (its autoplay): that's the end; stop it.
-        val finished = spPlaying && nearEnd && ((ours && !st.playing && st.positionMs < 1500) || (!ours && st.trackId != null))
+        if (spPolls % 5 == 0) spotifyForeground(spTitle to spArtist)
+        // Spotify may play a regional equivalent of the id we asked for; it
+        // says which one it replaced.
+        val ours = st.trackId == id || st.linkedFromId == id
+        // Finished: it played through and stopped back at 0, or went on by
+        // itself to something else (its autoplay). Not needing the duration.
+        val played = spSeenPlaying && spLastPos >= 3000
+        val finished = spPlaying && played && ((ours && !st.playing && st.positionMs < 1500) || (!ours && st.trackId != null))
         if (finished) {
             if (!ours) spotifyIo.execute { runCatching { sp.pause() } }
-            if (!endedReported) {
-                endedReported = true
-                playLog.progress(spLastDur / 1000.0)
-                report(JSONObject().put("ended", true))
-            }
+            endSpotifyTrack()
             return
         }
         if (!ours) return
+        if (st.playing) spSeenPlaying = true
         if (st.playing) playLog.progress(st.positionMs / 1000.0) else playLog.pause()
         spLastPos = st.positionMs
         spLastDur = st.durationMs
@@ -453,6 +468,13 @@ class PlaybackDevice(
         } else if (spPolls % 2 == 0) {
             report(JSONObject().put("playing", st.playing).put("position_ms", st.positionMs).put("duration_ms", st.durationMs))
         }
+    }
+
+    private fun endSpotifyTrack() {
+        if (endedReported) return
+        endedReported = true
+        if (spLastDur > 0) playLog.progress(spLastDur / 1000.0)
+        report(JSONObject().put("ended", true))
     }
 
     private fun leaveSpotify(pause: Boolean) {

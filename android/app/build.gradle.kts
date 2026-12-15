@@ -20,6 +20,18 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // CI signs with a fixed key (the one registered with Spotify): its
+    // fingerprint must not change between builds. Locally the default debug
+    // key is used.
+    val ciKeystore = System.getenv("MUSICLIB_KEYSTORE")
+    if (ciKeystore != null) {
+        signingConfigs.getByName("debug") {
+            storeFile = file(ciKeystore)
+            storePassword = System.getenv("MUSICLIB_KEYSTORE_PASSWORD") ?: "android"
+            keyAlias = System.getenv("MUSICLIB_KEY_ALIAS") ?: "androiddebugkey"
+            keyPassword = System.getenv("MUSICLIB_KEY_PASSWORD") ?: "android"
+        }
+    }
 }
 
 dependencies {
