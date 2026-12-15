@@ -13,7 +13,7 @@ esac
 
 npm --prefix web run build
 python3 scripts/build-hosted.py
-# The Worker is named after the folder, and cf writes .cloudflare/ into the
+# The Worker name is set in cloudflare.config.ts, and cf writes .cloudflare/ into the
 # working directory, so deploy from dist/musiclib.
 cd dist/musiclib
 exec npx --yes cf@latest deploy . ${1:+"$1"}

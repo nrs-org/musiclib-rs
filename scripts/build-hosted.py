@@ -3,7 +3,7 @@
 (or any static host) that talks to the servers directly from the browser.
 
     python3 scripts/build-hosted.py            # writes dist/musiclib/
-    cd dist/musiclib && cf deploy .   # cf@latest; names the Worker after the folder
+    cd dist/musiclib && cf deploy .   # cf@latest; Worker name comes from cloudflare.config.ts (musiclib-rs)
 
 The servers are entered in the app on first run and kept in the browser, not
 in these files. Each server needs this site's origin in
@@ -45,7 +45,7 @@ shutil.copy2(src / "sw.js", out / "sw.js")
 (out / "cloudflare.config.ts").write_text(
     "export default {\n"
     "  worker: {\n"
-    '    name: "musiclib",\n'
+    '    name: "musiclib-rs",\n'
     '    compatibilityDate: "2026-12-08",\n'
     '    assets: { notFoundHandling: "single-page-application" },\n'
     "  },\n"

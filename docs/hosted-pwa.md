@@ -37,7 +37,7 @@ redeploy, remove and re-add the installed app so Android registers it.
 ```sh
 npm --prefix web run build          # current ui.css
 python3 scripts/build-hosted.py     # writes dist/musiclib/
-cd dist/musiclib                    # the Worker is named after this folder
+cd dist/musiclib                    # the Worker name (musiclib-rs) is in cloudflare.config.ts
 cf auth login                       # once
 cf deploy . --dry-run               # lists the files; no login needed
 cf deploy .
@@ -51,7 +51,7 @@ the repo root. Under direnv: `direnv exec ~/dev/nrs-org/nrs-next npx cf@latest .
 `build-hosted.py` copies the player's files under `assets/`, adds
 `<meta name="musiclib-hosted">` to `index.html`, starts the app at `/`, and
 writes `_headers`. `cf deploy <dir>` publishes the folder as an assets-only
-Worker at `<name>.<account>.workers.dev` (the name comes from the folder).
+Worker at `musiclib-rs.<account>.workers.dev` (the name is set in the generated `cloudflare.config.ts`).
 Workers assets have no rewrite rules, so the build writes a
 `cloudflare.config.ts` with `notFoundHandling: "single-page-application"`:
 a route the host doesn't know (`/settings` on reload) gets `index.html`.
