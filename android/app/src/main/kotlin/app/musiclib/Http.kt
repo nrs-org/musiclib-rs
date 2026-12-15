@@ -46,7 +46,10 @@ object Http {
             val hdrs = c.headerFields.filterKeys { it != null }.mapKeys { it.key.lowercase() }
             return HttpResult(status, hdrs, text)
         } finally {
-            c.disconnect()
+            // No disconnect(): the body is read and closed above, so the
+            // connection goes back to the pool and the next request to the
+            // same host (the server, Spotify's API) skips the TCP and TLS
+            // handshakes, a few round trips on a slow link.
         }
     }
 }

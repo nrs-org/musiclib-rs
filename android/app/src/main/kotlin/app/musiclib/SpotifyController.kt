@@ -154,9 +154,20 @@ class SpotifyController(private val server: String, private val context: Context
         return null
     }
 
-    fun pause() { api("PUT", "/me/player/pause${deviceQuery()}") }
-    fun resume() { api("PUT", "/me/player/play${deviceQuery()}", "{}") }
-    fun seek(positionMs: Long) { api("PUT", "/me/player/seek?position_ms=$positionMs${deviceQuery("&")}") }
+    // Pause, resume and seek go to the Spotify app next door through App
+    // Remote when it is connected (a local call: tens of ms), and only
+    // otherwise through the Web API (a new connection to Spotify's servers,
+    // which on a slow link is most of a second).
+    private inline fun viaRemote(block: (SpotifyAppRemote) -> Unit): Boolean {
+        val r = remote?.takeIf { it.isConnected } ?: return false
+        return try { block(r); true } catch (e: Exception) { false }
+    }
+
+    fun pause() { if (!viaRemote { it.playerApi.pause() }) api("PUT", "/me/player/pause${deviceQuery()}") }
+    fun resume() { if (!viaRemote { it.playerApi.resume() }) api("PUT", "/me/player/play${deviceQuery()}", "{}") }
+    fun seek(positionMs: Long) {
+        if (!viaRemote { it.playerApi.seekTo(positionMs) }) api("PUT", "/me/player/seek?position_ms=$positionMs${deviceQuery("&")}")
+    }
     fun setVolume(percent: Int) { api("PUT", "/me/player/volume?volume_percent=${percent.coerceIn(0, 100)}${deviceQuery("&")}") }
 
     private fun deviceQuery(prefix: String = "?") = deviceId?.let { "${prefix}device_id=$it" } ?: ""
