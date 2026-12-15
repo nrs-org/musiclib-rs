@@ -7,5 +7,6 @@ object TailnetBridge {
     fun status(): String = """{"state":"not built","auth_url":"","proxy":"","ips":[],"error":""}"""
     fun logs(): String = ""
     fun proxy(): String = ""
+    fun proxyToken(): String = ""
     fun stop() {}
 }

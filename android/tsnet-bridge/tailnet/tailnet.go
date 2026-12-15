@@ -9,6 +9,9 @@ package tailnet
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -32,6 +35,7 @@ var (
 	srv      *tsnet.Server
 	listener net.Listener
 	proxy    string
+	token    string // per-run secret every proxy request must present
 	authURL  string
 	lastErr  string
 	logs     []string
@@ -102,8 +106,16 @@ func Start(stateDir, hostname string) (err error) {
 		setErr(err)
 		return err
 	}
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		ln.Close()
+		s.Close()
+		setErr(err)
+		return err
+	}
 	mu.Lock()
 	srv, listener, proxy, lastErr = s, ln, ln.Addr().String(), ""
+	token = base64.RawURLEncoding.EncodeToString(raw)
 	mu.Unlock()
 	go serve(s, ln)
 	return nil
@@ -120,7 +132,7 @@ func Stop() {
 	defer func() { _ = recover() }()
 	mu.Lock()
 	s, ln := srv, listener
-	srv, listener, proxy = nil, nil, ""
+	srv, listener, proxy, token = nil, nil, "", ""
 	mu.Unlock()
 	if ln != nil {
 		ln.Close()
@@ -135,6 +147,27 @@ func Proxy() string {
 	mu.Lock()
 	defer mu.Unlock()
 	return proxy
+}
+
+// ProxyToken is the password (user "musiclib") the proxy demands as HTTP Basic
+// proxy authentication; new on every Start. Empty before Start.
+func ProxyToken() string {
+	mu.Lock()
+	defer mu.Unlock()
+	return token
+}
+
+// authorized checks Proxy-Authorization in constant time.
+func authorized(h http.Header) bool {
+	mu.Lock()
+	want := token
+	mu.Unlock()
+	if want == "" {
+		return false
+	}
+	r := http.Request{Header: http.Header{"Authorization": {h.Get("Proxy-Authorization")}}}
+	user, pass, ok := r.BasicAuth()
+	return ok && user == "musiclib" && subtle.ConstantTimeCompare([]byte(pass), []byte(want)) == 1
 }
 
 type status struct {
@@ -219,6 +252,10 @@ func handle(s *tsnet.Server, c net.Conn) {
 		return
 	}
 	c.SetReadDeadline(time.Time{})
+	if !authorized(req.Header) {
+		io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"musiclib\"\r\nContent-Length: 0\r\n\r\n")
+		return
+	}
 	if req.Method != http.MethodConnect || !allowed(req.Host) {
 		io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
 		return

@@ -1,8 +1,12 @@
 name: android
 
+# Two APKs from one source tree: the plain one, and `-tailnet`, which embeds a
+# Tailscale node (android/tsnet-bridge) so the Tailscale app is not needed.
+# Same package and signing key, so either installs over the other.
+
 on:
   push:
-    branches: [master]
+    branches: [master, feat/tsnet-spike]
     paths: ["android/**", ".github/workflows/android.yml"]
     tags: ["v*"]
   pull_request:
@@ -14,7 +18,12 @@ permissions:
 
 jobs:
   apk:
+    name: apk (${{ matrix.variant }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [plain, tailnet]
     steps:
       - uses: actions/checkout@v4
 
@@ -23,6 +32,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # tailscale.com needs a newer Go than the Nix shell has; use the version
+      # its go.mod asks for.
+      - uses: actions/setup-go@v5
+        if: matrix.variant == 'tailnet'
+        with:
+          go-version-file: android/tsnet-bridge/go.mod
+          cache: false
+
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
@@ -30,6 +47,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.14.4"
+
+      # go.mod/go.sum pin the node and gomobile; the library lands in
+      # android/app/libs, which switches the app to the real bridge.
+      - name: Build the tailnet library (gomobile)
+        if: matrix.variant == 'tailnet'
+        working-directory: android/tsnet-bridge
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          go version
+          go install golang.org/x/mobile/cmd/gomobile
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          gomobile init
+          # The node needs the androidbin fallback (net.Interfaces is denied to apps).
+          GOOS=android GOARCH=arm64 CGO_ENABLED=1 go list -deps ./tailnet | grep -c 'tailscale.com/feature/androidbin' | grep -qx 1
+          mkdir -p ../app/libs
+          gomobile bind -target=android/arm64 -androidapi 26 -ldflags="-s -w" -o ../app/libs/tailnet.aar ./tailnet
 
       # Spotify's App Remote SDK is linked, not committed (see
       # android/app/build.gradle.kts): fetch the release it names.
@@ -62,17 +95,31 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs \
             android/app/build/outputs/apk/debug/app-debug.apk | grep -i "SHA-1"
+          ls -la android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Name the APK
+        run: |
+          suffix=""; [ "${{ matrix.variant }}" = tailnet ] && suffix="-tailnet"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "musiclib-${GITHUB_REF_NAME//\//-}$suffix.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: musiclib-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: musiclib-${{ matrix.variant }}-apk
+          path: musiclib-*.apk
 
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: musiclib-*-apk
+          merge-multiple: true
+      - name: Attach both APKs to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk musiclib-${GITHUB_REF_NAME}.apk
-          gh release create "$GITHUB_REF_NAME" "musiclib-${GITHUB_REF_NAME}.apk" --generate-notes \
-            || gh release upload "$GITHUB_REF_NAME" "musiclib-${GITHUB_REF_NAME}.apk" --clobber
+          ls -la
+          gh release create "$GITHUB_REF_NAME" musiclib-*.apk --generate-notes -R "$GITHUB_REPOSITORY" \
+            || gh release upload "$GITHUB_REF_NAME" musiclib-*.apk --clobber -R "$GITHUB_REPOSITORY"

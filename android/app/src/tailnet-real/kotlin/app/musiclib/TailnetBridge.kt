@@ -16,5 +16,7 @@ object TailnetBridge {
 
     /** "127.0.0.1:port" of the loopback CONNECT proxy, or "". */
     fun proxy(): String = Tailnet.proxy()
+    /** The proxy password (user "musiclib"). */
+    fun proxyToken(): String = Tailnet.proxyToken()
     fun stop() = Tailnet.stop()
 }

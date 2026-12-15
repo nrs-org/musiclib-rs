@@ -14,7 +14,9 @@ import android.util.Log
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.Authenticator
 import java.net.InetSocketAddress
+import java.net.PasswordAuthentication
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
@@ -36,6 +38,7 @@ object Tailnet {
     private const val SIGNIN_NOTIFICATION = 7302
 
     @Volatile private var proxy: Proxy? = null
+    @Volatile private var token = ""
     @Volatile var running = false
         private set
     private var started = false
@@ -45,11 +48,17 @@ object Tailnet {
     /** "127.0.0.1:port" of the loopback proxy while the node is running. */
     val proxyAddress: String? get() = (proxy?.address() as? InetSocketAddress)?.let { "${it.hostString}:${it.port}" }
 
+    /** Proxy password for [addr]: only for our own loopback proxy, never for another proxy or server. */
+    fun credentialsFor(host: String?, port: Int): Pair<String, String>? =
+        if (running && token.isNotEmpty() && host == "127.0.0.1" && port == proxy?.let { (it.address() as InetSocketAddress).port })
+            "musiclib" to token else null
+
     fun start(context: Context) {
         if (!TailnetBridge.built || started) return
         started = true
         val app = context.applicationContext
         installSelector()
+        installAuthenticator()
         thread(name = "tailnet") {
             val dir = File(app.noBackupFilesDir, "tailnet").apply { mkdirs() }.absolutePath
             val err = TailnetBridge.start(dir, hostname())
@@ -76,6 +85,7 @@ object Tailnet {
             val nowRunning = state == "Running" && addr.isNotEmpty()
             if (nowRunning && proxy == null) {
                 val (h, p) = addr.split(":")
+                token = TailnetBridge.proxyToken()
                 proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(h, p.toInt()))
                 running = true
                 Log.i(TAG, "running at $addr")
@@ -111,6 +121,16 @@ object Tailnet {
             .setAutoCancel(true)
             .build()
         nm.notify(SIGNIN_NOTIFICATION, n)
+    }
+
+    private fun installAuthenticator() {
+        Authenticator.setDefault(object : Authenticator() {
+            override fun getPasswordAuthentication(): PasswordAuthentication? {
+                if (requestorType != RequestorType.PROXY) return null
+                val c = credentialsFor(requestingHost, requestingPort) ?: return null
+                return PasswordAuthentication(c.first, c.second.toCharArray())
+            }
+        })
     }
 
     /** `*.ts.net` goes through the node while it runs; everything else is left to the previous selector. */

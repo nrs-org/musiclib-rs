@@ -31,7 +31,14 @@ class MainActivity : ComponentActivity() {
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                // The proxy's own 407: answer it, and only it (host is the proxy, not a page).
+                override fun onReceivedHttpAuthRequest(view: WebView, handler: android.webkit.HttpAuthHandler, host: String?, realm: String?) {
+                    val proxyPort = Tailnet.proxyAddress?.substringAfter(":")?.toIntOrNull()
+                    val c = if (proxyPort == null) null else Tailnet.credentialsFor(host, proxyPort)
+                    if (c != null) handler.proceed(c.first, c.second) else handler.cancel()
+                }
+            }
             addJavascriptInterface(Bridge(), "MusiclibNative")
         }
         setContentView(web)
