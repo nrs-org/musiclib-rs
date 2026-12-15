@@ -2656,7 +2656,7 @@ export function createGraphEditor() {
   const addPanel = el("div", { className: "graph-add", hidden: true });
   const addInput = el("input", { type: "search", placeholder: "Search the library to add an entry", "aria-label": "Search the library to add an entry", autocomplete: "off" });
   const addStatus = el("p", { className: "graph-add-status", hidden: true });
-  const addList = el("ul", { className: "results graph-add-results", role: "listbox" });
+  const addList = el("ul", { className: "menu results graph-add-results", role: "listbox" });
   addPanel.append(addInput, addStatus, addList);
   let addToken = 0;
   let addTimer;

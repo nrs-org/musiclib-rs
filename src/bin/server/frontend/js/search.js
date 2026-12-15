@@ -62,7 +62,7 @@ export function renderSearchResults(data, list, onPick) {
   ];
   for (const key of orderedKeys) {
     list.appendChild(
-      el("li", { className: "result-group-label", role: "presentation" }, [
+      el("li", { className: "menu-title col-span-full result-group-label", role: "presentation" }, [
         el("span", { text: TYPE_LABEL[key] || friendlyType(key) }),
       ])
     );
@@ -88,7 +88,7 @@ export function renderSearchResults(data, list, onPick) {
             el(
               "button",
               {
-                className: "result",
+                className: "btn btn-ghost btn-block h-auto min-h-12 justify-start gap-3 py-2 text-left font-normal aria-selected:bg-primary/15 result",
                 role: "option",
                 type: "button",
                 "data-entry-id": String(targetId),
