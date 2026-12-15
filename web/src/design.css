@@ -21,7 +21,6 @@
   background: linear-gradient(90deg, var(--color-secondary), var(--color-primary) 55%, var(--color-accent));
   opacity: .9;
 }
-.bar-btn[aria-pressed="true"] { color: var(--color-primary); }
 .bar-btn-badge { background: var(--color-accent); box-shadow: 0 0 0 2px var(--color-base-200); }
 .bar-range { --range-fill: var(--color-primary); }
 .bar-range:focus-visible { --range-fill: var(--color-secondary); }
@@ -50,16 +49,6 @@ body:has(.player-bar:not([hidden])) { --bar-h: var(--player-bar-h); }
 }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; }
 .topnav { display: flex; gap: 2px; flex: 1; }
-.nav-item {
-  position: relative;
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 8px 14px; border: 0; background: transparent; cursor: pointer;
-  color: var(--ink-soft); font-weight: 550; font-size: 14px;
-  border-radius: var(--radius-field);
-}
-@media (hover: hover) {
-  .nav-item:hover { color: var(--ink); background: color-mix(in oklab, var(--color-base-content) 7%, transparent); }}
-.nav-item[aria-pressed="true"] { color: var(--color-primary); background: color-mix(in oklab, var(--color-primary) 13%, transparent); }
 .nav-item svg { flex: none; }
 .mode-badge {margin-left: 2px;}
 .tabbar { display: none; }
@@ -104,15 +93,8 @@ html[data-server="edge"] [data-mode="add"], html[data-server="edge"] .youtube-se
   .brand { flex: 1; }
   .wordmark { font-size: 20px; }
 
-  .tabbar {
-    display: grid; grid-template-columns: repeat(5, 1fr);
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 80;
-    height: var(--tabbar-h); padding-bottom: env(safe-area-inset-bottom);
-    background: var(--color-base-200); border-top: 1px solid var(--color-base-300);
-  }
-  .tabbar .nav-item { flex-direction: column; justify-content: center; gap: 3px; padding: 6px 0; border-radius: 0; background: transparent !important; font-size: 11px; min-height: 48px; }
-  .tabbar .nav-item[aria-pressed="true"] { color: var(--color-primary); box-shadow: inset 0 2px 0 var(--color-primary); }
-  .tabbar .mode-badge { position: absolute;top: 4px;left: calc(50% + 6px);margin: 0;}
+  .tabbar { display: flex; height: var(--tabbar-h); z-index: 80; }
+  .tabbar   .tabbar .mode-badge { position: absolute;top: 4px;left: calc(50% + 6px);margin: 0;}
   .nav-item svg { width: 22px; height: 22px; }
 
   .page { padding: 20px 16px calc(var(--tabbar-h) + var(--bar-h) + 24px); }

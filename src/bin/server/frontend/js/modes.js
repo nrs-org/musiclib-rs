@@ -38,7 +38,9 @@ export function setMode(mode) {
   // An entry belongs to the section you found it through.
   const section = page === "entry" ? "search" : page;
   for (const btn of document.querySelectorAll("[data-mode]")) {
-    btn.setAttribute("aria-pressed", String(btn.dataset.mode === section));
+    const on = btn.dataset.mode === section;
+    btn.setAttribute("aria-pressed", String(on));
+    btn.classList.toggle("dock-active", on);
   }
   document.body.dataset.page = page;
   document.body.dataset.tab = mode === "graph" ? "graph" : "details";

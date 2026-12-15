@@ -3602,27 +3602,6 @@
     gap: 6px;
   }
 
-  .bar-btn {
-    flex: none;
-    border: none;
-    background: transparent;
-    color: var(--ink-soft);
-    cursor: pointer;
-    width: 32px;
-    height: 32px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 15px;
-  }
-
-  @media (hover: hover) {
-    .bar-btn:hover:not(:disabled) { color: var(--ink); }}
-
-  .bar-btn:disabled { opacity: 0.35; cursor: default; }
-
-  .bar-btn[aria-pressed="true"] { color: var(--brass-ink); }
-
   /* The score button's dot (`NowPlaying.renderBadge`): filled when the
      playing track is unranked in NRS, a ring when it fails NRS checks. */#player-bar-np { position: relative; }
 
