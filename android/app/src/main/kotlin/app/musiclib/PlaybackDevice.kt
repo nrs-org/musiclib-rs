@@ -97,8 +97,22 @@ class PlaybackDevice(
     // in seconds, so after a few the device pauses and says why.
     private var failStreak = 0
 
+    // Where the time goes between a track arriving and sound (logged once per
+    // mount, tag musiclib: "start ..."), to find what makes starts slow.
+    private var startT0 = 0L
+    private var startMarks = StringBuilder()
+    private fun mark(what: String) {
+        if (startT0 != 0L) startMarks.append(" $what=${System.currentTimeMillis() - startT0}ms")
+    }
+    private fun firstSound() {
+        if (startT0 == 0L) return
+        Log.i(TAG, "start: sound after ${System.currentTimeMillis() - startT0}ms |${startMarks}")
+        startT0 = 0L
+    }
+
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) firstSound()
             if (!isPlaying) playLog.pause()
             // Buffering (after a seek, or a slow link) also reads as "not
             // playing". The server echoes that back as a pause, so only a
@@ -108,6 +122,7 @@ class PlaybackDevice(
         }
 
         override fun onPlaybackStateChanged(state: Int) {
+            if (state == Player.STATE_READY) mark("player-ready")
             if (state == Player.STATE_ENDED && ready && !endedReported) {
                 endedReported = true
                 report(JSONObject().put("ended", true))
@@ -346,6 +361,8 @@ class PlaybackDevice(
 
     private fun mount(s: JSONObject, key: String, startAt: Long) {
         mountedKey = key
+        startT0 = System.currentTimeMillis()
+        startMarks = StringBuilder()
         trackSeq = s.optLong("track_seq")
         lastSeekSeq = s.optLong("seek_seq")
         lastSnapPlaying = s.optBoolean("playing")
@@ -381,6 +398,7 @@ class PlaybackDevice(
         io.execute {
             var failure = "no playable source"
             val sources = runCatching { candidates(entryId, picked) }.getOrElse { failure = "sources: ${it.message}"; emptyList() }
+            mark("sources")
             for (src in sources) {
                 try {
                     if (src.optString("provider") == "spotify") {
@@ -396,11 +414,14 @@ class PlaybackDevice(
                                 catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
                             if (!started) throw SpotifyException("Spotify did not start $id (unavailable?)")
                         }
+                        mark("spotify-started")
                         Log.i(TAG, "entry $entryId: spotify started")
+                        main.post { firstSound() }
                         main.post { if (gen == generation) playSpotify(s, src, id, startAt, autoplay, title, artist, coverOf(coverFetch)) }
                         return@execute
                     }
                     val stream = Resolvers.resolve(src.optString("provider"), src.optString("identifier"), src.optString("embed_url"))
+                    mark("resolved(${src.optString("provider")})")
                     Log.i(TAG, "entry $entryId: ${src.optString("provider")} resolved")
                     main.post { if (gen == generation) play(s, src, stream, startAt, autoplay, title, artist, coverOf(coverFetch)) }
                     return@execute
