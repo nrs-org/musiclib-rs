@@ -8,6 +8,7 @@ use std::convert::Infallible;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
+use hyper::body::Body;
 use hyper::{Response, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
@@ -159,4 +160,243 @@ pub fn op_unexpected(outcome: &crate::player::ops::Outcome) -> HyperResponse {
         "internal",
         &format!("unexpected outcome {outcome:?}"),
     )
+}
+
+/// What the wire step needs to know about a request, taken before the
+/// handler consumes it.
+pub struct WireRequest {
+    get: bool,
+    path: String,
+    gzip: bool,
+    if_none_match: Option<String>,
+}
+
+impl WireRequest {
+    pub fn of<B>(req: &hyper::Request<B>) -> Self {
+        let header = |name| req.headers().get(name).and_then(|v| v.to_str().ok());
+        Self {
+            get: req.method() == hyper::Method::GET,
+            path: req.uri().path().to_owned(),
+            gzip: header("accept-encoding").is_some_and(|v| {
+                v.split(',')
+                    .any(|c| c.trim().split(';').next() == Some("gzip"))
+            }),
+            if_none_match: header("if-none-match").map(str::to_owned),
+        }
+    }
+}
+
+/// How long a browser may reuse a library answer without asking, and how long
+/// past that it may still show it while fetching a fresh one in the
+/// background (`stale-while-revalidate`). On a server an ocean away a request
+/// costs 150 ms and more, so a page seen before opens at once and corrects
+/// itself a moment later. The client skips the cache for a while after one of
+/// its own edits (`api.js`).
+const LIBRARY_CACHE: &str = "private, max-age=30, stale-while-revalidate=86400";
+
+/// Library reads that change rarely: an entry, where it plays, an artist's
+/// discography, a release's tracks, the playlists, a search. Not the
+/// playback session, logins, jobs or anything else live.
+fn cacheable(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/api/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("entries"), Some(id), None, None) => id.bytes().all(|b| b.is_ascii_digit()),
+        (Some("entries"), Some(id), Some("playable-sources" | "discography"), None) => {
+            id.bytes().all(|b| b.is_ascii_digit())
+        }
+        (Some("releases"), Some(id), Some("tracks"), None) => {
+            id.bytes().all(|b| b.is_ascii_digit())
+        }
+        (Some("playlists"), None, ..) | (Some("playlists"), Some(_), None, None) => true,
+        (Some("library"), Some("search"), None, None) => true,
+        _ => false,
+    }
+}
+
+/// Last step before a response leaves: for a buffered JSON answer to a GET it
+/// adds an `ETag` (and answers `If-None-Match` with a body-less 304), cache
+/// headers for the library reads above, and gzip at its fastest level when
+/// the client takes it. That level keeps the weak edge CPU out of it (about a
+/// millisecond for the larger answers) and still cuts JSON to a fifth.
+/// Streams (the session's SSE feed), other types and errors pass untouched.
+pub async fn on_the_wire(req: &WireRequest, response: HyperResponse) -> HyperResponse {
+    use hyper::header::{
+        CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, ETAG, VARY,
+    };
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::io::Write;
+
+    let json = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes().starts_with(b"application/json"));
+    if !req.get
+        || response.status() != StatusCode::OK
+        || !json
+        || response.headers().contains_key(CONTENT_ENCODING)
+        || response.body().size_hint().exact().is_none()
+    {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let bytes = body
+        .collect()
+        .await
+        .map(|c| c.to_bytes())
+        .unwrap_or_default();
+
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let etag = format!("W/\"{:x}-{:x}\"", hasher.finish(), bytes.len());
+    parts
+        .headers
+        .insert(ETAG, etag.parse().expect("etag is ascii"));
+    if cacheable(&req.path) {
+        parts.headers.insert(
+            CACHE_CONTROL,
+            hyper::header::HeaderValue::from_static(LIBRARY_CACHE),
+        );
+    }
+    parts.headers.append(
+        VARY,
+        hyper::header::HeaderValue::from_static("Accept-Encoding"),
+    );
+
+    let unchanged = req
+        .if_none_match
+        .as_deref()
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag || t.trim() == "*"));
+    if unchanged {
+        parts.status = StatusCode::NOT_MODIFIED;
+        parts.headers.remove(CONTENT_TYPE);
+        parts.headers.remove(CONTENT_LENGTH);
+        return Response::from_parts(parts, full(Vec::new()));
+    }
+
+    let mut out = bytes.to_vec();
+    if req.gzip && out.len() >= 1024 {
+        let mut enc = flate2::write::GzEncoder::new(
+            Vec::with_capacity(out.len() / 4),
+            flate2::Compression::fast(),
+        );
+        if enc.write_all(&out).is_ok() {
+            if let Ok(packed) = enc.finish() {
+                if packed.len() < out.len() {
+                    out = packed;
+                    parts.headers.insert(
+                        CONTENT_ENCODING,
+                        hyper::header::HeaderValue::from_static("gzip"),
+                    );
+                }
+            }
+        }
+    }
+    parts.headers.insert(CONTENT_LENGTH, out.len().into());
+    Response::from_parts(parts, full(out))
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use std::io::Read;
+
+    use super::*;
+
+    fn request(path: &str, gzip: bool, inm: Option<&str>) -> WireRequest {
+        WireRequest {
+            get: true,
+            path: path.to_owned(),
+            gzip,
+            if_none_match: inm.map(str::to_owned),
+        }
+    }
+
+    fn big() -> Value {
+        serde_json::json!({ "rows": (0..400).map(|i| format!("track number {i}")).collect::<Vec<_>>() })
+    }
+
+    async fn body(r: HyperResponse) -> Vec<u8> {
+        r.into_body().collect().await.unwrap().to_bytes().to_vec()
+    }
+
+    #[tokio::test]
+    async fn gzips_big_json_and_it_round_trips() {
+        let plain = big().to_string();
+        let r = on_the_wire(
+            &request("/api/entries/5", true, None),
+            json(StatusCode::OK, big()),
+        )
+        .await;
+        assert_eq!(r.headers()["content-encoding"], "gzip");
+        assert!(
+            r.headers()["cache-control"]
+                .to_str()
+                .unwrap()
+                .contains("stale-while-revalidate")
+        );
+        let packed = body(r).await;
+        assert!(packed.len() < plain.len() / 3);
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(&packed[..])
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text, plain);
+    }
+
+    #[tokio::test]
+    async fn small_or_unaccepted_stays_plain() {
+        let small = json(StatusCode::OK, serde_json::json!({ "ok": true }));
+        let r = on_the_wire(&request("/api/playlists", true, None), small).await;
+        assert!(!r.headers().contains_key("content-encoding"));
+        let r = on_the_wire(
+            &request("/api/entries/5", false, None),
+            json(StatusCode::OK, big()),
+        )
+        .await;
+        assert!(!r.headers().contains_key("content-encoding"));
+    }
+
+    #[tokio::test]
+    async fn matching_etag_gets_a_304() {
+        let first = on_the_wire(
+            &request("/api/entries/5", false, None),
+            json(StatusCode::OK, big()),
+        )
+        .await;
+        let etag = first.headers()["etag"].to_str().unwrap().to_owned();
+        let again = on_the_wire(
+            &request("/api/entries/5", true, Some(&etag)),
+            json(StatusCode::OK, big()),
+        )
+        .await;
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+        assert!(body(again).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn live_routes_are_never_cached() {
+        for path in [
+            "/api/playback/state",
+            "/api/spotify/status",
+            "/api/jobs",
+            "/api/entries/5/edit",
+            "/api/entries/x",
+        ] {
+            let r = on_the_wire(&request(path, true, None), json(StatusCode::OK, big())).await;
+            assert!(!r.headers().contains_key("cache-control"), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn errors_and_non_gets_pass_through() {
+        let r = on_the_wire(&request("/api/entries/5", true, None), not_found()).await;
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+        assert!(!r.headers().contains_key("etag"));
+        let mut post = request("/api/entries/5", true, None);
+        post.get = false;
+        let r = on_the_wire(&post, json(StatusCode::OK, big())).await;
+        assert!(!r.headers().contains_key("etag"));
+    }
 }

@@ -188,7 +188,9 @@ async fn handle(state: Arc<AppState>, req: Request<Incoming>) -> Result<HyperRes
             return Ok(respond::cors::preflight(req.headers(), origin.clone()));
         }
     }
-    let mut response = route_request(state, req).await?;
+    let wire = respond::WireRequest::of(&req);
+    let response = route_request(state, req).await?;
+    let mut response = respond::on_the_wire(&wire, response).await;
     if let Some(origin) = origin {
         respond::cors::apply(&mut response, origin);
     }

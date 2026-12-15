@@ -30,8 +30,18 @@ const track = (/** @type {Promise<Response>} */ p) => {
   return p;
 };
 
+// The server lets the browser reuse library answers for a while and show
+// older ones while it fetches fresh ones (`Cache-Control`, see respond.rs).
+// After this page's own edit those would show the old data, so for a short
+// while every read revalidates (a 304 with no body when nothing changed).
+let revalidateUntil = 0;
+const wrote = (path) => {
+  // Playback commands and reports don't touch what the cached reads show.
+  if (!/^\/api\/(playback|spotify|discord|radio)\//.test(path)) revalidateUntil = Date.now() + 20_000;
+};
+
 const send = (path, init) =>
-  track(fetch(Backend.url(path), init)).catch((err) => {
+  track(fetch(Backend.url(path), !init?.method && Date.now() < revalidateUntil ? { ...init, cache: "no-cache" } : init)).catch((err) => {
     Backend.failed();
     throw err;
   });
@@ -61,6 +71,7 @@ export async function postJson(path, payload) {
     } catch {}
     throw new Error(message || `request failed (${res.status})`);
   }
+  wrote(path);
   LibraryChanges.wrote(path);
   return res.json();
 }
@@ -78,6 +89,7 @@ export async function patchJson(path, payload) {
     } catch {}
     throw new Error(message || `request failed (${res.status})`);
   }
+  wrote(path);
   return res.json();
 }
 
@@ -90,6 +102,7 @@ export async function del(path) {
     } catch {}
     throw new Error(message || `request failed (${res.status})`);
   }
+  wrote(path);
   LibraryChanges.wrote(path);
   return res.json();
 }

@@ -540,7 +540,9 @@ async fn handle(edge: Arc<Edge>, req: Request<Incoming>) -> Result<HyperResponse
             return Ok(respond::cors::preflight(req.headers(), origin.clone()));
         }
     }
-    let mut response = route_request(edge, req).await?;
+    let wire = respond::WireRequest::of(&req);
+    let response = route_request(edge, req).await?;
+    let mut response = respond::on_the_wire(&wire, response).await;
     if let Some(origin) = origin {
         respond::cors::apply(&mut response, origin);
     }
