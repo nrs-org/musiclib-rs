@@ -50,7 +50,7 @@ object Tailnet {
 
     /** Proxy password for [addr]: only for our own loopback proxy, never for another proxy or server. */
     fun credentialsFor(host: String?, port: Int): Pair<String, String>? =
-        if (running && token.isNotEmpty() && host == "127.0.0.1" && port == proxy?.let { (it.address() as InetSocketAddress).port })
+        if (running && token.isNotEmpty() && (host == "127.0.0.1" || host == "localhost") && port == proxy?.let { (it.address() as InetSocketAddress).port })
             "musiclib" to token else null
 
     fun start(context: Context) {
@@ -126,8 +126,10 @@ object Tailnet {
     private fun installAuthenticator() {
         Authenticator.setDefault(object : Authenticator() {
             override fun getPasswordAuthentication(): PasswordAuthentication? {
+                val host = requestingHost ?: requestingSite?.hostAddress
+                Log.i(TAG, "auth asked: type=$requestorType host=$host port=$requestingPort scheme=$requestingScheme")
                 if (requestorType != RequestorType.PROXY) return null
-                val c = credentialsFor(requestingHost, requestingPort) ?: return null
+                val c = credentialsFor(host, requestingPort) ?: return null
                 return PasswordAuthentication(c.first, c.second.toCharArray())
             }
         })
@@ -145,6 +147,7 @@ object Tailnet {
             }
 
             override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
+                Log.w(TAG, "proxy connect failed for ${uri?.host}: ${ioe?.message}")
                 previous?.connectFailed(uri, sa, ioe)
             }
         })

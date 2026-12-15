@@ -186,8 +186,9 @@ class PlaybackDevice(
                         }
                     }
                 }
-            } catch (_: IOException) {
+            } catch (e: IOException) {
                 // fall through to the retry
+                Log.w(TAG, "event stream: ${e.javaClass.simpleName}: ${e.message}")
             }
             if (!running) return
             try { Thread.sleep(backoff) } catch (_: InterruptedException) { return }
