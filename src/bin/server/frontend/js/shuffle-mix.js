@@ -412,11 +412,11 @@ export const ShuffleMix = (() => {
     });
     const out = el("output");
     input.oninput = () => set({ [key]: values ? values[Number(input.value)] : Number(input.value) });
-    const row = el("div", { className: "mix-row" }, [
-      el("span", { className: "mix-label", text: label }),
+    const row = el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [
+      el("span", { className: "mix-label [.mix-row>&]:flex [.mix-row>&]:items-center [.mix-row>&]:gap-[7px] [.mix-row>&]:min-w-0 max-[560px]:[.mix-row>&]:col-span-full", text: label }),
       input,
       out,
-      hint ? el("span", { className: "mix-hint", text: hint }) : null,
+      hint ? el("span", { className: "mix-hint col-[2_/_-1] text-[12px] text-base-content/48 max-[560px]:col-span-full", text: hint }) : null,
     ]);
     syncers.push(() => {
       const v = settings[key];
@@ -449,7 +449,7 @@ export const ShuffleMix = (() => {
     syncers.push(() => {
       box.checked = settings[key];
     });
-    return el("label", { className: "cursor-pointer mix-check inline-flex items-center gap-1.5" }, [box, el("span", { text: label })]);
+    return el("label", { className: "cursor-pointer mix-check inline-flex items-center gap-1.5 [&_input]:[accent-color:var(--brass)] [&_input]:m-0" }, [box, el("span", { text: label })]);
   }
 
   function tierRow(tier, label, extra) {
@@ -460,7 +460,7 @@ export const ShuffleMix = (() => {
     const input = el("input", { type: "range", min: 0, max: 2, step: 0.05, "aria-label": `${label} weight` });
     input.oninput = () => set({ [tier]: Number(input.value) });
     const out = el("output");
-    const row = el("div", { className: "mix-row" }, [
+    const row = el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [
       el("label", {}, [
         box,
         el("span", { className: "mix-tag", style: `background:${TIER_COLOR[tier]}` }),
@@ -469,7 +469,7 @@ export const ShuffleMix = (() => {
       ]),
       input,
       out,
-      extra ? el("span", { className: "mix-hint" }, [extra]) : null,
+      extra ? el("span", { className: "mix-hint col-[2_/_-1] text-[12px] text-base-content/48 max-[560px]:col-span-full" }, [extra]) : null,
     ]);
     syncers.push(() => {
       const on = settings[`${tier}On`];
@@ -483,7 +483,7 @@ export const ShuffleMix = (() => {
   }
 
   function group(title, children) {
-    return el("div", { className: "mix-group mt-5.5" }, [el("h3", { text: title }), ...children]);
+    return el("div", { className: "mix-group mt-5.5 [&_h3]:font-sans [&_h3]:text-[11px] [&_h3]:font-medium [&_h3]:tracking-[0] [&_h3]:normal-case [&_h3]:text-base-content/48 [&_h3]:mt-0 [&_h3]:mr-0 [&_h3]:mb-1.5 [&_h3]:ml-0 [&_h3]:pb-1 [&_h3]:border-b [&_h3]:border-b-base-300" }, [el("h3", { text: title }), ...children]);
   }
 
   function presetMatches(p) {
@@ -502,14 +502,14 @@ export const ShuffleMix = (() => {
       PRESETS.forEach((p, i) => presetButtons[i].setAttribute("aria-pressed", String(presetMatches(p))));
     });
 
-    refs.pool = el("div", { className: "mix-pool text-[12px] text-base-content/68 flex items-center gap-2 flex-wrap mt-0 mr-0 mb-3.5 ml-0 [&.is-error]:text-error" });
-    refs.bar = el("div", { className: "mix-bar flex h-4 border border-base-300 bg-base-200 overflow-hidden", role: "img" });
-    refs.legend = el("div", { className: "mix-legend flex gap-y-1.5 gap-x-3.5 flex-wrap text-[12px] text-base-content/68 mt-1.5 mr-0 mb-1 ml-0" });
-    refs.chart = el("div", { className: "mix-chart" });
+    refs.pool = el("div", { className: "mix-pool text-[12px] text-base-content/68 flex items-center gap-2 flex-wrap mt-0 mr-0 mb-3.5 ml-0 [&.is-error]:text-error [&_details]:basis-[100%]" });
+    refs.bar = el("div", { className: "mix-bar flex h-4 border border-base-300 bg-base-200 overflow-hidden [&_span]:[transition:flex-grow_120ms_ease-out] [&_span]:min-w-0", role: "img" });
+    refs.legend = el("div", { className: "mix-legend flex gap-y-1.5 gap-x-3.5 flex-wrap text-[12px] text-base-content/68 mt-1.5 mr-0 mb-1 ml-0 [&_b]:font-sans [&_b]:font-medium [&_b]:text-base-content" });
+    refs.chart = el("div", { className: "mix-chart [&_svg]:block [&_svg]:w-full [&_svg]:h-[120px] [&_svg]:overflow-visible [&_text]:font-sans [&_text]:text-[10px] [&_text]:[fill:var(--ink-faint)]" });
     refs.stats = el("div", { className: "mix-stats grid grid-cols-[repeat(auto-fit,_minmax(140px,_1fr))] gap-2 mt-2.5" });
     refs.held = el("span", { className: "mix-count font-sans text-[11px] text-base-content/48" });
-    refs.likely = el("ol", { className: "mix-list list-none m-0 p-0 border border-base-300" });
-    refs.preview = el("ol", { className: "mix-list list-none m-0 p-0 border border-base-300", hidden: true });
+    refs.likely = el("ol", { className: "mix-list list-none m-0 p-0 border border-base-300 [&_li]:grid [&_li]:grid-cols-[1.8em_minmax(0,_1fr)_auto_52px] [&_li]:items-center [&_li]:gap-2 [&_li]:py-[5px] [&_li]:px-[9px] [&_li]:text-[13px] [&_li]:bg-base-200 [&_li]:relative max-[560px]:[&_li]:grid-cols-[1.8em_minmax(0,_1fr)_46px]" });
+    refs.preview = el("ol", { className: "mix-list list-none m-0 p-0 border border-base-300 [&_li]:grid [&_li]:grid-cols-[1.8em_minmax(0,_1fr)_auto_52px] [&_li]:items-center [&_li]:gap-2 [&_li]:py-[5px] [&_li]:px-[9px] [&_li]:text-[13px] [&_li]:bg-base-200 [&_li]:relative max-[560px]:[&_li]:grid-cols-[1.8em_minmax(0,_1fr)_46px]", hidden: true });
     refs.playPreview = el("button", {
       className: "btn btn-sm",
       type: "button",
@@ -543,12 +543,12 @@ export const ShuffleMix = (() => {
         tierRow("direct", "Tracks you scored"),
         tierRow("album", "On albums you scored"),
         tierRow("artist", "By artists you scored", check("artistMainOnly", "Main artist credits only")),
-        el("div", { className: "mix-row" }, [
-          el("span", { className: "mix-label", text: "Reached more than one way" }),
+        el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [
+          el("span", { className: "mix-label [.mix-row>&]:flex [.mix-row>&]:items-center [.mix-row>&]:gap-[7px] [.mix-row>&]:min-w-0 max-[560px]:[.mix-row>&]:col-span-full", text: "Reached more than one way" }),
           el("span", {}, [seg("combine", [["max", "Strongest"], ["sum", "Add up"]], "Combine tiers")]),
           el("span"),
           el("span", {
-            className: "mix-hint",
+            className: "mix-hint col-[2_/_-1] text-[12px] text-base-content/48 max-[560px]:col-span-full",
             text: "A track's value is tier weight × NRS score: the strongest tier, or every tier added together.",
           }),
         ]),
@@ -562,12 +562,12 @@ export const ShuffleMix = (() => {
       ]),
 
       group("How scores become odds", [
-        el("div", { className: "mix-row" }, [
-          el("span", { className: "mix-label", text: "Rank by" }),
+        el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [
+          el("span", { className: "mix-label [.mix-row>&]:flex [.mix-row>&]:items-center [.mix-row>&]:gap-[7px] [.mix-row>&]:min-w-0 max-[560px]:[.mix-row>&]:col-span-full", text: "Rank by" }),
           el("span", {}, [seg("basis", [["score", "NRS score"], ["percentile", "Percentile"]], "Basis")]),
           el("span"),
           el("span", {
-            className: "mix-hint",
+            className: "mix-hint col-[2_/_-1] text-[12px] text-base-content/48 max-[560px]:col-span-full",
             text: "Percentile spaces tracks evenly by rank, so a few very high scores don't dominate.",
           }),
         ]),
@@ -603,8 +603,8 @@ export const ShuffleMix = (() => {
           fmt: (v) => (v === 0 ? "∞" : String(v)),
           hint: "Per batch, for tracks reached through one album or artist. Directly scored tracks aren't capped.",
         }),
-        el("div", { className: "mix-row" }, [
-          el("span", { className: "mix-label", text: "Play log" }),
+        el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [
+          el("span", { className: "mix-label [.mix-row>&]:flex [.mix-row>&]:items-center [.mix-row>&]:gap-[7px] [.mix-row>&]:min-w-0 max-[560px]:[.mix-row>&]:col-span-full", text: "Play log" }),
           el("span", {}, [refs.held]),
           el("button", {
             className: "btn btn-sm",
@@ -621,13 +621,13 @@ export const ShuffleMix = (() => {
       ]),
 
       group("Order", [
-        el("div", { className: "mix-row" }, [
-          el("span", { className: "mix-label", text: "New tracks" }),
+        el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [
+          el("span", { className: "mix-label [.mix-row>&]:flex [.mix-row>&]:items-center [.mix-row>&]:gap-[7px] [.mix-row>&]:min-w-0 max-[560px]:[.mix-row>&]:col-span-full", text: "New tracks" }),
           el("span", {}, [seg("placement", [["spread", "Spread evenly"], ["random", "Anywhere"]], "Placement")]),
           el("span"),
         ]),
-        el("div", { className: "mix-row" }, [
-          el("span", { className: "mix-label", text: "Opening track" }),
+        el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [
+          el("span", { className: "mix-label [.mix-row>&]:flex [.mix-row>&]:items-center [.mix-row>&]:gap-[7px] [.mix-row>&]:min-w-0 max-[560px]:[.mix-row>&]:col-span-full", text: "Opening track" }),
           el("span", {}, [check("familiarFirst", "Start with a familiar track")]),
           el("span"),
         ]),
@@ -773,7 +773,7 @@ export const ShuffleMix = (() => {
   }
 
   function stat(value, label) {
-    return el("div", { className: "mix-stat border border-base-300 bg-base-200 py-[7px] px-[9px]" }, [el("b", { text: value }), el("span", { text: label })]);
+    return el("div", { className: "mix-stat border border-base-300 bg-base-200 py-[7px] px-[9px] [&_span]:text-[11px] [&_span]:text-base-content/68" }, [el("b", { text: value }), el("span", { text: label })]);
   }
 
   function renderDerived() {

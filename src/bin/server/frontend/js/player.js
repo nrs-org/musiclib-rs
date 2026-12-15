@@ -1197,7 +1197,7 @@ export const Player = (() => {
       reportMounted();
     };
     surfaceEl.className =
-      "player-dock-surface " +
+      "player-dock-surface relative overflow-hidden [&_iframe]:absolute [&_iframe]:inset-0 [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:border-0 [&_iframe]:block" +
       (isSpotify ? "compact" : "video") +
       (source.provider === "soundcloud" ? " soundcloud" : "");
     if (isSpotify) {
@@ -1326,7 +1326,7 @@ export const Player = (() => {
       if (ordered.length && !playable.length) {
         // Sources exist, just none allowed here: say so and move on rather
         // than offering the finder.
-        surfaceEl.className = "player-dock-surface compact [&.player-dock-surface]:py-5 [&.player-dock-surface]:px-4 [&.player-dock-surface]:bg-base-200 [&.player-dock-surface]:text-base-content";
+        surfaceEl.className = "player-dock-surface compact [&.player-dock-surface]:py-5 [&.player-dock-surface]:px-4 [&.player-dock-surface]:bg-base-200 [&.player-dock-surface]:text-base-content relative overflow-hidden [&_iframe]:absolute [&_iframe]:inset-0 [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:border-0 [&_iframe]:block";
         surfaceEl.appendChild(
           el("p", { className: "player-dock-spotify-sub", text: "Skipped: no source allowed on this device (Settings → Playback)." })
         );
@@ -1338,7 +1338,7 @@ export const Player = (() => {
       if (!ordered.length) {
         // Nothing this device can play: offer the finder, then skip,
         // same as when every source fails.
-        surfaceEl.className = "player-dock-surface compact [&.player-dock-surface]:py-5 [&.player-dock-surface]:px-4 [&.player-dock-surface]:bg-base-200 [&.player-dock-surface]:text-base-content";
+        surfaceEl.className = "player-dock-surface compact [&.player-dock-surface]:py-5 [&.player-dock-surface]:px-4 [&.player-dock-surface]:bg-base-200 [&.player-dock-surface]:text-base-content relative overflow-hidden [&_iframe]:absolute [&_iframe]:inset-0 [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:border-0 [&_iframe]:block";
         surfaceEl.appendChild(el("p", { className: "player-dock-spotify-sub", text: "No playable source." }));
         offerFinder(mountToken, "This track has no playable source.");
         return;
@@ -1421,10 +1421,10 @@ export const Player = (() => {
     const key = [s.current.entry_id, where].join("|");
     if (key === remoteCardKey) return;
     remoteCardKey = key;
-    surfaceEl.className = "player-dock-surface compact [&.player-dock-surface]:py-5 [&.player-dock-surface]:px-4 [&.player-dock-surface]:bg-base-200 [&.player-dock-surface]:text-base-content";
+    surfaceEl.className = "player-dock-surface compact [&.player-dock-surface]:py-5 [&.player-dock-surface]:px-4 [&.player-dock-surface]:bg-base-200 [&.player-dock-surface]:text-base-content relative overflow-hidden [&_iframe]:absolute [&_iframe]:inset-0 [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:border-0 [&_iframe]:block";
     surfaceEl.innerHTML = "";
     surfaceEl.appendChild(
-      el("div", { className: "player-dock-remote flex gap-3.5 items-center" }, [
+      el("div", { className: "player-dock-remote flex gap-3.5 items-center [&_img]:flex-none [&_img]:w-16 [&_img]:h-16 [&_img]:object-cover [&_img]:border [&_img]:border-base-300 [&_button]:mt-2.5 [&_button]:border [&_button]:border-base-300 [&_button]:bg-base-100 [&_button]:py-1 [&_button]:px-2.5 [&_button]:text-[12px] [&_button]:cursor-pointer [&_button:hover]:border-base-content/68" }, [
         el("img", { src: coverUrl(s.current.entry_id), alt: "", onerror: (e) => e.target.remove() }),
         el("div", { className: "player-dock-remote-text" }, [
           el("p", { className: "player-dock-spotify-title font-medium [overflow-wrap:anywhere] mt-0 mr-0 mb-1 ml-0 [#player-dock.stage_&]:text-[22px]", text: s.current.title || "(untitled)" }),
@@ -1470,7 +1470,7 @@ export const Player = (() => {
   function mountMirror(key, videoId) {
     teardownMirror();
     surfaceEl.innerHTML = "";
-    surfaceEl.className = "player-dock-surface video [&.player-dock-surface]:aspect-[16_/_9] [&.player-dock-surface.soundcloud]:aspect-[auto] [&.player-dock-surface.soundcloud]:h-[120px]";
+    surfaceEl.className = "player-dock-surface video [&.player-dock-surface]:aspect-[16_/_9] [&.player-dock-surface.soundcloud]:aspect-[auto] [&.player-dock-surface.soundcloud]:h-[120px] relative overflow-hidden [&_iframe]:absolute [&_iframe]:inset-0 [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:border-0 [&_iframe]:block";
     const wrapper = el("div", { className: "yt-mount [.player-dock-surface.video_&]:absolute [.player-dock-surface.video_&]:inset-0 [.player-dock-surface.video_&]:w-full [.player-dock-surface.video_&]:h-full [.player-dock-surface.video_&]:border-0 [.player-dock-surface.video_&]:flex [.player-dock-surface.video_&]:flex-col [.player-dock-surface.video_&]:items-center [.player-dock-surface.video_&]:justify-center [.player-dock-surface.video_&]:gap-2.5 [.player-dock-surface.video_&]:p-4 [.player-dock-surface.video_&]:text-center" });
     const placeholder = el("div");
     wrapper.appendChild(placeholder);
@@ -1907,7 +1907,7 @@ export const Player = (() => {
       f.skipToken != null
         ? el("span", { className: "find-skip [.find-head_&]:font-sans [.find-head_&]:text-[11px] [.find-head_&]:text-(color:--brass-ink)", text: f.skipLeft != null ? `skipping in ${f.skipLeft}s` : "skip paused" })
         : null;
-    const head = el("div", { className: "find-head flex items-baseline gap-2 text-[12px]" }, [
+    const head = el("div", { className: "find-head flex items-baseline gap-2 text-[12px] [&_button]:border [&_button]:border-base-300 [&_button]:bg-base-100 [&_button]:text-base-content/68 [&_button]:font-sans [&_button]:text-[11px] [&_button]:py-[3px] [&_button]:px-2 [&_button]:cursor-pointer [&_button:hover]:text-base-content [&_button:hover]:border-base-content/68" }, [
       el("span", { className: "find-title [.find-head_&]:flex-1 [.find-head_&]:min-w-0 [.find-head_&]:overflow-hidden [.find-head_&]:text-ellipsis [.find-head_&]:whitespace-nowrap", text: `Find a source · ${f.title || "this track"}`, title: f.title || null }),
       f.skipEl,
       f.skipToken != null
@@ -1926,7 +1926,7 @@ export const Player = (() => {
     const form = el(
       "form",
       {
-        className: "find-form flex gap-1.5",
+        className: "find-form flex gap-1.5 [&_button]:border [&_button]:border-base-300 [&_button]:bg-base-100 [&_button]:text-base-content/68 [&_button]:font-sans [&_button]:text-[11px] [&_button]:py-[3px] [&_button]:px-2 [&_button]:cursor-pointer [&_button:hover]:text-base-content [&_button:hover]:border-base-content/68 [&_input]:flex-1 [&_input]:min-w-0",
         onsubmit: (e) => {
           e.preventDefault();
           runFind();

@@ -28,22 +28,16 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
 
   .player-bar { padding-left: max(10px, var(--safe-l)); padding-right: max(8px, var(--safe-r)); }}
 
-/* Pressed state: the feedback a finger gets instead of hover. */.nav-item,
-.bar-btn,
-.edition-btn,
-.player-devices button,
+/* Pressed state: the feedback a finger gets instead of hover. */.edition-btn,
 .manifest-play,
 .manifest-queue {
   transition: transform .12s ease, background-color .12s ease, filter .12s ease, color .12s ease, border-color .12s ease;
 }
-.nav-item:active,
-.bar-btn:active:not(:disabled),
 .edition-btn:active,
 .manifest-play:active,
 .manifest-queue:active {
   transform: scale(.94);
 }
-.player-devices button:active,
 .edition-row:active { background: color-mix(in oklab, var(--color-base-content) 9%, transparent); }
 
 /* Touch devices: finger-sized targets (44px). Small inline controls grow
@@ -82,7 +76,7 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 
-.tabbar .nav-item { transition: color .2s ease, box-shadow .2s ease; }
+
 .tabbar .nav-item[aria-pressed="true"] svg { animation: tab-pop .32s cubic-bezier(.2, .8, .2, 1); }
 
 /* The mini-player's "more" button is phone-only. */
@@ -94,7 +88,7 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
 
   .player-stage-title-link { color: var(--ink); text-decoration: none; display: inline-block; padding: 4px 0; }
 
-  .player-stage-sub a { display: inline-block; padding: 6px 0; color: var(--ink-soft); text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 35%, transparent); text-underline-offset: 3px; }}
+  }
 
 /* ============ Playlist track rows (phone) ============
    Bigger cover and type, and the width back from the row number. */@media (max-width: 760px) {
@@ -111,15 +105,6 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
   }
 
 /* Settings: the per-device "Allow" tick on each playback source. */
-.provider-pref-allow input { width: 18px;height: 18px;accent-color: var(--color-primary);}
+
 
 /* Hosted app: first-run setup and the servers list. */
-
-.servers-card .page-title { margin-bottom: 8px; }
-
-
-
-
-
-
-.servers-status li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

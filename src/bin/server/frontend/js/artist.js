@@ -160,7 +160,7 @@ export function releaseTile(r, { position } = {}) {
   // reachable here so they can be opened (and merged) by hand.
   if (r.also?.length) {
     tile.appendChild(
-      el("div", { className: "release-also flex flex-wrap gap-1 pt-0.5 pr-0 pb-0 pl-0 font-sans text-[10px] text-base-content/48", title: "Same title, not linked in the library" }, [
+      el("div", { className: "release-also flex flex-wrap gap-1 pt-0.5 pr-0 pb-0 pl-0 font-sans text-[10px] text-base-content/48 [&_button:hover]:text-(color:--brass-ink)", title: "Same title, not linked in the library" }, [
         el("span", { text: "also" }),
         ...r.also.map((id) => el("button", { type: "button", text: catalogNo(id), onclick: () => viewEntry(id) })),
       ])
@@ -288,7 +288,7 @@ export function fillArtistPage(host, metaEl, disco, entryId) {
   }
 
   if (counts.releases) {
-    const grid = el("ul", { className: "release-grid list-none m-0 p-0 grid grid-cols-[repeat(auto-fill,_minmax(165px,_1fr))] gap-2.5 gap-y-4.5 max-[560px]:grid-cols-[repeat(auto-fill,_minmax(140px,_1fr))]" });
+    const grid = el("ul", { className: "release-grid list-none m-0 p-0 grid grid-cols-[repeat(auto-fill,_minmax(165px,_1fr))] gap-2.5 gap-y-4.5 max-[560px]:grid-cols-[repeat(auto-fill,_minmax(140px,_1fr))] [&>li[hidden]]:hidden" });
     const show = (page) =>
       fillPagedList(grid, page, (r) => releaseTile(r), "release", `${base}/releases?filter=${page.filter}`);
     let latest = 0;
@@ -382,7 +382,7 @@ export function fillAppearances(host, releases, entry, fromEl, dateEl) {
     dateEl.textContent = releasedText(earliest);
     if (S.cardEls) S.cardEls.fallbackDate = earliest;
   }
-  const grid = el("ul", { className: "release-grid list-none m-0 p-0 grid grid-cols-[repeat(auto-fill,_minmax(165px,_1fr))] gap-2.5 gap-y-4.5 max-[560px]:grid-cols-[repeat(auto-fill,_minmax(140px,_1fr))]" });
+  const grid = el("ul", { className: "release-grid list-none m-0 p-0 grid grid-cols-[repeat(auto-fill,_minmax(165px,_1fr))] gap-2.5 gap-y-4.5 max-[560px]:grid-cols-[repeat(auto-fill,_minmax(140px,_1fr))] [&>li[hidden]]:hidden" });
   host.appendChild(
     el("section", { className: "artist-section appearances mb-8" }, [
       sectionLabel("Appears on", plural(releases.length, "release")),

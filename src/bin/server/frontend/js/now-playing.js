@@ -103,7 +103,7 @@ export const NowPlaying = (() => {
   const fmtMin = (s) => (s < 60 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`);
 
   function status(text, isError) {
-    return el("p", { className: "np-status" + (isError ? " is-error" : ""), text });
+    return el("p", { className: "np-status text-[12px] text-base-content/48 [&.is-error]:text-error" + (isError ? " is-error" : ""), text });
   }
 
   function section(label, children) {
@@ -117,7 +117,7 @@ export const NowPlaying = (() => {
       out.textContent = `${input.value}%`;
       onInput(Number(input.value));
     });
-    return { row: el("div", { className: "mix-row" }, [el("span", { className: "mix-label", text: label }), input, out]), input, out };
+    return { row: el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [el("span", { className: "mix-label [.mix-row>&]:flex [.mix-row>&]:items-center [.mix-row>&]:gap-[7px] [.mix-row>&]:min-w-0 max-[560px]:[.mix-row>&]:col-span-full", text: label }), input, out]), input, out };
   }
 
   function seg(options, current, onPick) {
@@ -144,12 +144,12 @@ export const NowPlaying = (() => {
     const go = async () => {
       if (btn.getAttribute("aria-busy") === "true") return;
       btn.setAttribute("aria-busy", "true");
-      statusEl.className = "np-status";
+      statusEl.className = "np-status text-[12px] text-base-content/48 [&.is-error]:text-error";
       statusEl.textContent = "Saving…";
       try {
         statusEl.textContent = (await run()) || "Saved.";
       } catch (e) {
-        statusEl.className = "np-status is-error";
+        statusEl.className = "np-status is-error text-[12px] text-base-content/48 [&.is-error]:text-error";
         statusEl.textContent = e.message;
       } finally {
         btn.removeAttribute("aria-busy");
@@ -595,16 +595,16 @@ export const NowPlaying = (() => {
       if (!active) {
         near.appendChild(
           el("p", {
-            className: "np-ladder-note",
+            className: "np-ladder-note font-sans text-[11px] text-base-content/48 py-0.5 px-[5px] m-0",
             text: `Ladder v${musicLane.version} · move slider or click a tick to compare`,
           })
         );
       } else {
         if (hi) near.appendChild(anchorRow("↑", hi, false));
-        else if (!eq) near.appendChild(el("p", { className: "np-ladder-note", text: `↑ above highest anchor (${val.toFixed(2)})` }));
+        else if (!eq) near.appendChild(el("p", { className: "np-ladder-note font-sans text-[11px] text-base-content/48 py-0.5 px-[5px] m-0", text: `↑ above highest anchor (${val.toFixed(2)})` }));
         if (eq) near.appendChild(anchorRow("=", eq, true));
         if (lo) near.appendChild(anchorRow("↓", lo, false));
-        else if (!eq) near.appendChild(el("p", { className: "np-ladder-note", text: `↓ below lowest anchor (${val.toFixed(2)})` }));
+        else if (!eq) near.appendChild(el("p", { className: "np-ladder-note font-sans text-[11px] text-base-content/48 py-0.5 px-[5px] m-0", text: `↓ below lowest anchor (${val.toFixed(2)})` }));
       }
 
       // Expand/collapse full ladder + 0.05 snap toggle.
@@ -687,7 +687,7 @@ export const NowPlaying = (() => {
         neighborsBox.replaceChildren(
           el("div", { className: "np-nb mt-2 pt-2 border-t border-dashed border-t-base-300" }, [
             el("div", { className: "np-nb-head flex items-center gap-1.5 mt-0 mr-0 mb-1 ml-0" }, [el("span", { className: "np-nb-label font-sans text-[10px] text-base-content/48 uppercase tracking-[0.04em] mr-auto", text: "Neighbors" })]),
-            el("p", { className: "np-ladder-note", text: "Loading neighbors…" }),
+            el("p", { className: "np-ladder-note font-sans text-[11px] text-base-content/48 py-0.5 px-[5px] m-0", text: "Loading neighbors…" }),
           ])
         );
         return;
@@ -753,7 +753,7 @@ export const NowPlaying = (() => {
             .sort((a, b) => b.music_base - a.music_base);
           for (const item of picks) body.appendChild(neighborRow("·", item, false));
         } else {
-          body.appendChild(el("p", { className: "np-ladder-note", text: "Move slider to see nearby graded tracks" }));
+          body.appendChild(el("p", { className: "np-ladder-note font-sans text-[11px] text-base-content/48 py-0.5 px-[5px] m-0", text: "Move slider to see nearby graded tracks" }));
         }
       } else {
         // Prefer similar artists/albums/credits within ~±0.08 of the slider.
@@ -801,8 +801,8 @@ export const NowPlaying = (() => {
       if (d.response !== "cry") {
         responseBox.appendChild(slider("Factor", d.factor, (v) => (d.factor = v)).row);
         responseBox.appendChild(
-          el("div", { className: "mix-row" }, [
-            el("span", { className: "mix-label", text: "Sign" }),
+          el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [
+            el("span", { className: "mix-label [.mix-row>&]:flex [.mix-row>&]:items-center [.mix-row>&]:gap-[7px] [.mix-row>&]:min-w-0 max-[560px]:[.mix-row>&]:col-span-full", text: "Sign" }),
             seg(
               [
                 ["1", "+"],
@@ -817,7 +817,7 @@ export const NowPlaying = (() => {
           ])
         );
       }
-      const grid = el("div", { className: "np-anchors grid grid-cols-[minmax(0,_1fr)_64px] gap-y-1 gap-x-2 mt-1 mr-0 mb-0 ml-0" });
+      const grid = el("div", { className: "np-anchors grid grid-cols-[minmax(0,_1fr)_64px] gap-y-1 gap-x-2 mt-1 mr-0 mb-0 ml-0 [&_input]:w-full" });
       for (const a of d.anchors) {
         const select = el("select", { "aria-label": "Anchor" }, [
           el("option", { value: "", text: "— anchor —" }),
@@ -845,7 +845,7 @@ export const NowPlaying = (() => {
       responseNodes.unshift(
         el(
           "ul",
-          { className: "np-list list-none m-0 p-0" },
+          { className: "np-list list-none m-0 p-0 [&_li]:flex [&_li]:items-baseline [&_li]:gap-2 [&_li]:py-1 [&_li]:px-0 [&_li]:border-b [&_li]:border-dashed [&_li]:border-b-base-300 [&_li:last-child]:border-b-0" },
           given.map((i) => el("li", {}, [el("span", { className: "t", text: i.title }), el("span", { className: "k", text: i.metric?.value || "" })]))
         )
       );
@@ -865,7 +865,7 @@ export const NowPlaying = (() => {
           drawVisual().focus();
         };
         visualBox.replaceChildren(
-          el("div", { className: "np-actions" }, [
+          el("div", { className: "np-actions flex items-center gap-2 flex-wrap mt-2.5" }, [
             status(removableVisualId ? "Visual grade will be removed when you save." : "No visual"),
             undo,
           ])
@@ -900,7 +900,7 @@ export const NowPlaying = (() => {
             drawVisual();
           },
         }, [el("span", { text: label }), el("small", { text: value })]);
-      const kinds = el("div", { className: "np-kinds flex flex-wrap gap-1 mt-0.5 mr-0 mb-1.5 ml-0", role: "group", "aria-label": "Visual kind" }, [
+      const kinds = el("div", { className: "np-kinds flex flex-wrap gap-1 mt-0.5 mr-0 mb-1.5 ml-0 [&_button]:inline-flex [&_button]:items-baseline [&_button]:gap-[5px] [&_button]:border [&_button]:border-base-300 [&_button]:bg-transparent [&_button]:py-[3px] [&_button]:px-2 [&_button]:text-[12px] [&_button]:cursor-pointer [&_button]:text-left [&_button:hover]:text-(color:--brass-ink)", role: "group", "aria-label": "Visual kind" }, [
         ...VISUAL_KINDS.filter(([, , common]) => common || more).map(kindButton),
       ]);
       if (current?.[2]) {
@@ -935,7 +935,7 @@ export const NowPlaying = (() => {
           d.visualCleared = true;
           drawVisual().focus();
         };
-        visualBox.appendChild(el("div", { className: "np-actions" }, [clear]));
+        visualBox.appendChild(el("div", { className: "np-actions flex items-center gap-2 flex-wrap mt-2.5" }, [clear]));
         return clear;
       }
     };
@@ -987,7 +987,7 @@ export const NowPlaying = (() => {
       return "Saved.";
     });
     saveScore = save.run;
-    nodes.push(el("div", { className: "np-actions" }, [save.btn, save.statusEl]));
+    nodes.push(el("div", { className: "np-actions flex items-center gap-2 flex-wrap mt-2.5" }, [save.btn, save.statusEl]));
 
     // Albums: the one it's playing from first, then the ones NRS has.
     if (data.nrs.albums?.length) {
@@ -1036,7 +1036,7 @@ export const NowPlaying = (() => {
       refresh();
       return "Saved.";
     });
-    nodes.push(el("div", { className: "np-actions" }, [save.btn, save.statusEl]));
+    nodes.push(el("div", { className: "np-actions flex items-center gap-2 flex-wrap mt-2.5" }, [save.btn, save.statusEl]));
     return el("div", { className: "np-album py-2 px-0 border-b border-b-base-300 last:border-b-0" }, nodes);
   }
 
@@ -1058,7 +1058,7 @@ export const NowPlaying = (() => {
         refresh();
         return "Added.";
       });
-      nodes.push(status("Not in NRS yet, so it has no relations there."), el("div", { className: "np-actions" }, [add.btn, add.statusEl]));
+      nodes.push(status("Not in NRS yet, so it has no relations there."), el("div", { className: "np-actions flex items-center gap-2 flex-wrap mt-2.5" }, [add.btn, add.statusEl]));
       return nodes;
     }
     const path = `/api/nrs/v1/entries/${encodeURIComponent(entry.id)}/related`;
@@ -1075,7 +1075,7 @@ export const NowPlaying = (() => {
       nodes.push(status("No relations suggested."));
       return nodes;
     }
-    const list = el("ul", { className: "np-list list-none m-0 p-0" });
+    const list = el("ul", { className: "np-list list-none m-0 p-0 [&_li]:flex [&_li]:items-baseline [&_li]:gap-2 [&_li]:py-1 [&_li]:px-0 [&_li]:border-b [&_li]:border-dashed [&_li]:border-b-base-300 [&_li:last-child]:border-b-0" });
     for (const s of suggestions) {
       const li = el("li", { className: s.relation_exists ? "is-done" : "" }, [
         el("span", { className: "k", text: relationLabel(s) }),
@@ -1091,7 +1091,7 @@ export const NowPlaying = (() => {
     nodes.push(el("p", { className: "np-sub", text: `${pending.length} to review · suggested by the music store` }), list);
     if (pending.length > 1) {
       const all = actionButton(`Approve all ${pending.length}`, () => approve(pending));
-      nodes.push(el("div", { className: "np-actions" }, [all.btn, all.statusEl]));
+      nodes.push(el("div", { className: "np-actions flex items-center gap-2 flex-wrap mt-2.5" }, [all.btn, all.statusEl]));
     }
     return nodes;
   }
@@ -1110,11 +1110,11 @@ export const NowPlaying = (() => {
     const open = el("button", { className: "btn btn-sm", type: "button", text: "Open in library", onclick: () => viewEntry(entryId) });
     const editions = entry.editions || [];
     if (editions.length <= 1) {
-      nodes.push(status("No other editions of this track."), el("div", { className: "np-actions" }, [open]));
+      nodes.push(status("No other editions of this track."), el("div", { className: "np-actions flex items-center gap-2 flex-wrap mt-2.5" }, [open]));
       return nodes;
     }
     const titleOf = new Map(editions.map((e) => [e.entry_id, e.title]));
-    const list = el("ul", { className: "np-list list-none m-0 p-0" });
+    const list = el("ul", { className: "np-list list-none m-0 p-0 [&_li]:flex [&_li]:items-baseline [&_li]:gap-2 [&_li]:py-1 [&_li]:px-0 [&_li]:border-b [&_li]:border-dashed [&_li]:border-b-base-300 [&_li:last-child]:border-b-0" });
     for (const ed of editions) {
       const scores = ed.rank_target === ed.entry_id ? "own work" : `scores as ${titleOf.get(ed.rank_target) || ed.rank_target}`;
       list.appendChild(
@@ -1137,7 +1137,7 @@ export const NowPlaying = (() => {
     const current = editions.find((e) => e.is_current);
     const others = editions.filter((e) => !e.is_current);
     if (!current || current.is_default || !others.length) {
-      nodes.push(el("div", { className: "np-actions" }, [open]));
+      nodes.push(el("div", { className: "np-actions flex items-center gap-2 flex-wrap mt-2.5" }, [open]));
       return nodes;
     }
     const known = TRANSFORMATIONS.flatMap(([, opts]) => opts.map(([v]) => v));
@@ -1170,8 +1170,8 @@ export const NowPlaying = (() => {
     });
     nodes.push(
       section("Fix the playing edition", [
-        el("div", { className: "np-actions" }, [el("span", { text: "Playing edition:" }), kind, el("span", { text: "of" }), original]),
-        el("div", { className: "np-actions" }, [save.btn, open, save.statusEl]),
+        el("div", { className: "np-actions flex items-center gap-2 flex-wrap mt-2.5" }, [el("span", { text: "Playing edition:" }), kind, el("span", { text: "of" }), original]),
+        el("div", { className: "np-actions flex items-center gap-2 flex-wrap mt-2.5" }, [save.btn, open, save.statusEl]),
       ])
     );
     return nodes;

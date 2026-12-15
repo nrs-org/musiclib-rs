@@ -314,7 +314,7 @@ export function mountRelatePicker(host, entryId, entryType, showError) {
   host.innerHTML = "";
   host.appendChild(
     el("p", {
-      className: "merge-picker-hint",
+      className: "merge-picker-hint text-base-content/68 text-[12px] mt-0 mr-0 mb-2 ml-0",
       text: "Pick a relation kind, then the other entry — reversible any time from that edge's details.",
     })
   );
@@ -384,7 +384,7 @@ export function mountMergePicker(host, entryId, entryType, excludeIds, showError
   host.innerHTML = "";
   host.appendChild(
     el("p", {
-      className: "merge-picker-hint",
+      className: "merge-picker-hint text-base-content/68 text-[12px] mt-0 mr-0 mb-2 ml-0",
       text: "Pick the other entry it's a duplicate of — this links them softly, reversible any time.",
     })
   );

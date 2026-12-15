@@ -206,7 +206,7 @@ export async function viewEntry(entryId, opts = {}) {
         .map(({ t, i }) => ({ entry_id: t.entry_id, title: t.title, release_id: entryId, release_pos: i }));
 
       detail.appendChild(
-        el("p", { className: "manifest-label has-action [&.manifest-label]:flex [&.manifest-label]:items-center [&.manifest-label]:justify-between" }, [
+        el("p", { className: "manifest-label has-action [&.manifest-label]:flex [&.manifest-label]:items-center [&.manifest-label]:justify-between [.roots-head_&]:flex-1 font-sans text-[13px] text-base-content mt-4.5 mr-0 mb-1.5 ml-0 pt-2.5 border-t border-t-base-300 font-semibold" }, [
           el("span", { text: "Tracklist" }),
           Playlists.addButton("manifest-label-action", "Add the tracklist to a playlist", () =>
             tracks.tracks.map((t) => t.entry_id)
@@ -296,7 +296,7 @@ export function renderError(message) {
   S.cardEls = null;
   mainEl.innerHTML = "";
   mainEl.appendChild(
-    el("div", { className: "invite error max-w-[520px] mt-[12vh] mr-auto mb-0 ml-auto py-0 px-4 text-center max-[760px]:mt-[8vh] [#view-search_.results:not(:empty)~&]:hidden" }, [
+    el("div", { className: "invite error max-w-[520px] mt-[12vh] mr-auto mb-0 ml-auto py-0 px-4 text-center max-[760px]:mt-[8vh] [#view-search_.results:not(:empty)~&]:hidden [&_kbd]:font-sans [&_kbd]:bg-base-200 [&_kbd]:border [&_kbd]:border-base-300 [&_kbd]:py-px [&_kbd]:px-[5px] [&_kbd]:text-[12px]" }, [
       el("p", { className: "lede", text: "Something went wrong." }),
       el("p", { className: "sub", text: message }),
     ])

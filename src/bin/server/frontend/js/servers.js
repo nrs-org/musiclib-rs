@@ -54,7 +54,7 @@ function form(onSaved) {
 /** Settings → App → Servers (hosted app only). */
 export function serversSection() {
   if (!Backend.hosted) return null;
-  const status = el("ul", { className: "servers-status list-none mt-0 mr-0 mb-3 ml-0 p-0 grid gap-1.5" });
+  const status = el("ul", { className: "servers-status list-none mt-0 mr-0 mb-3 ml-0 p-0 grid gap-1.5 [&_li]:flex [&_li]:items-center [&_li]:justify-between [&_li]:gap-2.5" });
   const draw = () => {
     status.replaceChildren(
       ...Backend.servers.map((b) => {
@@ -73,7 +73,7 @@ export function serversSection() {
   };
   draw();
   window.addEventListener("backendstate", draw);
-  return el("div", { className: "settings-section" }, [
+  return el("div", { className: "settings-section [.settings-section+&]:mt-9" }, [
     el("h2", { text: "Servers" }),
     el("p", { className: "sub", text: "This app is hosted separately and talks to your servers directly, the first one when it answers, the next when it doesn't. Each must allow this address (MUSICLIB_CORS_ORIGINS)." }),
     status,
@@ -85,7 +85,7 @@ export function serversSection() {
 if (Backend.needsSetup()) {
   const overlay = el("div", { className: "servers-setup fixed inset-0 z-200 overflow-auto flex justify-center items-start pt-[calc(40px_+_var(--safe-t))] pr-5 pb-10 pl-5 bg-base-100" }, [
     el("div", { className: "servers-card w-full max-w-[560px]" }, [
-      el("h1", { className: "page-title", text: "Connect to your servers" }),
+      el("h1", { className: "page-title font-(family-name:--font-display) text-[clamp(26px,_4vw,_36px)] font-bold tracking-[-.03em] leading-[1.05] m-0 max-[760px]:text-[28px] mt-0 [.settings-view>&]:col-span-full [.page>&]:mb-4.5 [.page_.playlists-index>&]:mb-4.5 [.servers-card_&]:mb-2", text: "Connect to your servers" }),
       el("p", { className: "servers-lede mt-0 mr-0 mb-6 ml-0 text-base-content/68 leading-[1.5]", text: "Enter the addresses of your PC server and, optionally, the always-on edge. The first one is used when it answers; the next takes over when it doesn't." }),
       form(() => location.reload()),
     ]),

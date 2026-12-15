@@ -13,11 +13,11 @@ export function nrsDuplicatesPanel(dupes, onMerged) {
   let previewed = null;
   const name = `nrs-keep-${++S.dupePanels}`;
   const summary = el("div");
-  const statusEl = el("p", { className: "np-status" });
+  const statusEl = el("p", { className: "np-status text-[12px] text-base-content/48 [&.is-error]:text-error" });
   const previewBtn = el("button", { className: "btn btn-sm", type: "button", text: "Preview merge" });
   const mergeBtn = el("button", { className: "btn btn-sm", type: "button", text: "Merge", hidden: true });
   const picks = dupes.map((e) =>
-    el("label", { className: "np-dupe block font-sans text-[11px] mt-0 mr-0 mb-1 ml-0 [overflow-wrap:anywhere]" }, [
+    el("label", { className: "np-dupe block font-sans text-[11px] mt-0 mr-0 mb-1 ml-0 [overflow-wrap:anywhere] [&_a]:text-(color:--brass-ink)" }, [
       el("input", {
         type: "radio",
         name,
@@ -51,12 +51,12 @@ export function nrsDuplicatesPanel(dupes, onMerged) {
   const busy = async (btn, text, run) => {
     if (btn.getAttribute("aria-busy") === "true") return;
     btn.setAttribute("aria-busy", "true");
-    statusEl.className = "np-status";
+    statusEl.className = "np-status text-[12px] text-base-content/48 [&.is-error]:text-error";
     statusEl.textContent = text;
     try {
       statusEl.textContent = (await run()) || "";
     } catch (e) {
-      statusEl.className = "np-status is-error";
+      statusEl.className = "np-status is-error text-[12px] text-base-content/48 [&.is-error]:text-error";
       statusEl.textContent = e.message;
     } finally {
       btn.removeAttribute("aria-busy");
@@ -77,7 +77,7 @@ export function nrsDuplicatesPanel(dupes, onMerged) {
       await onMerged();
       return "Merged.";
     });
-  return el("div", { className: "nrs-dupes" }, [...picks, summary, el("div", { className: "np-actions" }, [previewBtn, mergeBtn]), statusEl]);
+  return el("div", { className: "nrs-dupes" }, [...picks, summary, el("div", { className: "np-actions flex items-center gap-2 flex-wrap mt-2.5" }, [previewBtn, mergeBtn]), statusEl]);
 }
 
 /// The entry page's warning when what it ranks as in NRS is several NRS

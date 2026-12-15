@@ -121,7 +121,7 @@ export const Ingest = (() => {
           reimport ? null : addRootBtn,
           reimport ? null : addAndImportBtn,
         ]),
-        submitError ? el("p", { className: "rail-foot-error", text: submitError }) : null,
+        submitError ? el("p", { className: "rail-foot-error mt-2 mr-0 mb-0 ml-0 text-error text-[12px]", text: submitError }) : null,
         renderPreview(),
         jobsHost,
         ...renderRoots(),
@@ -141,7 +141,7 @@ export const Ingest = (() => {
     jobsHost.innerHTML = "";
     jobsHost.appendChild(
       el("div", { className: "roots-head flex items-baseline justify-between gap-2 mt-7" }, [
-        el("p", { className: "manifest-label", text: shown.length ? "Recent jobs" : "No imports yet" }),
+        el("p", { className: "manifest-label [.roots-head_&]:flex-1 font-sans text-[13px] text-base-content mt-4.5 mr-0 mb-1.5 ml-0 pt-2.5 border-t border-t-base-300 font-semibold", text: shown.length ? "Recent jobs" : "No imports yet" }),
         el("button", { className: "btn btn-sm", type: "button", text: "All jobs →", onclick: () => goToMode("add") }),
       ])
     );
@@ -366,7 +366,7 @@ export const Ingest = (() => {
     return [
       el("div", { className: "roots-head flex items-baseline justify-between gap-2 mt-7" }, [
         el("p", {
-          className: "manifest-label",
+          className: "manifest-label [.roots-head_&]:flex-1 font-sans text-[13px] text-base-content mt-4.5 mr-0 mb-1.5 ml-0 pt-2.5 border-t border-t-base-300 font-semibold",
           text: roots.length
             ? `Update roots · ${enabled} of ${roots.length} enabled`
             : "No update roots yet: preview a URL above, then add it as a root",
@@ -382,7 +382,7 @@ export const Ingest = (() => {
             })
           : null,
       ]),
-      rootsError ? el("p", { className: "rail-foot-error", text: rootsError }) : null,
+      rootsError ? el("p", { className: "rail-foot-error mt-2 mr-0 mb-0 ml-0 text-error text-[12px]", text: rootsError }) : null,
       roots.length > 8
         ? el("input", {
             id: "roots-search",
@@ -399,7 +399,7 @@ export const Ingest = (() => {
           })
         : null,
       shownRoots.length ? el("ul", { className: "roots-list list-none m-0 p-0" }, shownRoots.slice(0, rootsShown).map(renderRoot)) : null,
-      roots.length && !shownRoots.length ? el("p", { className: "preview-note", text: `No roots match "${rootsQuery}".` }) : null,
+      roots.length && !shownRoots.length ? el("p", { className: "preview-note text-[13.5px] text-base-content/68 my-1 mx-0 leading-[1.5]", text: `No roots match "${rootsQuery}".` }) : null,
       shownRoots.length > rootsShown
         ? el("button", {
             className: "btn btn-sm",
@@ -456,11 +456,11 @@ export const Ingest = (() => {
       },
     });
     if (preview.loading) {
-      return el("div", { className: "preview" }, [el("p", { className: "preview-note", text: `Previewing ${preview.url}…` })]);
+      return el("div", { className: "preview" }, [el("p", { className: "preview-note text-[13.5px] text-base-content/68 my-1 mx-0 leading-[1.5]", text: `Previewing ${preview.url}…` })]);
     }
     if (preview.error) {
       return el("div", { className: "preview" }, [
-        el("div", { className: "preview-head flex gap-2 items-baseline justify-between" }, [el("p", { className: "rail-foot-error", text: preview.error }), close]),
+        el("div", { className: "preview-head flex gap-2 items-baseline justify-between" }, [el("p", { className: "rail-foot-error mt-2 mr-0 mb-0 ml-0 text-error text-[12px]", text: preview.error }), close]),
       ]);
     }
     const d = preview.data;
@@ -473,14 +473,14 @@ export const Ingest = (() => {
         el("p", { className: "preview-title text-[14px] m-0 [overflow-wrap:anywhere]", text: `${d.root.name || d.root.identifier} · ${d.root.entry_type}` }),
         close,
       ]),
-      ...notes.map((n) => el("p", { className: "preview-note", text: n })),
+      ...notes.map((n) => el("p", { className: "preview-note text-[13.5px] text-base-content/68 my-1 mx-0 leading-[1.5]", text: n })),
     ];
     if (!d.listings.length) {
-      body.push(el("p", { className: "preview-note", text: "These fetch options read none of its listings." }));
+      body.push(el("p", { className: "preview-note text-[13.5px] text-base-content/68 my-1 mx-0 leading-[1.5]", text: "These fetch options read none of its listings." }));
     }
     d.listings.forEach((l, i) => {
       if (l.skipped) {
-        body.push(el("p", { className: "preview-note", text: `Listing ${i + 1}: not read (${l.skipped}).` }));
+        body.push(el("p", { className: "preview-note text-[13.5px] text-base-content/68 my-1 mx-0 leading-[1.5]", text: `Listing ${i + 1}: not read (${l.skipped}).` }));
         return;
       }
       const counts = {};
@@ -498,11 +498,11 @@ export const Ingest = (() => {
         el("summary", { text: summary }),
         el(
           "ul",
-          { className: "preview-children list-none mt-1.5 mr-0 mb-0 ml-0 p-0" },
+          { className: "preview-children list-none mt-1.5 mr-0 mb-0 ml-0 p-0 [&_li]:flex [&_li]:gap-2 [&_li]:items-baseline [&_li]:text-[13px] [&_li]:py-0.5 [&_li]:px-0" },
           children.map((c) =>
             el("li", {}, [
               el("span", { className: `decision ${c.decision} flex-none min-w-[7.5em] font-sans text-[11px] text-base-content/68 [&.fetch]:text-secondary [&.undecided]:text-primary`, text: decisionLabel(c, l.discography) }),
-              el("span", { className: "preview-child-name flex-1 min-w-0 [overflow-wrap:anywhere]" }, [
+              el("span", { className: "preview-child-name flex-1 min-w-0 [overflow-wrap:anywhere] [&_a]:text-inherit" }, [
                 c.url
                   ? el("a", { href: c.url, target: "_blank", rel: "noopener", text: c.name || c.url })
                   : el("span", { text: c.name || "(untitled)" }),
@@ -519,7 +519,7 @@ export const Ingest = (() => {
     );
     if (undecided) {
       body.push(
-        el("p", { className: "preview-note" }, [
+        el("p", { className: "preview-note text-[13.5px] text-base-content/68 my-1 mx-0 leading-[1.5]" }, [
           el("span", {
             text: "Undecided: the deciding rule needs the item's own data (its duration or description). ",
           }),
@@ -539,7 +539,7 @@ export const Ingest = (() => {
           el("summary", { text: `${plural(rules.length, "rule")} in ${preview.preset}` }),
           el(
             "ol",
-            { className: "preview-rules list-none mt-1.5 mr-0 mb-0 ml-0 p-0" },
+            { className: "preview-rules list-none mt-1.5 mr-0 mb-0 ml-0 p-0 [&_li]:font-sans [&_li]:text-[11px] [&_li]:py-0.5 [&_li]:px-0 [&_li]:[overflow-wrap:anywhere]" },
             rules.map((r, i) => el("li", { text: `${i + 1}. ${describeRule(r)}` }))
           ),
         ])

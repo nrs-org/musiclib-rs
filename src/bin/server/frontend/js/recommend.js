@@ -370,7 +370,7 @@ export const Recommend = (() => {
   }
 
   function section() {
-    root ??= el("div", { className: "settings-section recommend-settings", id: "recommend-settings" });
+    root ??= el("div", { className: "settings-section recommend-settings [.settings-section+&]:mt-9", id: "recommend-settings" });
     render();
     load(true).catch((err) => setStatus(`Couldn't load the recommendation profiles: ${err.message}`));
     api("/api/youtube/account")
@@ -411,7 +411,7 @@ export const Recommend = (() => {
     batch.value = String(d.shuffleBatch);
     batch.onchange = () => change((x) => (x.shuffleBatch = Number(batch.value)), true);
     root.appendChild(
-      el("div", { className: "profile-uses flex flex-wrap gap-y-2.5 gap-x-5.5 mt-0 mr-0 mb-4 ml-0" }, [
+      el("div", { className: "profile-uses flex flex-wrap gap-y-2.5 gap-x-5.5 mt-0 mr-0 mb-4 ml-0 [&_label]:flex [&_label]:items-center [&_label]:gap-2 [&_label]:text-[13px] [&_label]:text-base-content/68 [&_input]:w-[6.5em]" }, [
         el("label", {}, [el("span", { text: "Auto-recommend" }), autoSel]),
         el("label", {}, [el("span", { text: "Shuffle all" }), shuffleSel]),
         el("label", {}, [el("span", { text: "Shuffle all batch" }), batch]),
@@ -421,7 +421,7 @@ export const Recommend = (() => {
     root.appendChild(
       el(
         "ul",
-        { className: "profile-list list-none mt-0 mr-0 mb-2.5 ml-0 p-0 border border-base-300" },
+        { className: "profile-list list-none mt-0 mr-0 mb-2.5 ml-0 p-0 border border-base-300 [&_button:hover]:bg-(--paper-deeper)" },
         d.profiles.map((p, i) => {
           const swatch = el("span", { className: "swatch" });
           swatch.style.background = PALETTE[i % PALETTE.length];
@@ -474,7 +474,7 @@ export const Recommend = (() => {
     };
     const used = d.auto === p.id || d.shuffle === p.id;
     const inBlends = d.profiles.filter((b) => b.type === "blend" && b.settings.parts.some((pt) => pt.profile === p.id));
-    const head = el("div", { className: "profile-head flex flex-wrap items-center gap-2 mb-2.5" }, [
+    const head = el("div", { className: "profile-head flex flex-wrap items-center gap-2 mb-2.5 [&_input]:flex-1 [&_input]:min-w-[10em]" }, [
       name,
       el("button", {
         type: "button",
@@ -523,11 +523,11 @@ export const Recommend = (() => {
   }
 
   function row(label, control, hint) {
-    return el("div", { className: "mix-row" }, [
-      el("span", { className: "mix-label", text: label }),
+    return el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [
+      el("span", { className: "mix-label [.mix-row>&]:flex [.mix-row>&]:items-center [.mix-row>&]:gap-[7px] [.mix-row>&]:min-w-0 max-[560px]:[.mix-row>&]:col-span-full", text: label }),
       control,
       el("span"),
-      hint ? el("span", { className: "mix-hint", text: hint }) : null,
+      hint ? el("span", { className: "mix-hint col-[2_/_-1] text-[12px] text-base-content/48 max-[560px]:col-span-full", text: hint }) : null,
     ]);
   }
 
@@ -535,7 +535,7 @@ export const Recommend = (() => {
     const box = el("input", { type: "checkbox" });
     box.checked = value;
     box.onchange = () => onChange(box.checked);
-    return el("label", { className: "cursor-pointer mix-check inline-flex items-center gap-1.5" }, [box, el("span", { text: label })]);
+    return el("label", { className: "cursor-pointer mix-check inline-flex items-center gap-1.5 [&_input]:[accent-color:var(--brass)] [&_input]:m-0" }, [box, el("span", { text: label })]);
   }
 
   function radioEditor(p) {
@@ -558,11 +558,11 @@ export const Recommend = (() => {
       out.textContent = ShuffleMix.fmtHours(h);
       setSetting(p.id, { skipHours: h });
     };
-    rows.push(el("div", { className: "mix-row" }, [
-      el("span", { className: "mix-label", text: "Skip plays from the last" }),
+    rows.push(el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [
+      el("span", { className: "mix-label [.mix-row>&]:flex [.mix-row>&]:items-center [.mix-row>&]:gap-[7px] [.mix-row>&]:min-w-0 max-[560px]:[.mix-row>&]:col-span-full", text: "Skip plays from the last" }),
       range,
       out,
-      el("span", { className: "mix-hint", text: "Leaves out tracks played this recently. Off lets it bring back anything." }),
+      el("span", { className: "mix-hint col-[2_/_-1] text-[12px] text-base-content/48 max-[560px]:col-span-full", text: "Leaves out tracks played this recently. Off lets it bring back anything." }),
     ]));
 
     if (p.type !== "spotify") {
@@ -724,7 +724,7 @@ export const Recommend = (() => {
       ...names.map((name, i) => {
         const swatch = el("span", { className: "split-swatch w-[9px] h-[9px] rounded-[2px]" });
         swatch.style.background = colorOf(i);
-        return el("span", { className: "split-chip inline-flex items-center gap-[5px]" }, [
+        return el("span", { className: "split-chip inline-flex items-center gap-[5px] [&_input]:w-[5em] [&_input]:font-sans [&_input]:text-[12px] [&_input]:text-right" }, [
           swatch,
           el("span", { text: name }),
           inputs[i],

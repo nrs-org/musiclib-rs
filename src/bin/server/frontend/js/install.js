@@ -54,5 +54,5 @@ export function installSection() {
   };
   listeners.add(render);
   render();
-  return el("div", { className: "settings-section" }, [el("h2", { text: "Install" }), body]);
+  return el("div", { className: "settings-section [.settings-section+&]:mt-9" }, [el("h2", { text: "Install" }), body]);
 }

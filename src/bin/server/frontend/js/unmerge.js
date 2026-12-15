@@ -29,7 +29,7 @@ export function mountUnmerge(host, entry) {
 }
 
 export async function loadUnmerge(panel, entryId) {
-  panel.replaceChildren(el("p", { className: "merge-picker-hint", text: "Loading…" }));
+  panel.replaceChildren(el("p", { className: "merge-picker-hint text-base-content/68 text-[12px] mt-0 mr-0 mb-2 ml-0", text: "Loading…" }));
   let data;
   try {
     data = await api(`/api/entries/${entryId}/identity`);
@@ -55,18 +55,18 @@ export async function loadUnmerge(panel, entryId) {
   const errorEl = el("p", { className: "merge-picker-error text-error text-[12px] mt-2 mr-0 mb-0 ml-0", hidden: true });
 
   if (data.pairs.length < 2) {
-    panel.appendChild(el("p", { className: "merge-picker-hint", text: "Only one source here; nothing to split off." }));
+    panel.appendChild(el("p", { className: "merge-picker-hint text-base-content/68 text-[12px] mt-0 mr-0 mb-2 ml-0", text: "Only one source here; nothing to split off." }));
   } else {
     panel.appendChild(
       el("p", {
-        className: "merge-picker-hint",
+        className: "merge-picker-hint text-base-content/68 text-[12px] mt-0 mr-0 mb-2 ml-0",
         text: "Cut the lines that shouldn't be there: click one, or drag across several. Each part left becomes its own entry and stays apart, re-imports included.",
       })
     );
     if (!data.links_complete) {
       panel.appendChild(
         el("p", {
-          className: "merge-picker-hint",
+          className: "merge-picker-hint text-base-content/68 text-[12px] mt-0 mr-0 mb-2 ml-0",
           text: "This library's links aren't all recorded yet, so a split re-fetches these sources and may take a while.",
         })
       );
@@ -95,7 +95,7 @@ export async function loadUnmerge(panel, entryId) {
   }
 
   if (data.barriers.length) {
-    panel.appendChild(el("p", { className: "merge-picker-hint", text: "Kept apart" }));
+    panel.appendChild(el("p", { className: "merge-picker-hint text-base-content/68 text-[12px] mt-0 mr-0 mb-2 ml-0", text: "Kept apart" }));
     for (const b of data.barriers) {
       const others = [
         ...new Set(
@@ -213,8 +213,8 @@ export function identityGraph(data, { key, pairLabel, tagOf, onSplit }) {
   viewport.append(hullLayer, edgeLayer, nodeLayer, labelLayer, cutPath);
   svg.appendChild(viewport);
   wrap.appendChild(svg);
-  const info = el("p", { className: "merge-picker-hint unmerge-info min-h-[1.5em] [overflow-wrap:anywhere]" });
-  const partsEl = el("ul", { className: "unmerge-parts list-none mt-0 mr-0 mb-2.5 ml-0 p-0 text-[13px]" });
+  const info = el("p", { className: "merge-picker-hint unmerge-info min-h-[1.5em] [overflow-wrap:anywhere] text-base-content/68 text-[12px] mt-0 mr-0 mb-2 ml-0" });
+  const partsEl = el("ul", { className: "unmerge-parts list-none mt-0 mr-0 mb-2.5 ml-0 p-0 text-[13px] [&_li]:flex [&_li]:flex-wrap [&_li]:gap-y-1 [&_li]:gap-x-2 [&_li]:items-baseline [&_li]:py-[3px] [&_li]:px-0" });
   const submit = el("button", { className: "btn btn-sm", type: "button", text: "Split" });
   const reset = el("button", { className: "btn btn-sm", type: "button", text: "Restore all lines" });
   const box = el("div", {}, [

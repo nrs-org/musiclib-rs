@@ -205,7 +205,7 @@ export function pairKey(a, b) {
 // and identity through `/api/relations/link`. `nameOf("a"|"b")` labels
 // each side in the original picker; `request(a, b)` sends the choice.
 export function connectionControls(nameOf, { identity = false } = {}) {
-  const kind = el("select", { className: "graph-detail-relate-select", "aria-label": "Connection kind" }, [
+  const kind = el("select", { className: "graph-detail-relate-select [.graph-detail-edition_&:first-child]:basis-[100%] [.graph-detail-edition_&:first-child]:min-h-8 [.graph-detail-fields_&]:min-w-[180px] [.graph-detail-fields_&]:min-h-7 flex-1", "aria-label": "Connection kind" }, [
     identity ? el("option", { value: "identity", text: "Same identity (link)" }) : null,
     ...TRANSFORMATIONS.map(([group, opts]) =>
       el(
@@ -222,7 +222,7 @@ export function connectionControls(nameOf, { identity = false } = {}) {
         )
       : null,
   ]);
-  const original = el("select", { className: "graph-detail-relate-select", "aria-label": "Original" }, [
+  const original = el("select", { className: "graph-detail-relate-select [.graph-detail-edition_&:first-child]:basis-[100%] [.graph-detail-edition_&:first-child]:min-h-8 [.graph-detail-fields_&]:min-w-[180px] [.graph-detail-fields_&]:min-h-7 flex-1", "aria-label": "Original" }, [
     el("option", { value: "", text: "Which is the original?", selected: true, disabled: true }),
     el("option", { value: "a", text: `${nameOf("a")} is the original` }),
     el("option", { value: "b", text: `${nameOf("b")} is the original` }),
@@ -375,7 +375,7 @@ export function buildGraphLegend() {
   ];
   return el(
     "ul",
-    { className: "graph-legend flex flex-wrap gap-y-1 gap-x-3.5 mt-0 mr-0 mb-2.5 ml-0 p-0 list-none font-sans text-[10px] text-base-content/68 [&[hidden]]:hidden" },
+    { className: "graph-legend flex flex-wrap gap-y-1 gap-x-3.5 mt-0 mr-0 mb-2.5 ml-0 p-0 list-none font-sans text-[10px] text-base-content/68 [&[hidden]]:hidden [&_li]:inline-flex [&_li]:items-center [&_li]:gap-1.5 [&_svg]:flex-none [&_svg]:overflow-visible" },
     items.map(([swatch, text]) => el("li", {}, [swatch, el("span", { text })]))
   );
 }
@@ -409,7 +409,7 @@ export function buildSongLegend() {
   ];
   return el(
     "ul",
-    { className: "graph-legend flex flex-wrap gap-y-1 gap-x-3.5 mt-0 mr-0 mb-2.5 ml-0 p-0 list-none font-sans text-[10px] text-base-content/68 [&[hidden]]:hidden" },
+    { className: "graph-legend flex flex-wrap gap-y-1 gap-x-3.5 mt-0 mr-0 mb-2.5 ml-0 p-0 list-none font-sans text-[10px] text-base-content/68 [&[hidden]]:hidden [&_li]:inline-flex [&_li]:items-center [&_li]:gap-1.5 [&_svg]:flex-none [&_svg]:overflow-visible" },
     items.map(([svg, text]) => el("li", {}, [svg, el("span", { text })]))
   );
 }
@@ -440,7 +440,7 @@ export function createGraphEditor() {
   let currentEntryType = null;
   let currentSoftLinkedIds = [];
   const labelEl = el("p", { className: "merge-label font-sans text-[11px] text-secondary mt-0 mr-0 mb-2 ml-0", text: "Relations" });
-  const hintEl = el("p", { className: "merge-picker-hint" });
+  const hintEl = el("p", { className: "merge-picker-hint text-base-content/68 text-[12px] mt-0 mr-0 mb-2 ml-0" });
   // Song view draws the anchor's song as a tree: one node per recording
   // (duplicate uploads collapsed, see `expanded`), each version under
   // what it was made from (`song_parent`, else the original). "All
@@ -473,7 +473,7 @@ export function createGraphEditor() {
   }
   const graphHost = el("div", { className: "dedup-graph relative border border-base-300 bg-base-200 mb-2.5 w-full h-[320px] overflow-hidden [&.drag-over]:border-primary [&.drag-over]:[box-shadow:inset_0_0_0_1px_var(--brass)] [#view-graph_&]:flex-1 [#view-graph_&]:min-h-0 [#view-graph_&]:h-auto [#view-graph_&]:mb-0 [&.tool-cut]:cursor-crosshair" });
   const detailPanel = el("div", { className: "graph-detail-panel [#view-graph_&]:absolute [#view-graph_&]:left-0 [#view-graph_&]:right-0 [#view-graph_&]:bottom-0 [#view-graph_&]:max-h-[28vh] [#view-graph_&]:overflow-y-auto [#view-graph_&]:[box-shadow:0_-6px_16px_rgba(0,_0,_0,_0.18)] border border-base-300 bg-base-200 p-2.5 mb-2.5" }, [
-    el("p", { className: "graph-detail-empty", text: "Click a node for details." }),
+    el("p", { className: "graph-detail-empty text-base-content/48 text-[12px] m-0", text: "Click a node for details." }),
   ]);
   const errorEl = el("p", { className: "merge-picker-error text-error text-[12px] mt-2 mr-0 mb-0 ml-0", hidden: true });
   // Disabled rows stay hidden unless this is on, or their pair was edited
@@ -519,7 +519,7 @@ export function createGraphEditor() {
   const undoBtn = el("button", { className: "btn btn-sm", type: "button", text: "Undo", onclick: () => undo() });
   const redoBtn = el("button", { className: "btn btn-sm", type: "button", text: "Redo", onclick: () => redo() });
   const fitBtn = el("button", { className: "btn btn-sm", type: "button", text: "Fit view", onclick: () => fitToContent() });
-  const toolbar = el("div", { className: "graph-toolbar flex flex-wrap items-center gap-y-1.5 gap-x-3 mb-2.5" }, [modeSeg, viewSeg, toolSeg, undoBtn, redoBtn, fitBtn, removedLabel]);
+  const toolbar = el("div", { className: "graph-toolbar flex flex-wrap items-center gap-y-1.5 gap-x-3 mb-2.5 [&_label]:inline-flex [&_label]:items-center [&_label]:gap-1.5 [&_label]:mr-auto [&_label]:font-sans [&_label]:text-[11px] [&_label]:text-base-content/68 [&_label]:cursor-pointer" }, [modeSeg, viewSeg, toolSeg, undoBtn, redoBtn, fitBtn, removedLabel]);
   const stage = el("div", { className: "graph-stage [#view-graph_&]:relative [#view-graph_&]:flex [#view-graph_&]:flex-col [#view-graph_&]:flex-1 [#view-graph_&]:min-h-0" }, [graphHost, detailPanel]);
   const songLegend = buildSongLegend();
   const rawLegend = buildGraphLegend();
@@ -725,7 +725,7 @@ export function createGraphEditor() {
   function kindSelect(current) {
     return el(
       "select",
-      { className: "graph-detail-relate-select", "aria-label": "Kind of version" },
+      { className: "graph-detail-relate-select [.graph-detail-edition_&:first-child]:basis-[100%] [.graph-detail-edition_&:first-child]:min-h-8 [.graph-detail-fields_&]:min-w-[180px] [.graph-detail-fields_&]:min-h-7 flex-1", "aria-label": "Kind of version" },
       TRANSFORMATIONS.map(([group, opts]) =>
         el(
           "optgroup",
@@ -739,10 +739,10 @@ export function createGraphEditor() {
 
   function renderDetail(data) {
     detailPanel.innerHTML = "";
-    detailPanel.appendChild(el("p", { className: "graph-detail-title", text: data.title || catalogNo(data.entry_id) }));
+    detailPanel.appendChild(el("p", { className: "graph-detail-title text-[14px] mt-0 mr-0 mb-1 ml-0", text: data.title || catalogNo(data.entry_id) }));
     const meta = nodeMeta(data);
     detailPanel.appendChild(
-      el("p", { className: "graph-detail-type", text: [friendlyType(data.entry_type), meta].filter(Boolean).join(" · ") })
+      el("p", { className: "graph-detail-type font-sans text-[11px] text-base-content/68 mt-0 mr-0 mb-2 ml-0", text: [friendlyType(data.entry_type), meta].filter(Boolean).join(" · ") })
     );
     const role = roleText(data);
     if (role) detailPanel.appendChild(el("p", { className: "graph-detail-role text-[13px] mt-0 mr-0 mb-2 ml-0", text: role }));
@@ -752,15 +752,15 @@ export function createGraphEditor() {
       for (const s of sources) stamps.appendChild(stamp(s.source, s.identifier, s.source in PLATFORM_COLOR));
       detailPanel.appendChild(stamps);
     } else {
-      detailPanel.appendChild(el("p", { className: "graph-detail-empty", text: "No sources." }));
+      detailPanel.appendChild(el("p", { className: "graph-detail-empty text-base-content/48 text-[12px] m-0", text: "No sources." }));
     }
     if (data.foldsInto != null) {
       const target = currentNodesById.get(String(data.foldsInto));
       detailPanel.appendChild(
-        el("p", { className: "graph-detail-empty", text: `Plays score ${target ? nodeName(target) : catalogNo(data.foldsInto)}.` })
+        el("p", { className: "graph-detail-empty text-base-content/48 text-[12px] m-0", text: `Plays score ${target ? nodeName(target) : catalogNo(data.foldsInto)}.` })
       );
     }
-    const actions = el("div", { className: "graph-detail-actions" });
+    const actions = el("div", { className: "graph-detail-actions flex flex-wrap gap-1.5 mt-2" });
     if (viewMode === "song" && data.identitySize > 1) {
       const open = expanded.has(data.identity);
       actions.appendChild(
@@ -778,7 +778,7 @@ export function createGraphEditor() {
     if (data.detached) {
       const parent = currentNodesById.get(String(data.formerParent));
       detailPanel.appendChild(
-        el("div", { className: "graph-detail-actions" }, [
+        el("div", { className: "graph-detail-actions flex flex-wrap gap-1.5 mt-2" }, [
           button(editing ? "Put back" : "Put back (switch to Edit)", () => {
             if (!editing) return;
             songEdit(`Put back ${nodeName(data)}`, {
@@ -804,7 +804,7 @@ export function createGraphEditor() {
     const ids = (list) => list.map((n) => n.entry_id);
     if (outside.length) {
       box.appendChild(
-        el("p", { className: "graph-detail-empty", text: "Attach to this song: pick what it was made from." })
+        el("p", { className: "graph-detail-empty text-base-content/48 text-[12px] m-0", text: "Attach to this song: pick what it was made from." })
       );
       const kind = kindSelect("cover");
       box.appendChild(
@@ -842,7 +842,7 @@ export function createGraphEditor() {
       refreshAfterEdit(currentEntryId);
     });
     box.appendChild(el("div", { className: "graph-detail-relate flex gap-1.5 mt-2.5 pt-2.5 border-t border-t-base-300 [.graph-detail-edition_&]:flex-wrap [.graph-detail-edition_&]:mt-1 [.graph-detail-edition_&]:pt-0 [.graph-detail-edition_&]:border-t-0" }, [kind, relabel]));
-    const actions = el("div", { className: "graph-detail-actions" });
+    const actions = el("div", { className: "graph-detail-actions flex flex-wrap gap-1.5 mt-2" });
     if (single && !single.isOriginal) {
       actions.appendChild(
         button("Set as original", () =>
@@ -929,7 +929,7 @@ export function createGraphEditor() {
   function renderSelection() {
     const nodes = [...selection].map((id) => currentNodesById.get(id)).filter(Boolean);
     detailPanel.innerHTML = "";
-    detailPanel.appendChild(el("p", { className: "graph-detail-title", text: `${nodes.length} selected` }));
+    detailPanel.appendChild(el("p", { className: "graph-detail-title text-[14px] mt-0 mr-0 mb-1 ml-0", text: `${nodes.length} selected` }));
     const list = el("ul", { className: "graph-selection-list mt-0 mr-0 mb-1 ml-0 pl-4.5 text-[12px] max-h-[9em] overflow-y-auto" });
     for (const n of nodes) list.appendChild(el("li", { text: `${nodeName(n)} · ${catalogNo(n.entry_id)}` }));
     detailPanel.appendChild(list);
@@ -940,14 +940,14 @@ export function createGraphEditor() {
     pickParent = { nodes, transformation };
     syncToolbar();
     detailPanel.innerHTML = "";
-    detailPanel.appendChild(el("p", { className: "graph-detail-title", text: "Move under…" }));
+    detailPanel.appendChild(el("p", { className: "graph-detail-title text-[14px] mt-0 mr-0 mb-1 ml-0", text: "Move under…" }));
     detailPanel.appendChild(
       el("p", {
-        className: "graph-detail-empty",
+        className: "graph-detail-empty text-base-content/48 text-[12px] m-0",
         text: `Click the version ${nodes.length > 1 ? "these were" : `${nodeName(nodes[0])} was`} made from. Esc cancels.`,
       })
     );
-    detailPanel.appendChild(el("div", { className: "graph-detail-actions" }, [button("Cancel", () => resetSelection())]));
+    detailPanel.appendChild(el("div", { className: "graph-detail-actions flex flex-wrap gap-1.5 mt-2" }, [button("Cancel", () => resetSelection())]));
   }
 
   // The second half of "Move under…" (and of Connect in song view):
@@ -970,15 +970,15 @@ export function createGraphEditor() {
     // Across songs: either take just these versions over, or merge the
     // songs they're in.
     detailPanel.innerHTML = "";
-    detailPanel.appendChild(el("p", { className: "graph-detail-title", text: label }));
+    detailPanel.appendChild(el("p", { className: "graph-detail-title text-[14px] mt-0 mr-0 mb-1 ml-0", text: label }));
     detailPanel.appendChild(
       el("p", {
-        className: "graph-detail-empty",
+        className: "graph-detail-empty text-base-content/48 text-[12px] m-0",
         text: "These belong to another song. Move only them, or merge their whole song into this one?",
       })
     );
     detailPanel.appendChild(
-      el("div", { className: "graph-detail-actions" }, [
+      el("div", { className: "graph-detail-actions flex flex-wrap gap-1.5 mt-2" }, [
         button("Move only these", () =>
           songEdit(label, { op: "move", entries, parent: parent.entry_id, transformation: transformation || null })
         ),
@@ -990,12 +990,12 @@ export function createGraphEditor() {
 
   function showBlocked(message, retry) {
     detailPanel.innerHTML = "";
-    detailPanel.appendChild(el("p", { className: "graph-detail-title", text: "Marked as different songs" }));
+    detailPanel.appendChild(el("p", { className: "graph-detail-title text-[14px] mt-0 mr-0 mb-1 ml-0", text: "Marked as different songs" }));
     detailPanel.appendChild(
-      el("p", { className: "graph-detail-empty", text: `${message}. Someone detached one from the other earlier.` })
+      el("p", { className: "graph-detail-empty text-base-content/48 text-[12px] m-0", text: `${message}. Someone detached one from the other earlier.` })
     );
     detailPanel.appendChild(
-      el("div", { className: "graph-detail-actions" }, [
+      el("div", { className: "graph-detail-actions flex flex-wrap gap-1.5 mt-2" }, [
         button("Attach anyway", retry, { title: "Lifts the block between the two songs" }),
         button("Cancel", () => resetSelection()),
       ])
@@ -2230,18 +2230,18 @@ export function createGraphEditor() {
     const nodeA = currentNodesById.get(String(a));
     const nodeB = currentNodesById.get(String(b));
     detailPanel.innerHTML = "";
-    detailPanel.appendChild(el("p", { className: "graph-detail-title", text: "New connection" }));
+    detailPanel.appendChild(el("p", { className: "graph-detail-title text-[14px] mt-0 mr-0 mb-1 ml-0", text: "New connection" }));
     if (viewMode === "song") {
       // First click: what it was made from; second: the version.
       let [from, to] = [nodeA, nodeB];
-      const line = el("p", { className: "graph-detail-type" });
+      const line = el("p", { className: "graph-detail-type font-sans text-[11px] text-base-content/68 mt-0 mr-0 mb-2 ml-0" });
       const sync = () => (line.textContent = `${nodeName(to)} was made from ${nodeName(from)}`);
       sync();
       detailPanel.appendChild(line);
       const kind = kindSelect("cover");
       detailPanel.appendChild(el("div", { className: "graph-detail-fields flex flex-wrap gap-1.5" }, [kind]));
       detailPanel.appendChild(
-        el("div", { className: "graph-detail-actions" }, [
+        el("div", { className: "graph-detail-actions flex flex-wrap gap-1.5 mt-2" }, [
           button("Save", () => chooseParent({ nodes: [to], transformation: kind.value }, from)),
           button("Swap", () => {
             [from, to] = [to, from];
@@ -2257,7 +2257,7 @@ export function createGraphEditor() {
       return;
     }
     detailPanel.appendChild(
-      el("p", { className: "graph-detail-type", text: `${nodeName(nodeA)} ↔ ${nodeName(nodeB)}` })
+      el("p", { className: "graph-detail-type font-sans text-[11px] text-base-content/68 mt-0 mr-0 mb-2 ml-0", text: `${nodeName(nodeA)} ↔ ${nodeName(nodeB)}` })
     );
     const connection = connectionControls(
       (side) => `${truncateLabel(nodeName(side === "a" ? nodeA : nodeB), 40)} (${catalogNo(side === "a" ? a : b)})`,
@@ -2288,7 +2288,7 @@ export function createGraphEditor() {
       }
     };
     detailPanel.appendChild(
-      el("div", { className: "graph-detail-actions" }, [button("Create", create), button("Cancel", () => resetSelection())])
+      el("div", { className: "graph-detail-actions flex flex-wrap gap-1.5 mt-2" }, [button("Create", create), button("Cancel", () => resetSelection())])
     );
   }
 
@@ -2298,7 +2298,7 @@ export function createGraphEditor() {
   // `derived_from` row (`TOGGLE_KINDS`) or a `RELATE_KINDS` row; nothing
   // for any other kind (provider `arrangement`, pipeline-only rows).
   function edgeDetailActions(d) {
-    const actions = el("div", { className: "graph-detail-actions" });
+    const actions = el("div", { className: "graph-detail-actions flex flex-wrap gap-1.5 mt-2" });
     const { entry_a: a, entry_b: b } = d;
     const names = `${nodeName(currentNodesById.get(String(a)))} and ${nodeName(currentNodesById.get(String(b)))}`;
     const rows = [{ a, b, kind: d.kind }];
@@ -2351,7 +2351,7 @@ export function createGraphEditor() {
     if (!OTHER_RELATE_KINDS.length) return null;
     const select = el(
       "select",
-      { className: "graph-detail-relate-select", "aria-label": "Other relation" },
+      { className: "graph-detail-relate-select [.graph-detail-edition_&:first-child]:basis-[100%] [.graph-detail-edition_&:first-child]:min-h-8 [.graph-detail-fields_&]:min-w-[180px] [.graph-detail-fields_&]:min-h-7 flex-1", "aria-label": "Other relation" },
       OTHER_RELATE_KINDS.map((kind) => el("option", { value: kind, text: friendlyType(kind) }))
     );
     return el("div", { className: "graph-detail-relate flex gap-1.5 mt-2.5 pt-2.5 border-t border-t-base-300 [.graph-detail-edition_&]:flex-wrap [.graph-detail-edition_&]:mt-1 [.graph-detail-edition_&]:pt-0 [.graph-detail-edition_&]:border-t-0" }, [
@@ -2382,7 +2382,7 @@ export function createGraphEditor() {
     const currentKind = known.includes(marker) ? marker : known.includes(d.kind) ? d.kind : "";
     const kind = el(
       "select",
-      { className: "graph-detail-relate-select", "aria-label": "Edition kind" },
+      { className: "graph-detail-relate-select [.graph-detail-edition_&:first-child]:basis-[100%] [.graph-detail-edition_&:first-child]:min-h-8 [.graph-detail-fields_&]:min-w-[180px] [.graph-detail-fields_&]:min-h-7 flex-1", "aria-label": "Edition kind" },
       TRANSFORMATIONS.map(([group, opts]) =>
         el(
           "optgroup",
@@ -2395,7 +2395,7 @@ export function createGraphEditor() {
     // the user has to say, rather than the editor guessing a direction.
     const sourceId = [d.entry_a, d.entry_b].includes(extra.source_entry) ? extra.source_entry : null;
     const nameOf = (id) => `${endpointLabel(currentNodesById.get(String(id)))} (${catalogNo(id)})`;
-    const original = el("select", { className: "graph-detail-relate-select", "aria-label": "Original" }, [
+    const original = el("select", { className: "graph-detail-relate-select [.graph-detail-edition_&:first-child]:basis-[100%] [.graph-detail-edition_&:first-child]:min-h-8 [.graph-detail-fields_&]:min-w-[180px] [.graph-detail-fields_&]:min-h-7 flex-1", "aria-label": "Original" }, [
       sourceId == null ? el("option", { value: "", text: "Which is the original?", selected: true, disabled: true }) : null,
       ...[d.entry_a, d.entry_b].map((id) =>
         el("option", { value: String(id), text: `${nameOf(id)} is the original`, selected: id === sourceId })
@@ -2417,7 +2417,7 @@ export function createGraphEditor() {
       });
     };
     return el("div", { className: "graph-detail-edition mt-2.5 pt-2.5 border-t border-t-base-300" }, [
-      el("p", { className: "graph-detail-empty", text: d.enabled ? "Edit as an edition:" : "Accept as an edition:" }),
+      el("p", { className: "graph-detail-empty text-base-content/48 text-[12px] m-0", text: d.enabled ? "Edit as an edition:" : "Accept as an edition:" }),
       el("div", { className: "graph-detail-relate flex gap-1.5 mt-2.5 pt-2.5 border-t border-t-base-300 [.graph-detail-edition_&]:flex-wrap [.graph-detail-edition_&]:mt-1 [.graph-detail-edition_&]:pt-0 [.graph-detail-edition_&]:border-t-0" }, [
         original,
         kind,
@@ -2438,31 +2438,31 @@ export function createGraphEditor() {
       const kindText = d.kindText || "version";
       detailPanel.appendChild(
         el("p", {
-          className: "graph-detail-title",
+          className: "graph-detail-title text-[14px] mt-0 mr-0 mb-1 ml-0",
           text: `${capitalize(kindText)} of ${nodeName(d.source)}`,
         })
       );
-      detailPanel.appendChild(el("p", { className: "graph-detail-type", text: `${nodeName(child)} · ${nodeMeta(child)}` }));
+      detailPanel.appendChild(el("p", { className: "graph-detail-type font-sans text-[11px] text-base-content/68 mt-0 mr-0 mb-2 ml-0", text: `${nodeName(child)} · ${nodeMeta(child)}` }));
       if (!editing) {
-        detailPanel.appendChild(el("p", { className: "graph-detail-empty", text: "Switch to Edit to change it." }));
+        detailPanel.appendChild(el("p", { className: "graph-detail-empty text-base-content/48 text-[12px] m-0", text: "Switch to Edit to change it." }));
         return;
       }
       detailPanel.appendChild(songActions([child]));
       return;
     }
     if (d.edgeType === "identity") {
-      detailPanel.appendChild(el("p", { className: "graph-detail-title", text: "Same recording" }));
+      detailPanel.appendChild(el("p", { className: "graph-detail-title text-[14px] mt-0 mr-0 mb-1 ml-0", text: "Same recording" }));
       detailPanel.appendChild(
-        el("p", { className: "graph-detail-type", text: `${nodeName(d.target)} is another upload of ${nodeName(d.source)}` })
+        el("p", { className: "graph-detail-type font-sans text-[11px] text-base-content/68 mt-0 mr-0 mb-2 ml-0", text: `${nodeName(d.target)} is another upload of ${nodeName(d.source)}` })
       );
       if (editing) {
         detailPanel.appendChild(
-          el("div", { className: "graph-detail-actions" }, [button("Separate this upload", () => separateUpload(d.target.entry_id))])
+          el("div", { className: "graph-detail-actions flex flex-wrap gap-1.5 mt-2" }, [button("Separate this upload", () => separateUpload(d.target.entry_id))])
         );
       }
       return;
     }
-    detailPanel.appendChild(el("p", { className: "graph-detail-title", text: edgeKindLabel(d) }));
+    detailPanel.appendChild(el("p", { className: "graph-detail-title text-[14px] mt-0 mr-0 mb-1 ml-0", text: edgeKindLabel(d) }));
     // `d.source` is the original for a directed edge (see `buildGraph`).
     const ends = d.directed
       ? `${endpointLabel(d.source)} (original) → ${endpointLabel(d.target)}`
@@ -2471,7 +2471,7 @@ export function createGraphEditor() {
     if (d.transformation) bits.push(friendlyType(d.kind));
     bits.push(d.origin, EDGE_STATE_LABEL[d.state]);
     if (typeof d.confidence === "number") bits.push(`${Math.round(d.confidence * 100)}% confidence`);
-    detailPanel.appendChild(el("p", { className: "graph-detail-type", text: bits.filter(Boolean).join(" · ") }));
+    detailPanel.appendChild(el("p", { className: "graph-detail-type font-sans text-[11px] text-base-content/68 mt-0 mr-0 mb-2 ml-0", text: bits.filter(Boolean).join(" · ") }));
     // `extra` (entry_relation.extra) carries the RELATE reason and the
     // script's metadata map. `reason` goes first; the direction and
     // transformation fields are already in the lines above.
@@ -2481,13 +2481,13 @@ export function createGraphEditor() {
       if (reason) lines.push(reason);
       for (const [k, v] of Object.entries(rest)) lines.push(`${friendlyType(k)}: ${v}`);
       for (const line of lines) {
-        detailPanel.appendChild(el("p", { className: "graph-detail-empty", text: line }));
+        detailPanel.appendChild(el("p", { className: "graph-detail-empty text-base-content/48 text-[12px] m-0", text: line }));
       }
     }
     if (!isEditableKind(d.kind)) {
       detailPanel.appendChild(
         el("p", {
-          className: "graph-detail-empty",
+          className: "graph-detail-empty text-base-content/48 text-[12px] m-0",
           text:
             d.origin === "provider"
               ? "Asserted by a provider (e.g. MusicBrainz) — not editable here."
@@ -2497,7 +2497,7 @@ export function createGraphEditor() {
     }
     if (!editing) {
       if (isEditableKind(d.kind)) {
-        detailPanel.appendChild(el("p", { className: "graph-detail-empty", text: "Switch to Edit to change it." }));
+        detailPanel.appendChild(el("p", { className: "graph-detail-empty text-base-content/48 text-[12px] m-0", text: "Switch to Edit to change it." }));
       }
       return;
     }
@@ -2653,7 +2653,7 @@ export function createGraphEditor() {
   // "Add to graph": search the library here and drag a result onto the
   // graph, or click it to drop it in beside the anchor.
   const addBtn = el("button", { className: "btn btn-sm", type: "button", text: "Add to graph…" });
-  const addPanel = el("div", { className: "graph-add relative z-30 my-2.5 mx-0 p-3 border border-base-300 rounded-box bg-base-200", hidden: true });
+  const addPanel = el("div", { className: "graph-add relative z-30 my-2.5 mx-0 p-3 border border-base-300 rounded-box bg-base-200 [&_input]:w-full", hidden: true });
   const addInput = el("input", { type: "search", placeholder: "Search the library to add an entry", "aria-label": "Search the library to add an entry", autocomplete: "off" });
   const addStatus = el("p", { className: "graph-add-status mt-2 mr-0.5 mb-0 ml-0.5 text-base-content/68", hidden: true });
   const addList = el("ul", { className: "menu results graph-add-results", role: "listbox" });
@@ -2733,7 +2733,7 @@ export function createGraphEditor() {
     updatePendingLine();
     d3.select(nodeLayer).selectAll(".node").attr("class", nodeClass);
     detailPanel.innerHTML = "";
-    detailPanel.appendChild(el("p", { className: "graph-detail-empty", text: "Click a version for its details." }));
+    detailPanel.appendChild(el("p", { className: "graph-detail-empty text-base-content/48 text-[12px] m-0", text: "Click a version for its details." }));
     errorEl.hidden = true;
   }
 

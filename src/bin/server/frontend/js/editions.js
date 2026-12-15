@@ -126,7 +126,7 @@ export function preferPill({ className, label, title, current, playability = nul
     );
   }
   const step = (delta) => setWeight(Math.max(0, Math.min(MAX_PREFER_WEIGHT, weight + delta)));
-  return el("span", { className: "prefer-edit inline-flex items-stretch border border-base-300 bg-base-100 font-sans text-[11px] [&.is-preferred]:border-primary" + (weight > 0 ? " is-preferred" : "") }, [
+  return el("span", { className: "prefer-edit inline-flex items-stretch border border-base-300 bg-base-100 font-sans text-[11px] [&.is-preferred]:border-primary [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-base-content/68 [&_button]:[font:inherit] [&_button]:py-1 [&_button]:px-2 [&_button]:cursor-pointer" + (weight > 0 ? " is-preferred" : "") }, [
     el(
       "button",
       {
@@ -200,7 +200,7 @@ export function fillEditionList(host, editionsList) {
       (a, b) =>
         (a.release_date || "￿").localeCompare(b.release_date || "￿") || a.entry_id - b.entry_id
     );
-    const rows = el("ul", { className: "edition-rows list-none m-0 p-0" });
+    const rows = el("ul", { className: "edition-rows list-none m-0 p-0 [&_li[hidden]]:hidden" });
     const collapse = eds.length > EDITION_GROUP_PREVIEW + 1;
     const hiddenRows = [];
     eds.forEach((ed, i) => {

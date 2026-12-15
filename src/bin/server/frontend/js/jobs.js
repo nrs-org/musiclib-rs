@@ -102,7 +102,7 @@ export const Jobs = (() => {
       el("summary", { text: label }),
       el(
         "ul",
-        { className: "ingest-job-failures-list list-none mt-1 mr-0 mb-0 ml-0 p-0 max-h-[160px] overflow-y-auto leading-[1.5] text-base-content/68" },
+        { className: "ingest-job-failures-list list-none mt-1 mr-0 mb-0 ml-0 p-0 max-h-[160px] overflow-y-auto leading-[1.5] text-base-content/68 [&_li]:[overflow-wrap:anywhere] [&_li]:whitespace-pre-wrap [&_li]:border-t [&_li]:border-t-base-300 [&_li]:py-0.5 [&_li]:px-0 [&_li:first-child]:border-t-0" },
         failures.map((line) => el("li", { text: line }))
       ),
     ]);
@@ -138,7 +138,7 @@ export const Jobs = (() => {
     const recent = Array.isArray(detail.recent) && detail.recent.length
       ? el(
           "ul",
-          { className: "ingest-job-log list-none mt-0 mr-0 mb-1 ml-0 p-0 max-h-24 overflow-y-auto font-sans text-[10.5px] leading-[1.5] text-base-content/48" },
+          { className: "ingest-job-log list-none mt-0 mr-0 mb-1 ml-0 p-0 max-h-24 overflow-y-auto font-sans text-[10.5px] leading-[1.5] text-base-content/48 [&_li]:[overflow-wrap:anywhere] [&_li]:whitespace-pre-wrap [&_li:last-child]:text-base-content/68" },
           detail.recent.slice(-6).map((line) => el("li", { text: line }))
         )
       : null;
@@ -146,7 +146,7 @@ export const Jobs = (() => {
     const domains = Array.isArray(detail.http) && detail.http.length
       ? el(
           "ul",
-          { className: "ingest-job-domains list-none m-0 p-0 flex flex-wrap gap-y-1 gap-x-2.5 font-sans text-[10.5px]" },
+          { className: "ingest-job-domains list-none m-0 p-0 flex flex-wrap gap-y-1 gap-x-2.5 font-sans text-[10.5px] [&_li]:flex [&_li]:gap-[5px] [&_li]:text-base-content/48" },
           detail.http.slice(0, 6).map((d) =>
             el("li", { className: d.in_flight ? "active" : "" }, [
               el("span", { className: "ingest-job-domain-host [overflow-wrap:anywhere]", text: d.host }),
@@ -189,7 +189,7 @@ export const Jobs = (() => {
             el("summary", { text: `${failed.length} root${failed.length === 1 ? "" : "s"} failed` }),
             el(
               "ul",
-              { className: "ingest-job-failures-list list-none mt-1 mr-0 mb-0 ml-0 p-0 max-h-[160px] overflow-y-auto leading-[1.5] text-base-content/68" },
+              { className: "ingest-job-failures-list list-none mt-1 mr-0 mb-0 ml-0 p-0 max-h-[160px] overflow-y-auto leading-[1.5] text-base-content/68 [&_li]:[overflow-wrap:anywhere] [&_li]:whitespace-pre-wrap [&_li]:border-t [&_li]:border-t-base-300 [&_li]:py-0.5 [&_li]:px-0 [&_li:first-child]:border-t-0" },
               failed.map((r) => el("li", { text: `${r.url}: ${r.error}` }))
             ),
           ])
@@ -556,12 +556,12 @@ export const Jobs = (() => {
             ? "Imports, library updates and source attaches, started from any tab, by NRS or by the scheduler. Updated live."
             : "Connecting to the server…",
         }),
-        el("p", { className: "manifest-label", text: live.length ? `Running · ${live.length}` : "Nothing running" }),
+        el("p", { className: "manifest-label [.roots-head_&]:flex-1 font-sans text-[13px] text-base-content mt-4.5 mr-0 mb-1.5 ml-0 pt-2.5 border-t border-t-base-300 font-semibold", text: live.length ? `Running · ${live.length}` : "Nothing running" }),
         live.length ? el("ul", { className: "ingest-jobs list-none mt-2.5 mr-0 mb-0 ml-0 p-0 [.job-history-item_&]:mt-1.5" }, live.map((v) => renderCard(v))) : null,
-        el("p", { className: "manifest-label", text: "Scheduled" }),
-        el("p", { className: "preview-note", text: "No scheduled jobs yet." }),
+        el("p", { className: "manifest-label [.roots-head_&]:flex-1 font-sans text-[13px] text-base-content mt-4.5 mr-0 mb-1.5 ml-0 pt-2.5 border-t border-t-base-300 font-semibold", text: "Scheduled" }),
+        el("p", { className: "preview-note text-[13.5px] text-base-content/68 my-1 mx-0 leading-[1.5]", text: "No scheduled jobs yet." }),
         el("p", {
-          className: "manifest-label",
+          className: "manifest-label [.roots-head_&]:flex-1 font-sans text-[13px] text-base-content mt-4.5 mr-0 mb-1.5 ml-0 pt-2.5 border-t border-t-base-300 font-semibold",
           text: historyLoaded && !finished.length ? (historyQuery ? `No jobs match "${historyQuery}"` : "No finished jobs yet") : "History",
         }),
         el("input", {
@@ -573,7 +573,7 @@ export const Jobs = (() => {
           value: historyQuery,
           oninput: (e) => searchHistory(e.target.value),
         }),
-        historyError ? el("p", { className: "rail-foot-error", text: historyError }) : null,
+        historyError ? el("p", { className: "rail-foot-error mt-2 mr-0 mb-0 ml-0 text-error text-[12px]", text: historyError }) : null,
         finished.length ? el("ul", { className: "job-history list-none mt-0 mr-0 mb-3 ml-0 p-0" }, finished.map(renderHistoryRow)) : null,
         historyLoaded && moreHistory
           ? el("button", {

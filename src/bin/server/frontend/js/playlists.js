@@ -231,7 +231,7 @@ export const Playlists = (() => {
     if (!quiet) viewEl.replaceChildren(page);
     const mounted = () => viewEl.firstChild === (quiet ? prev : page);
     const finish = () => { if (quiet && mounted()) viewEl.replaceChildren(page); };
-    page.appendChild(el("h1", { className: "page-title", text: "Playlists" }));
+    page.appendChild(el("h1", { className: "page-title font-(family-name:--font-display) text-[clamp(26px,_4vw,_36px)] font-bold tracking-[-.03em] leading-[1.05] m-0 max-[760px]:text-[28px] mt-0 [.settings-view>&]:col-span-full [.page>&]:mb-4.5 [.page_.playlists-index>&]:mb-4.5 [.servers-card_&]:mb-2", text: "Playlists" }));
 
     const input = el("input", {
       type: "text",

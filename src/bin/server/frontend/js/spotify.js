@@ -454,7 +454,7 @@ export const Spotify = (() => {
     }
     panelEl.appendChild(el("div", { className: "rail-foot-row flex gap-1.5" }, [input, ...buttons]));
     panelEl.appendChild(
-      el("div", { className: "redirect-box mt-2 flex items-center gap-1.5 border border-base-300 bg-base-200 pt-[5px] pr-1.5 pb-[5px] pl-2" }, [
+      el("div", { className: "redirect-box mt-2 flex items-center gap-1.5 border border-base-300 bg-base-200 pt-[5px] pr-1.5 pb-[5px] pl-2 [&_code]:flex-1 [&_code]:min-w-0 [&_code]:overflow-hidden [&_code]:text-ellipsis [&_code]:whitespace-nowrap [&_code]:font-sans [&_code]:text-[11px]" }, [
         el("code", { text: REDIRECT_URI }),
         el("button", {
           className: "btn btn-sm",
@@ -510,7 +510,7 @@ export const Spotify = (() => {
     }
 
     if (lastError) {
-      panelEl.appendChild(el("p", { className: "rail-foot-error", text: lastError }));
+      panelEl.appendChild(el("p", { className: "rail-foot-error mt-2 mr-0 mb-0 ml-0 text-error text-[12px]", text: lastError }));
     }
   }
 
