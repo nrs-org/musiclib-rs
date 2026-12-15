@@ -3173,47 +3173,9 @@
     bottom: calc(var(--player-bar-h) + 8px);
     width: min(280px, calc(100vw - 32px));
     z-index: 80;
-    border: 1px solid var(--rail);
-    background: var(--paper);
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25);
-    padding: 6px 0;
   }
 
   .player-devices[hidden] { display: none; }
-
-  .player-devices-label {
-    margin: 4px 12px 6px;
-    font-family: var(--mono);
-    font-size: 10px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink-soft);
-  }
-
-  .player-devices button {
-    display: flex;
-    width: 100%;
-    gap: 8px;
-    align-items: baseline;
-    border: none;
-    background: transparent;
-    padding: 6px 12px;
-    text-align: left;
-    font-size: 13px;
-    color: var(--ink);
-    cursor: pointer;
-  }
-
-  @media (hover: hover) {
-    .player-devices button:hover { background: var(--paper-deeper); }}
-
-  .player-devices button[aria-checked="true"] { color: var(--brass-ink); font-weight: 500; }
-
-  .player-devices-note {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink-soft);
-  }
 
   /* ---------- dock "up next" queue list ---------- */.player-dock-queue {
     max-height: 240px;
@@ -3729,9 +3691,6 @@
     display: flex;
     flex-direction: column;
     z-index: 60;
-    border: 1px solid var(--rail);
-    background: var(--paper);
-    box-shadow: 0 20px 44px rgba(0, 0, 0, 0.25);
   }
 
   .np-drawer[hidden] { display: none; }

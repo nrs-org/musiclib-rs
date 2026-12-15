@@ -2056,16 +2056,17 @@ export const Player = (() => {
     devicesBtn.classList.toggle("is-remote", !!snap?.active_device && !isActive());
     if (devicesEl.hidden || !snap) return;
     devicesEl.innerHTML = "";
-    devicesEl.appendChild(el("p", { className: "player-devices-label", text: "Play on" }));
+    devicesEl.appendChild(el("li", { className: "menu-title", text: "Play on" }));
     for (const d of snap.devices) {
       const self = d.id === Remote.deviceId;
       const active = d.id === snap.active_device;
       devicesEl.appendChild(
-        el(
+        el("li", {}, [el(
           "button",
           {
             type: "button",
             role: "menuitemradio",
+            className: active ? "menu-active" : "",
             "aria-checked": String(active),
             onclick: () => {
               closeDevices();
@@ -2074,9 +2075,9 @@ export const Player = (() => {
           },
           [
             el("span", { text: deviceLabel(d.id) }),
-            self ? el("span", { className: "player-devices-note", text: "this tab" }) : null,
+            self ? el("span", { className: "badge badge-ghost badge-xs", text: "this tab" }) : null,
           ].filter(Boolean)
-        )
+        )])
       );
     }
   }
