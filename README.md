@@ -58,3 +58,10 @@ they aren't a user manual.
 See the [developer guide](docs/DEV.md) for building, testing and the
 workflow. `CLAUDE.md` describes the architecture for coding agents and is a
 useful overview for people too.
+
+## License
+
+musiclib-rs is licensed under the [GNU Affero General Public License,
+version 3 or later](LICENSE) (`AGPL-3.0-or-later`).
+
+Third-party assets and dependencies retain their own licenses.

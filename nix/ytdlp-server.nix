@@ -12,11 +12,13 @@ runCommand "ytdlp-server-${musiclib.version}"
   {
     nativeBuildInputs = [ makeWrapper ];
     meta = {
+      license = lib.licenses.agpl3Plus;
       description = "yt-dlp metadata helper for musiclib";
       mainProgram = "ytdlp-server";
     };
   }
   ''
+    install -Dm644 ${../LICENSE} $out/share/doc/ytdlp-server/LICENSE
     makeWrapper ${musiclib}/bin/musiclib-ytdlp_server $out/bin/ytdlp-server \
       --set-default YTDLP_PATH ${lib.getExe yt-dlp}
   ''

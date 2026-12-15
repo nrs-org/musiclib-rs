@@ -46,6 +46,7 @@ craneLib.buildPackage (
     # Binary names such as `server` and `import` are generic on a shared PATH.
     # update_fixtures records test fixtures and is only useful in a checkout.
     postInstall = ''
+      install -Dm644 ${../LICENSE} $out/share/doc/musiclib/LICENSE
       rm $out/bin/update_fixtures
       for bin in $out/bin/*; do
         mv "$bin" "$out/bin/musiclib-$(basename "$bin")"
@@ -53,6 +54,7 @@ craneLib.buildPackage (
     '';
 
     meta = {
+      license = lib.licenses.agpl3Plus;
       description = "Music library and NRS music store";
       mainProgram = "musiclib-server";
     };
