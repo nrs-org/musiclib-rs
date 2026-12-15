@@ -10,6 +10,7 @@ import { svgIcon } from "./icons.js";
 import { setMode } from "./modes.js";
 import { Player } from "./player.js";
 import { playbackCommand, queueItem } from "./queue.js";
+import { afterDelay, skeletonPage } from "./skeleton.js";
 import { el } from "./util.js";
 
 // ---------- playlists: named track lists kept in the library ----------
@@ -331,9 +332,14 @@ export const Playlists = (() => {
     setPath(`/playlists/${id}`, push);
     setMode("playlists");
     let pl;
+    const cancelSkeleton = afterDelay(() => {
+      if (shownId === id) viewEl.replaceChildren(skeletonPage(5));
+    });
     try {
       pl = await api(`/api/playlists/${id}`);
+      cancelSkeleton();
     } catch (err) {
+      cancelSkeleton();
       if (shownId !== id) return;
       const gone = err.message === "no such resource";
       viewEl.replaceChildren(

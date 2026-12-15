@@ -173,15 +173,14 @@ if (moreBtn) {
     <form method="dialog" class="modal-backdrop"><button aria-label="Close">close</button></form>`;
   document.body.append(sheet);
 
-  const icons = (/** @type {HTMLElement} */ tile) => {
-    const src = proxy(tile.dataset.p ?? "");
-    const svg = src?.querySelector("svg");
-    if (svg) tile.prepend(svg.cloneNode(true));
-  };
   const sync = () => {
     for (const tile of /** @type {NodeListOf<HTMLElement>} */ (sheet.querySelectorAll("[data-p]"))) {
       const src = proxy(tile.dataset.p ?? "");
-      if (!tile.querySelector("svg")) icons(tile);
+      // The bar button's icon changes (repeat becomes repeat-one): copy it every time.
+      const svg = src?.querySelector("svg");
+      tile.querySelector("svg")?.remove();
+      if (svg) tile.prepend(svg.cloneNode(true));
+      tile.toggleAttribute("data-pending", !!src?.hasAttribute("data-pending"));
       tile.setAttribute("aria-pressed", src?.getAttribute("aria-pressed") ?? "false");
       const label = src?.getAttribute("aria-label");
       if (label && tile.dataset.p === "player-bar-repeat") tile.querySelector("span").textContent = label;
@@ -191,6 +190,14 @@ if (moreBtn) {
       if (src) { input.value = src.value; input.style.setProperty("--fill", `${input.value}%`); input.disabled = src.disabled; }
     }
   };
+  // The sheet mirrors the bar's buttons, and the server's answer reaches
+  // them after the tap (a round trip on a slow link): follow them as they
+  // change instead of copying them once.
+  const mirror = new MutationObserver(() => { if (sheet.open) sync(); });
+  for (const tile of /** @type {NodeListOf<HTMLElement>} */ (sheet.querySelectorAll("[data-p]"))) {
+    const src = proxy(tile.dataset.p ?? "");
+    if (src) mirror.observe(src, { attributes: true, childList: true, subtree: true });
+  }
   const setOpen = (open) => {
     if (open === sheet.open) return;
     if (open) { sync(); buzz(6); sheet.showModal(); } else sheet.close();
@@ -204,7 +211,7 @@ if (moreBtn) {
     buzz();
     if (tile.hasAttribute("data-close")) setOpen(false);
     proxy(tile.dataset.p ?? "")?.click();
-    if (!tile.hasAttribute("data-close")) setTimeout(sync, 50);
+    if (!tile.hasAttribute("data-close")) sync();
   });
   sheet.addEventListener("input", (e) => {
     const input = /** @type {HTMLInputElement} */ (e.target);

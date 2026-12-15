@@ -2234,18 +2234,24 @@ export const Player = (() => {
       return;
     }
     if (!snap?.current) return;
-    Remote.command({ type: snap.active_device ? "toggle" : "play" }).catch(() => {});
+    Remote.command({ type: snap.active_device ? "toggle" : "play" }, { el: playPauseBtn }).catch(() => {});
   }
 
   function isPlayingEntry(entryId) {
     return snap?.current?.entry_id === entryId;
   }
 
-  prevBtn.addEventListener("click", () => Remote.command({ type: "prev" }).catch(() => {}));
-  nextBtn.addEventListener("click", () => Remote.command({ type: "next" }).catch(() => {}));
+  prevBtn.addEventListener("click", () => Remote.command({ type: "prev" }, { el: prevBtn }).catch(() => {}));
+  nextBtn.addEventListener("click", () => Remote.command({ type: "next" }, { el: nextBtn }).catch(() => {}));
   playPauseBtn.addEventListener("click", togglePlay);
-  shuffleBtn.addEventListener("click", () => Remote.command({ type: "toggle_shuffle" }).catch(() => {}));
-  repeatBtn.addEventListener("click", () => Remote.command({ type: "cycle_repeat" }).catch(() => {}));
+  // The guesses mirror the server (playback.rs: toggle_shuffle, cycle_repeat).
+  const NEXT_REPEAT = { off: "all", all: "one", one: "off" };
+  shuffleBtn.addEventListener("click", () =>
+    Remote.command({ type: "toggle_shuffle" }, { el: shuffleBtn, predict: (s) => ({ ...s, shuffled: !s.shuffled }) }).catch(() => {})
+  );
+  repeatBtn.addEventListener("click", () =>
+    Remote.command({ type: "cycle_repeat" }, { el: repeatBtn, predict: (s) => ({ ...s, repeat: NEXT_REPEAT[s.repeat] ?? "off" }) }).catch(() => {})
+  );
 
   // ---- Media Session: the OS media controls of this device (a phone's
   // lock screen and notification, headset keys) ----

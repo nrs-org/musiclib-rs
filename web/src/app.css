@@ -155,3 +155,36 @@
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }}
+
+/* ---- a slow server: show that a tap or a request is in flight ---- */
+
+/* A thin bar across the top while any request has been waiting a moment. */
+html[data-busy]::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 2px;
+  z-index: 9999;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--color-primary), transparent) no-repeat;
+  background-size: 40% 100%;
+  animation: net-bar 1.1s linear infinite;
+}
+@keyframes net-bar {
+  from { background-position: -40% 0; }
+  to { background-position: 140% 0; }
+}
+
+/* A control whose command has not been answered yet. */
+button[data-pending] {
+  cursor: progress;
+  animation: net-pulse 0.9s ease-in-out infinite;
+}
+@keyframes net-pulse {
+  50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-busy]::before { animation: none; background-size: 100% 100%; opacity: 0.6; }
+  button[data-pending] { animation: none; opacity: 0.6; }
+}

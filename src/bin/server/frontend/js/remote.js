@@ -14,6 +14,9 @@ import { Native } from "./native-bridge.js";
 // other one is a remote control showing the same state. Controls are
 // commands to the server (`command`), and the active device reports what
 // its embed really did (`report`).
+/** How long a tapped control shows as pending before giving up on a snapshot. */
+const PENDING_MS = 6000;
+
 export const Remote = (() => {
   const DEVICE_KEY = "playback_device_id";
   // Taken out of sessionStorage on load and put back on `pagehide`: a
@@ -67,6 +70,20 @@ export const Remote = (() => {
 
   const listeners = [];
   let snapshot = null;
+  // The last snapshot the server really sent. `snapshot` may run ahead of it
+  // by a guess (see `command`): on a slow link a tap should show its effect
+  // now, not a round trip later.
+  let confirmed = null;
+  const pendingEls = new Set();
+  let pendingTimer = 0;
+  const emit = (snap) => {
+    for (const fn of listeners) fn(snap);
+  };
+  const clearPending = () => {
+    for (const e of pendingEls) e.removeAttribute("data-pending");
+    pendingEls.clear();
+    clearTimeout(pendingTimer);
+  };
 
   function connect() {
     // encodeURIComponent, not URLSearchParams: the latter writes spaces
@@ -83,15 +100,44 @@ export const Remote = (() => {
           } catch {
             return;
           }
-          snapshot = snap;
-          for (const fn of listeners) fn(snap);
+          confirmed = snapshot = snap;
+          clearPending();
+          emit(snap);
         },
       }
     );
   }
 
-  function command(cmd) {
-    return postJson("/api/playback/command", { device_id: deviceId, ...cmd });
+  /**
+   * Sends a command. `opts.el` is marked `data-pending` until the server's
+   * next snapshot (or `PENDING_MS`) so the tap visibly registered;
+   * `opts.predict(snapshot)` returns the snapshot the command should
+   * produce, shown at once and replaced by the server's own when it
+   * arrives (or put back if the command fails or nothing comes).
+   */
+  function command(cmd, opts = {}) {
+    const { el, predict } = opts;
+    if (el) {
+      el.setAttribute("data-pending", "");
+      pendingEls.add(el);
+    }
+    if (predict && snapshot) {
+      snapshot = predict({ ...snapshot });
+      emit(snapshot);
+    }
+    clearTimeout(pendingTimer);
+    const revert = () => {
+      clearPending();
+      if (confirmed && snapshot !== confirmed) {
+        snapshot = confirmed;
+        emit(snapshot);
+      }
+    };
+    pendingTimer = window.setTimeout(revert, PENDING_MS);
+    return postJson("/api/playback/command", { device_id: deviceId, ...cmd }).catch((err) => {
+      revert();
+      throw err;
+    });
   }
 
   function report(fields) {

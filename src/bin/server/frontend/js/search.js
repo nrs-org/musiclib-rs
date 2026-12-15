@@ -7,6 +7,7 @@ import { resultsEl, searchEl } from "./dom.js";
 import { editionKind } from "./editions.js";
 import { viewEntry } from "./entry-view.js";
 import { Player } from "./player.js";
+import { afterDelay, skeletonRows } from "./skeleton.js";
 import { el } from "./util.js";
 
 // A link/unlink edit can change which entries a live query matches (a
@@ -26,15 +27,21 @@ export async function runSearch() {
     return;
   }
   setStatus("Searching…");
+  const cancelSkeleton = afterDelay(() => {
+    if (token === S.searchToken) resultsEl.replaceChildren(skeletonRows());
+  });
   let data;
   try {
     data = await api(`/api/library/search?q=${encodeURIComponent(q)}`);
+    cancelSkeleton();
   } catch (err) {
+    cancelSkeleton();
     if (token !== S.searchToken) return;
     setStatus(`Couldn't search: ${err.message}`);
     return;
   }
   if (token !== S.searchToken) return;
+  resultsEl.replaceChildren();
 
   if (!data.results.length) {
     setStatus(`No matches for "${q}".`);

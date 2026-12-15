@@ -9,6 +9,7 @@ import { buildFindCta, buildPlayCta, loadCredits, nameEditor, releasedText } fro
 import { entryImportActions, fillSources } from "./entry-sources.js";
 import { viewGraph } from "./graph.js";
 import { svgIcon } from "./icons.js";
+import { afterDelay, skeletonPage } from "./skeleton.js";
 import { setMode } from "./modes.js";
 import { loadNrsDuplicates } from "./nrs-duplicates.js";
 import { Player } from "./player.js";
@@ -31,13 +32,30 @@ export async function viewEntry(entryId, opts = {}) {
     btn.setAttribute("aria-selected", "false");
   }
 
+  // A slow server: show a placeholder instead of the old page frozen in place.
+  const cancelSkeleton = afterDelay(() => {
+    if (S.activeId !== entryId) return;
+    S.cardEls = null;
+    mainEl.replaceChildren(skeletonPage());
+  });
   let entry;
   try {
     entry = await api(`/api/entries/${entryId}`);
   } catch (err) {
+    cancelSkeleton();
     renderError(err.message);
     return;
   }
+  cancelSkeleton();
+  // What the page needs besides the entry is independent of each other:
+  // ask for it all now rather than one answer after another (each costs a
+  // full round trip on a distant server).
+  const playableReq =
+    entry.entry_type === "artist" ? null : api(`/api/entries/${entryId}/playable-sources`).catch(() => ({ sources: [] }));
+  const tracksReq =
+    entry.entry_type === "release" || entry.entry_type === "release_group"
+      ? api(`/api/releases/${entryId}/tracks`).catch(() => ({ tracks: [] }))
+      : null;
 
   S.detailsId = entryId;
   const url = `/entry/${entryId}`;
@@ -153,7 +171,7 @@ export async function viewEntry(entryId, opts = {}) {
         }
       });
   } else {
-    const playable = await api(`/api/entries/${entryId}/playable-sources`).catch(() => ({ sources: [] }));
+    const playable = await playableReq;
     if (playable.sources.length) {
       const cta = buildPlayCta(entryId, entry.title, playable.sources);
       if (entry.entry_type === "track") {
@@ -191,7 +209,7 @@ export async function viewEntry(entryId, opts = {}) {
   }
 
   if (entry.entry_type === "release" || entry.entry_type === "release_group") {
-    const tracks = await api(`/api/releases/${entryId}/tracks`).catch(() => ({ tracks: [] }));
+    const tracks = await tracksReq;
     if (tracks.tracks.length) {
       // Only playable tracks enter the queue — the rest are still shown
       // (so the tracklist reads as the complete release) but their play
