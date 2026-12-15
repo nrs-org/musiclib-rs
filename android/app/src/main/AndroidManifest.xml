@@ -11,7 +11,9 @@
     </queries>
 
     <application
-        android:label="Musiclib"
+        android:label="musiclib"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true"
