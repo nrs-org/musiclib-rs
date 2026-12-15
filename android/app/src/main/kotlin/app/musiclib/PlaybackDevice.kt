@@ -57,6 +57,7 @@ class PlaybackDevice(
     private var spPolls = 0
     private var spSeenPlaying = false
     private var spNulls = 0
+    private var spAtEnd = 0
     private var spVolume = -1
     private var spTitle = ""
     private var spArtist = ""
@@ -403,6 +404,7 @@ class PlaybackDevice(
         spPolls = 0
         spSeenPlaying = false
         spNulls = 0
+        spAtEnd = 0
         spVolume = -1
         spTitle = title
         spArtist = artist
@@ -454,7 +456,11 @@ class PlaybackDevice(
         // Finished: it played through and stopped back at 0, or went on by
         // itself to something else (its autoplay). Not needing the duration.
         val played = spSeenPlaying && spLastPos >= 3000
-        val finished = spPlaying && played && ((ours && !st.playing && st.positionMs < 1500) || (!ours && st.trackId != null))
+        // Spotify can also just sit at the very end of the track, still "playing".
+        val atEnd = ours && st.durationMs > 0 && st.positionMs >= st.durationMs - 1500
+        spAtEnd = if (atEnd) spAtEnd + 1 else 0
+        val finished = spPlaying && played &&
+            ((ours && !st.playing && st.positionMs < 1500) || (!ours && st.trackId != null) || spAtEnd >= 2)
         if (finished) {
             if (!ours) spotifyIo.execute { runCatching { sp.pause() } }
             endSpotifyTrack()
