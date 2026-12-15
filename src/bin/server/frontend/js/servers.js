@@ -15,7 +15,7 @@ function renderNote() {
     const first = Backend.servers[0];
     note.replaceChildren(
       document.createTextNode(`${first.name} is reachable again. `),
-      el("button", { type: "button", className: "btn btn-sm btn-outline", text: `Switch to ${first.name}`, onclick: () => Backend.use(first.url) })
+      el("button", { type: "button", className: "btn btn-sm", text: `Switch to ${first.name}`, onclick: () => Backend.use(first.url) })
     );
     note.hidden = false;
   } else if (checked && !anyUp) {
@@ -37,10 +37,10 @@ function form(onSaved) {
         el("div", { className: "servers-row" }, [
           el("input", { type: "text", className: "servers-input servers-name", placeholder: "Name", value: row.name, "aria-label": "Server name", oninput: (e) => (row.name = e.target.value) }),
           el("input", { type: "url", className: "servers-input servers-url", placeholder: "https://pc.example.ts.net", value: row.url, "aria-label": "Server address", autocomplete: "off", spellcheck: "false", oninput: (e) => (row.url = e.target.value) }),
-          el("button", { type: "button", className: "btn btn-sm btn-outline servers-remove", text: "Remove", onclick: () => { rows.splice(i, 1); draw(); } }),
+          el("button", { type: "button", className: "btn btn-sm servers-remove", text: "Remove", onclick: () => { rows.splice(i, 1); draw(); } }),
         ])
       ),
-      el("button", { type: "button", className: "btn btn-sm btn-outline", text: "Add a server", onclick: () => { rows.push({ name: "", url: "" }); draw(); } })
+      el("button", { type: "button", className: "btn btn-sm", text: "Add a server", onclick: () => { rows.push({ name: "", url: "" }); draw(); } })
     );
   };
   draw();
@@ -66,7 +66,7 @@ export function serversSection() {
             document.createTextNode(`${ok === undefined ? "…" : ok ? "●" : "○"} ${b.name}${here ? " (in use)" : ""}`),
             why ? el("small", { className: "servers-why", text: ` — ${why}` }) : null,
           ].filter(Boolean)),
-          here ? null : el("button", { type: "button", className: "btn btn-sm btn-outline", text: "Use", onclick: () => Backend.use(b.url) }),
+          here ? null : el("button", { type: "button", className: "btn btn-sm", text: "Use", onclick: () => Backend.use(b.url) }),
         ].filter(Boolean));
       })
     );

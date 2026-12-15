@@ -577,7 +577,7 @@ export const Jobs = (() => {
         finished.length ? el("ul", { className: "job-history" }, finished.map(renderHistoryRow)) : null,
         historyLoaded && moreHistory
           ? el("button", {
-              className: "btn btn-sm btn-outline",
+              className: "btn btn-sm",
               type: "button",
               text: loadingHistory ? "Loading…" : "Load older",
               disabled: loadingHistory,

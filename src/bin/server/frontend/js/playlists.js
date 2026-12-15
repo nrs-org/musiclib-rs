@@ -137,7 +137,7 @@ export const Playlists = (() => {
     const status = el("p", { className: "playlist-picker-note", role: "status" });
     const form = el("form", { className: "playlist-picker-new" }, [
       input,
-      el("button", { type: "submit", className: "btn btn-sm btn-outline", text: "Create" }),
+      el("button", { type: "submit", className: "btn btn-sm", text: "Create" }),
     ]);
     const menu = el("div", { className: "playlist-picker", role: "dialog", "aria-label": "Add to playlist" }, [
       el("p", {
@@ -244,7 +244,7 @@ export const Playlists = (() => {
     const status = el("span", { className: "rename-status", role: "status" });
     const form = el("form", { className: "playlist-new" }, [
       input,
-      el("button", { type: "submit", className: "btn btn-sm btn-outline", text: "Create playlist" }),
+      el("button", { type: "submit", className: "btn btn-sm", text: "Create playlist" }),
       status,
     ]);
     form.onsubmit = async (e) => {
@@ -412,10 +412,10 @@ export const Playlists = (() => {
     shuffleIcon.innerHTML = svgIcon("shuffle", 12);
     const shuffleBtn = el(
       "button",
-      { className: "btn btn-sm btn-outline queue-cta", type: "button", onclick: () => play(pl, { shuffle: true }) },
+      { className: "btn btn-sm queue-cta", type: "button", onclick: () => play(pl, { shuffle: true }) },
       [shuffleIcon, el("span", { text: "Shuffle" })]
     );
-    const deleteBtn = el("button", { className: "btn btn-sm btn-outline playlist-delete", type: "button", text: "Delete" });
+    const deleteBtn = el("button", { className: "btn btn-sm playlist-delete", type: "button", text: "Delete" });
     let armed = null;
     deleteBtn.onclick = async () => {
       if (!armed) {

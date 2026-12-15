@@ -158,7 +158,7 @@ export async function viewEntry(entryId, opts = {}) {
       const cta = buildPlayCta(entryId, entry.title, playable.sources);
       if (entry.entry_type === "track") {
         cta.querySelector(".queue-cta").after(
-          Playlists.addButton("btn btn-sm btn-outline queue-cta", "Add to playlist", () => [entryId], "Playlist")
+          Playlists.addButton("btn btn-sm queue-cta", "Add to playlist", () => [entryId], "Playlist")
         );
       }
       actionsEl.appendChild(cta);
@@ -178,7 +178,7 @@ export async function viewEntry(entryId, opts = {}) {
   // (see `viewGraph`) rather than embedded here — just a way in.
   detail.appendChild(
     el("button", {
-      className: "btn btn-sm btn-outline relations-link",
+      className: "btn btn-sm relations-link",
       type: "button",
       text: "View relations →",
       onclick: () => viewGraph(entryId),

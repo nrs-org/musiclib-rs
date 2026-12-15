@@ -69,7 +69,7 @@ export function fillEditions(host, editionsList, onPick = (ed) => viewEntry(ed.e
       const note = PLAYABILITY_NOTE[playability];
       host.appendChild(
         preferPill({
-          className: "btn btn-sm btn-outline edition-btn",
+          className: "btn btn-sm edition-btn",
           label,
           title: [ed.title, note].filter(Boolean).join(" — ") || null,
           current: !!ed.is_current,
@@ -84,7 +84,7 @@ export function fillEditions(host, editionsList, onPick = (ed) => viewEntry(ed.e
     }
     host.appendChild(
       el("button", {
-        className: "btn btn-sm btn-outline edition-btn",
+        className: "btn btn-sm edition-btn",
         type: "button",
         "aria-current": String(!!ed.is_current),
         disabled: ed.is_current,
@@ -160,7 +160,7 @@ export function preferPill({ className, label, title, current, playability = nul
 
 export function preferToggle(editing, toggle) {
   return el("button", {
-    className: "btn btn-xs btn-outline prefer-toggle",
+    className: "btn btn-xs prefer-toggle",
     type: "button",
     "aria-pressed": String(editing),
     text: editing ? "Done" : "★ Prefer",

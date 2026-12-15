@@ -511,7 +511,7 @@ export const ShuffleMix = (() => {
     refs.likely = el("ol", { className: "mix-list" });
     refs.preview = el("ol", { className: "mix-list", hidden: true });
     refs.playPreview = el("button", {
-      className: "btn btn-sm btn-outline",
+      className: "btn btn-sm",
       type: "button",
       text: "Play this batch",
       disabled: true,
@@ -607,7 +607,7 @@ export const ShuffleMix = (() => {
           el("span", { className: "mix-label", text: "Play log" }),
           el("span", {}, [refs.held]),
           el("button", {
-            className: "btn btn-sm btn-outline",
+            className: "btn btn-sm",
             type: "button",
             text: "Clear",
             title: "Reset the cooldown. The play log itself is kept.",
@@ -638,7 +638,7 @@ export const ShuffleMix = (() => {
       group("Try it", [
         el("div", { className: "mix-actions" }, [
           el("button", {
-            className: "btn btn-sm btn-outline",
+            className: "btn btn-sm",
             type: "button",
             text: "Preview a batch",
             onclick: async () => {
@@ -674,7 +674,7 @@ export const ShuffleMix = (() => {
     box.innerHTML = "";
     box.classList.toggle("is-error", !!poolError && !pool);
     const refresh = el("button", {
-      className: "btn btn-sm btn-outline",
+      className: "btn btn-sm",
       type: "button",
       text: poolLoading ? "Loading…" : pool ? "Refresh" : "Retry",
       disabled: !!poolLoading,

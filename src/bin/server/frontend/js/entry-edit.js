@@ -105,12 +105,12 @@ export function nameEditor({ label, value, aliases, renamed, resetLabel, classNa
         for (const b of buttons) b.disabled = false;
       }
     }
-    const saveBtn = el("button", { type: "button", className: "btn btn-sm btn-outline", text: "Save", onclick: () => save(input.value.trim() || null) });
+    const saveBtn = el("button", { type: "button", className: "btn btn-sm", text: "Save", onclick: () => save(input.value.trim() || null) });
     buttons.push(saveBtn);
     if (state.renamed) {
-      buttons.push(el("button", { type: "button", className: "btn btn-sm btn-outline", text: resetLabel, onclick: () => save(null) }));
+      buttons.push(el("button", { type: "button", className: "btn btn-sm", text: resetLabel, onclick: () => save(null) }));
     }
-    buttons.push(el("button", { type: "button", className: "btn btn-sm btn-outline", text: "Cancel", onclick: close }));
+    buttons.push(el("button", { type: "button", className: "btn btn-sm", text: "Cancel", onclick: close }));
 
     form = el("div", { className: "rename-form" }, [
       input,
@@ -478,7 +478,7 @@ export function buildPlayCta(entryId, title, sources) {
   const queueBtn = el(
     "button",
     {
-      className: "btn btn-sm btn-outline queue-cta",
+      className: "btn btn-sm queue-cta",
       type: "button",
       "aria-label": "Add to queue",
       onclick: () => queueTrack(entryId, title),

@@ -516,9 +516,9 @@ export function createGraphEditor() {
     tool = value;
     resetSelection();
   });
-  const undoBtn = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Undo", onclick: () => undo() });
-  const redoBtn = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Redo", onclick: () => redo() });
-  const fitBtn = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Fit view", onclick: () => fitToContent() });
+  const undoBtn = el("button", { className: "btn btn-sm", type: "button", text: "Undo", onclick: () => undo() });
+  const redoBtn = el("button", { className: "btn btn-sm", type: "button", text: "Redo", onclick: () => redo() });
+  const fitBtn = el("button", { className: "btn btn-sm", type: "button", text: "Fit view", onclick: () => fitToContent() });
   const toolbar = el("div", { className: "graph-toolbar" }, [modeSeg, viewSeg, toolSeg, undoBtn, redoBtn, fitBtn, removedLabel]);
   const stage = el("div", { className: "graph-stage" }, [graphHost, detailPanel]);
   const songLegend = buildSongLegend();
@@ -719,7 +719,7 @@ export function createGraphEditor() {
     const what = kind ? capitalize(kind) : "A version";
     return `${what} of ${nodeName(currentNodesById.get(String(parent))) || catalogNo(parent)}.`;
   }
-  const button = (text, onclick, extra = {}) => el("button", { className: "btn btn-sm btn-outline", type: "button", text, onclick, ...extra });
+  const button = (text, onclick, extra = {}) => el("button", { className: "btn btn-sm", type: "button", text, onclick, ...extra });
 
   // The transformation select, preset to `current`.
   function kindSelect(current) {
@@ -2357,7 +2357,7 @@ export function createGraphEditor() {
     return el("div", { className: "graph-detail-relate" }, [
       select,
       el("button", {
-        className: "btn btn-sm btn-outline",
+        className: "btn btn-sm",
         type: "button",
         text: "Add relation",
         onclick: () => {
@@ -2421,7 +2421,7 @@ export function createGraphEditor() {
       el("div", { className: "graph-detail-relate" }, [
         original,
         kind,
-        el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Save", onclick: save }),
+        el("button", { className: "btn btn-sm", type: "button", text: "Save", onclick: save }),
       ]),
     ]);
   }
@@ -2652,7 +2652,7 @@ export function createGraphEditor() {
 
   // "Add to graph": search the library here and drag a result onto the
   // graph, or click it to drop it in beside the anchor.
-  const addBtn = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Add to graph…" });
+  const addBtn = el("button", { className: "btn btn-sm", type: "button", text: "Add to graph…" });
   const addPanel = el("div", { className: "graph-add", hidden: true });
   const addInput = el("input", { type: "search", placeholder: "Search the library to add an entry", "aria-label": "Search the library to add an entry", autocomplete: "off" });
   const addStatus = el("p", { className: "graph-add-status", hidden: true });
@@ -2690,7 +2690,7 @@ export function createGraphEditor() {
   toolbar.appendChild(addBtn);
   section.appendChild(addPanel);
 
-  const mergeBtn = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Merge with…" });
+  const mergeBtn = el("button", { className: "btn btn-sm", type: "button", text: "Merge with…" });
   const pickerHost = el("div", { className: "merge-picker", hidden: true });
   mergeBtn.addEventListener("click", () => {
     pickerHost.hidden = !pickerHost.hidden;
@@ -2701,7 +2701,7 @@ export function createGraphEditor() {
   toolbar.appendChild(mergeBtn);
   section.appendChild(pickerHost);
 
-  const relateBtn = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Relate as…" });
+  const relateBtn = el("button", { className: "btn btn-sm", type: "button", text: "Relate as…" });
   const relatePickerHost = el("div", { className: "merge-picker", hidden: true });
   relateBtn.addEventListener("click", () => {
     relatePickerHost.hidden = !relatePickerHost.hidden;
