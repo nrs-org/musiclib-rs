@@ -1,0 +1,30 @@
+// In the native shell, make the shell's service the session's active device
+// (see native-bridge.js) and keep this page from also mounting embeds.
+import { Backend } from "./backend.js";
+import { Native } from "./native-bridge.js";
+import { getProviderPreference } from "./prefs.js";
+import { Remote } from "./remote.js";
+
+if (Native.available) {
+  const serverUrl = () => new URL(Backend.url("/"), location.href).href.replace(/\/+$/, "");
+  const configure = () => Native.configure(serverUrl(), getProviderPreference());
+  configure();
+  // The server or the provider order changed: the service follows.
+  setInterval(configure, 30_000);
+
+  let claimed = false;
+  let lastTransfer = 0;
+  Remote.subscribe((snap) => {
+    if (!snap.devices?.some((d) => d.id === Native.deviceId)) return;
+    // This page's own device is silent here, so playback landing on it is
+    // always wrong: hand it to the native device. Otherwise claim an idle
+    // session once per page load, and leave a device the user chose alone.
+    const onPage = snap.active_device === Remote.deviceId;
+    const idle = !snap.active_device && !claimed;
+    if (!onPage && !idle) return;
+    claimed = true;
+    if (performance.now() - lastTransfer < 3000) return;
+    lastTransfer = performance.now();
+    Remote.command({ type: "transfer", to: Native.deviceId }).catch(() => {});
+  });
+}

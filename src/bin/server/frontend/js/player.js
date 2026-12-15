@@ -9,9 +9,10 @@ import { entryLink } from "./entry-edit.js";
 import { viewEntry } from "./entry-view.js";
 import { svgIcon } from "./icons.js";
 import { LibraryChanges } from "./library-changes.js";
+import { Native } from "./native-bridge.js";
 import { Playlists } from "./playlists.js";
 import { PlayLog } from "./playlog.js";
-import { getSmartTransitions, isProviderAllowed, sortByProviderPreference } from "./prefs.js";
+import { getMirrorVideo, getSmartTransitions, isProviderAllowed, sortByProviderPreference } from "./prefs.js";
 import { Remote } from "./remote.js";
 import { YouTubeMode } from "./settings.js";
 import { SPOTIFY_TRACK_PREFIX, Spotify } from "./spotify.js";
@@ -51,7 +52,7 @@ export const Player = (() => {
   const devicesEl = document.getElementById("player-devices");
   const remoteStripEl = document.getElementById("player-dock-remote-strip");
   document.getElementById("player-dock-remote-strip-take").addEventListener("click", () =>
-    Remote.command({ type: "transfer", to: Remote.deviceId }).catch(() => {})
+    Remote.command({ type: "transfer", to: Remote.playHereId }).catch(() => {})
   );
   const expandBtn = document.getElementById("player-bar-expand");
   const expandIcon = document.getElementById("player-bar-expand-icon");
@@ -155,7 +156,16 @@ export const Player = (() => {
   let currentSourceIdx = 0;
 
   function isActive() {
-    return !!snap && snap.active_device === Remote.deviceId;
+    // In the native shell the service plays (native-device.js); this page
+    // never mounts an embed.
+    return !Native.available && !!snap && snap.active_device === Remote.deviceId;
+  }
+
+  // Playback is on this device, for what the UI says. Not the same as
+  // `isActive`: in the native shell the page never plays, the shell's
+  // service does (native-device.js).
+  function isHere() {
+    return !!snap && snap.active_device === Remote.playHereId;
   }
 
   function hasTrack() {
@@ -1403,6 +1413,7 @@ export const Player = (() => {
   }
 
   function deviceLabel(id) {
+    if (id === Remote.playHereId) return Native.available ? "this phone" : "this device";
     const d = snap?.devices.find((x) => x.id === id);
     if (!d) return "another device";
     // Two tabs in the same browser share a name; tell them apart.
@@ -1418,7 +1429,8 @@ export const Player = (() => {
     const where = s.active_device
       ? `${s.playing ? "Playing" : "Paused"} on ${deviceLabel(s.active_device)}`
       : "Not playing on any device";
-    const key = [s.current.entry_id, where].join("|");
+    const here = isHere();
+    const key = [s.current.entry_id, where, here].join("|");
     if (key === remoteCardKey) return;
     remoteCardKey = key;
     surfaceEl.className = "player-dock-surface compact";
@@ -1429,11 +1441,15 @@ export const Player = (() => {
         el("div", { className: "player-dock-remote-text" }, [
           el("p", { className: "player-dock-spotify-title", text: s.current.title || "(untitled)" }),
           el("p", { className: "player-dock-spotify-sub", text: where }),
-          el("button", {
-            type: "button",
-            text: "Play here",
-            onclick: () => Remote.command({ type: "transfer", to: Remote.deviceId }).catch(() => {}),
-          }),
+          ...(here
+            ? []
+            : [
+                el("button", {
+                  type: "button",
+                  text: "Play here",
+                  onclick: () => Remote.command({ type: "transfer", to: Remote.playHereId }).catch(() => {}),
+                }),
+              ]),
         ]),
       ].filter(Boolean))
     );
@@ -1454,7 +1470,7 @@ export const Player = (() => {
 
   function mirrorVideoId(s) {
     const m = s?.mounted;
-    if (!m || m.provider !== "youtube") return null;
+    if (!m || m.provider !== "youtube" || !getMirrorVideo()) return null;
     const match = /youtu\.be\/([\w-]+)/.exec(m.identifier) || /[?&]v=([\w-]+)/.exec(m.identifier);
     return match ? match[1] : null;
   }
@@ -1529,7 +1545,8 @@ export const Player = (() => {
     const where = s.active_device
       ? `${s.playing ? "Playing" : "Paused"} on ${deviceLabel(s.active_device)}`
       : "Not playing on any device";
-    remoteStripEl.hidden = false;
+    // Nothing to take over when playback is already here.
+    remoteStripEl.hidden = isHere();
     remoteStripEl.querySelector(".player-dock-remote-strip-where").textContent = where;
   }
 
@@ -1552,6 +1569,10 @@ export const Player = (() => {
   }
 
   document.addEventListener("visibilitychange", renderRemoteSurface);
+  document.addEventListener("mirrorvideochange", () => {
+    remoteCardKey = null; // the card is cached: redraw it when the mirror goes
+    if (snap?.current && !isActive()) renderRemoteSurface();
+  });
 
   // Source switcher: every playable source of the current track, the
   // mounted one pressed. Picking one is a command, so a remote can switch
@@ -2053,12 +2074,14 @@ export const Player = (() => {
   }
 
   function renderDevices() {
-    devicesBtn.classList.toggle("is-remote", !!snap?.active_device && !isActive());
+    devicesBtn.classList.toggle("is-remote", !!snap?.active_device && !isActive() && !isHere());
     if (devicesEl.hidden || !snap) return;
     devicesEl.innerHTML = "";
     devicesEl.appendChild(el("p", { className: "player-devices-label", text: "Play on" }));
     for (const d of snap.devices) {
-      const self = d.id === Remote.deviceId;
+      // The shell's own page never plays: only its native device is offered.
+      if (Native.available && d.id === Remote.deviceId) continue;
+      const self = d.id === Remote.playHereId;
       const active = d.id === snap.active_device;
       devicesEl.appendChild(
         el(
@@ -2173,7 +2196,7 @@ export const Player = (() => {
       const p = s.mounted?.provider;
       const artists = s.artists || [];
       const rest = artists.length ? [] : [currentArtist() || (p ? providerLabel(p) : null)];
-      if (!isActive()) {
+      if (!isActive() && !isHere()) {
         rest.push(s.active_device ? `on ${deviceLabel(s.active_device)}` : "not playing");
       }
       updateBarMeta(currentTitle, artists, rest.filter(Boolean), coverUrl(s.current.entry_id), s.context);

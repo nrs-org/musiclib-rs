@@ -6,7 +6,7 @@ import { S } from "./state.js";
 import { api } from "./api.js";
 import { PLATFORM_COLOR, providerLabel } from "./consts.js";
 import { svgIcon } from "./icons.js";
-import { getAllowedProviders, getProviderPreference, getSmartTransitions, setAllowedProviders, setProviderPreference, setSmartTransitions } from "./prefs.js";
+import { getAllowedProviders, getProviderPreference, getMirrorVideo, getSmartTransitions, setAllowedProviders, setMirrorVideo, setProviderPreference, setSmartTransitions } from "./prefs.js";
 import { Recommend } from "./recommend.js";
 import { Server } from "./server.js";
 import { el } from "./util.js";
@@ -448,6 +448,15 @@ export const Settings = (() => {
             }),
             smartTransitionsCheck(),
           ]),
+          el("div", { className: "settings-section" }, [
+            el("h2", { text: "Video" }),
+            el("p", {
+              className: "sub",
+              text:
+                "While another device plays a YouTube track, show a muted copy of its video here. It streams the video, which costs battery and data, so it is off by default in the Android app. The sound is never affected.",
+            }),
+            mirrorVideoCheck(),
+          ]),
         ]),
         el("div", { className: "settings-group" }, [
           el("h2", { className: "settings-group-title", text: "Recommendations" }),
@@ -466,6 +475,13 @@ export const Settings = (() => {
         ]),
       ])
     );
+  }
+
+  function mirrorVideoCheck() {
+    const box = el("input", { type: "checkbox" });
+    box.checked = getMirrorVideo();
+    box.onchange = () => setMirrorVideo(box.checked);
+    return el("label", { className: "mix-check" }, [box, el("span", { text: "Show video mirror" })]);
   }
 
   function smartTransitionsCheck() {
