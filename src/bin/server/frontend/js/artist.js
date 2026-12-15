@@ -41,7 +41,7 @@ export function releaseYear(raw) {
 }
 
 export function sourceDots(kinds) {
-  const dots = el("span", { className: "edition-dots" });
+  const dots = el("span", { className: "edition-dots flex gap-1 flex-none" });
   for (const kind of kinds || []) {
     if (!PLATFORM_COLOR[kind]) continue;
     const dot = el("span", { className: "dot", title: providerLabel(kind) });
@@ -56,7 +56,7 @@ export function sourceDots(kinds) {
 // `initial` (whose rows the caller already has) starts pressed, else the
 // first chip is picked.
 export function filterChips(filters, onPick, initial) {
-  const host = el("div", { className: "disco-filters", role: "group" });
+  const host = el("div", { className: "disco-filters flex flex-wrap gap-1.5 mt-2.5 mr-0 mb-3.5 ml-0", role: "group" });
   const buttons = [];
   for (const f of filters) {
     if (!f.count) continue;
@@ -68,7 +68,7 @@ export function filterChips(filters, onPick, initial) {
         "aria-pressed": "false",
         onclick: () => pick(f.key, btn),
       },
-      [el("span", { text: f.label }), el("span", { className: "badge badge-sm badge-ghost disco-filter-count", text: String(f.count) })]
+      [el("span", { text: f.label }), el("span", { className: "badge badge-sm badge-ghost disco-filter-count opacity-70", text: String(f.count) })]
     );
     buttons.push([f.key, btn]);
     host.appendChild(btn);
@@ -140,19 +140,19 @@ export function releaseTile(r, { position } = {}) {
     el(
       "button",
       {
-        className: "release-open",
+        className: "release-open flex-1 flex flex-col gap-1 w-full border-0 bg-none text-base-content text-left p-0 cursor-pointer",
         type: "button",
         title: `${catalogNo(r.entry_id)} — ${r.title || "(untitled)"}`,
         onclick: () => viewEntry(r.entry_id),
       },
       [
         artBox(r.entry_id, "release-cover", r.title),
-        el("span", { className: "release-top" }, [
-          el("span", { className: "badge badge-sm badge-ghost release-kind", text: RELEASE_KIND_LABEL[r.kind] || r.kind }),
+        el("span", { className: "release-top flex justify-between items-baseline font-sans text-[11px] text-base-content/48" }, [
+          el("span", { className: "badge badge-sm badge-ghost release-kind normal-case tracking-[0]", text: RELEASE_KIND_LABEL[r.kind] || r.kind }),
           el("span", { text: releaseYear(r.release_date) }),
         ]),
-        el("span", { className: "release-title", text: r.title || "(untitled)" }),
-        el("span", { className: "release-meta" }, [el("span", { text: meta.join(" · ") }), sourceDots(r.source_kinds)]),
+        el("span", { className: "release-title [.release-open:hover_&]:underline", text: r.title || "(untitled)" }),
+        el("span", { className: "release-meta flex justify-between items-center text-[11px] text-base-content/68" }, [el("span", { text: meta.join(" · ") }), sourceDots(r.source_kinds)]),
       ]
     ),
   ]);
@@ -160,7 +160,7 @@ export function releaseTile(r, { position } = {}) {
   // reachable here so they can be opened (and merged) by hand.
   if (r.also?.length) {
     tile.appendChild(
-      el("div", { className: "release-also", title: "Same title, not linked in the library" }, [
+      el("div", { className: "release-also flex flex-wrap gap-1 pt-0.5 pr-0 pb-0 pl-0 font-sans text-[10px] text-base-content/48", title: "Same title, not linked in the library" }, [
         el("span", { text: "also" }),
         ...r.also.map((id) => el("button", { type: "button", text: catalogNo(id), onclick: () => viewEntry(id) })),
       ])
@@ -199,14 +199,14 @@ export function artistTrackRow(t, queue, { showDate = true } = {}) {
         }, [playIcon]),
         artBox(t.entry_id, "track-thumb", t.title),
         el("button", {
-          className: "manifest-title",
+          className: "manifest-title flex-1 text-left bg-transparent border-0 p-1 -m-1 [font:inherit] text-inherit cursor-pointer [overflow-wrap:anywhere] hover:underline [.manifest-row.is-playing_&]:text-secondary [.manifest-row[data-dim]_&]:text-base-content/48 [.playlist-row-text_&]:flex-none [.playlist-row-text_&]:max-w-full [.manifest-row.is-playing_&]:font-medium max-[760px]:[.playlist-row_&]:text-[17px] max-[760px]:[.playlist-row_&]:leading-[1.25] max-[760px]:[.playlist-row_&]:font-[550] max-[760px]:[.playlist-row_&]:p-0.5 max-[760px]:[.playlist-row_&]:-m-0.5",
           type: "button",
           text: t.title || "(untitled)",
           onclick: () => viewEntry(t.entry_id),
         }),
-        !t.main && t.roles.length ? el("span", { className: "manifest-role", text: t.roles.join(", ") }) : null,
-        showDate ? el("span", { className: "manifest-date", text: friendlyDate(t.release_date) || "—" }) : null,
-        el("span", { className: "manifest-plays", text: t.plays ? plural(t.plays, "play") : "" }),
+        !t.main && t.roles.length ? el("span", { className: "manifest-role flex-none font-sans text-[10px] text-base-content/48 border border-base-300 py-0 px-[5px]", text: t.roles.join(", ") }) : null,
+        showDate ? el("span", { className: "manifest-date flex-none font-sans text-[11px] text-base-content/48 text-right min-w-[10ch] max-[560px]:hidden", text: friendlyDate(t.release_date) || "—" }) : null,
+        el("span", { className: "manifest-plays flex-none font-sans text-[11px] text-base-content/48 text-right min-w-[7ch]", text: t.plays ? plural(t.plays, "play") : "" }),
         el("button", {
           className: "manifest-queue",
           type: "button",
@@ -221,7 +221,7 @@ export function artistTrackRow(t, queue, { showDate = true } = {}) {
 }
 
 export function sectionLabel(text, aside) {
-  return el("h2", { className: "section-label" }, [
+  return el("h2", { className: "section-label font-sans text-[11px] font-medium tracking-[0] normal-case text-base-content/48 mt-0 mr-0 mb-1.5 ml-0 pb-1 border-b border-b-base-300 [.artist-section_&]:flex [.artist-section_&]:justify-between [.artist-section_&]:items-baseline [.artist-section_&]:gap-3" }, [
     el("span", { text }),
     aside ? el("span", { text: aside }) : null,
   ]);
@@ -253,7 +253,7 @@ export function fillArtistPage(host, metaEl, disco, entryId) {
   }
 
   if (counts.playable) {
-    const icon = el("span", { className: "play-cta-icon" });
+    const icon = el("span", { className: "play-cta-icon text-[13px]" });
     icon.innerHTML = svgIcon("shuffle", 14);
     const shuffle = el(
       "button",
@@ -270,9 +270,9 @@ export function fillArtistPage(host, metaEl, disco, entryId) {
       [icon, el("span", { text: "Shuffle" })]
     );
     host.appendChild(
-      el("div", { className: "play-cta-row" }, [
+      el("div", { className: "play-cta-row flex items-center gap-3 mt-1 mr-0 mb-7 ml-0 [.find-cta_&]:m-0 [.entry-actions_&]:m-0 [.entry-actions_&]:flex-wrap [.entry-actions_&]:gap-2.5" }, [
         shuffle,
-        el("span", { className: "play-cta-hint", text: plural(counts.playable, "playable track") }),
+        el("span", { className: "play-cta-hint font-sans text-[11px] text-base-content/68 [.entry-actions_&]:text-[12.5px] [.entry-actions_&]:ml-1", text: plural(counts.playable, "playable track") }),
       ])
     );
   }
@@ -280,15 +280,15 @@ export function fillArtistPage(host, metaEl, disco, entryId) {
   if (top_tracks.length) {
     const queue = top_tracks.filter((t) => t.playable).map((t) => ({ entry_id: t.entry_id, title: t.title }));
     host.appendChild(
-      el("section", { className: "artist-section" }, [
+      el("section", { className: "artist-section mb-8" }, [
         sectionLabel("Most played"),
-        el("ul", { className: "manifest" }, top_tracks.map((t) => artistTrackRow(t, queue, { showDate: false }))),
+        el("ul", { className: "manifest list-none m-0 p-0" }, top_tracks.map((t) => artistTrackRow(t, queue, { showDate: false }))),
       ])
     );
   }
 
   if (counts.releases) {
-    const grid = el("ul", { className: "release-grid" });
+    const grid = el("ul", { className: "release-grid list-none m-0 p-0 grid grid-cols-[repeat(auto-fill,_minmax(165px,_1fr))] gap-2.5 gap-y-4.5 max-[560px]:grid-cols-[repeat(auto-fill,_minmax(140px,_1fr))]" });
     const show = (page) =>
       fillPagedList(grid, page, (r) => releaseTile(r), "release", `${base}/releases?filter=${page.filter}`);
     let latest = 0;
@@ -303,7 +303,7 @@ export function fillArtistPage(host, metaEl, disco, entryId) {
     );
     show(releases);
     host.appendChild(
-      el("section", { className: "artist-section" }, [
+      el("section", { className: "artist-section mb-8" }, [
         sectionLabel("Discography", plural(counts.releases, "release")),
         chips,
         grid,
@@ -315,7 +315,7 @@ export function fillArtistPage(host, metaEl, disco, entryId) {
     // "Main" only says something next to a non-empty "Featured".
     const featured = track_filters.find((f) => f.key === "featured")?.count;
     const filters = featured ? track_filters : track_filters.filter((f) => f.key === "all");
-    const list = el("ul", { className: "manifest" });
+    const list = el("ul", { className: "manifest list-none m-0 p-0" });
     const search = el("input", {
       className: "btn btn-sm track-filter",
       type: "search",
@@ -358,7 +358,7 @@ export function fillArtistPage(host, metaEl, disco, entryId) {
     chips.appendChild(search);
     show(tracks, "");
     host.appendChild(
-      el("section", { className: "artist-section" }, [
+      el("section", { className: "artist-section mb-8" }, [
         sectionLabel("Tracks", plural(counts.tracks, "track")),
         chips,
         list,
@@ -382,9 +382,9 @@ export function fillAppearances(host, releases, entry, fromEl, dateEl) {
     dateEl.textContent = releasedText(earliest);
     if (S.cardEls) S.cardEls.fallbackDate = earliest;
   }
-  const grid = el("ul", { className: "release-grid" });
+  const grid = el("ul", { className: "release-grid list-none m-0 p-0 grid grid-cols-[repeat(auto-fill,_minmax(165px,_1fr))] gap-2.5 gap-y-4.5 max-[560px]:grid-cols-[repeat(auto-fill,_minmax(140px,_1fr))]" });
   host.appendChild(
-    el("section", { className: "artist-section appearances" }, [
+    el("section", { className: "artist-section appearances mb-8" }, [
       sectionLabel("Appears on", plural(releases.length, "release")),
       grid,
     ])

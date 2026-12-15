@@ -19,18 +19,17 @@ html {
 .tabbar,
 .player-bar { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
-/* Notches: the viewport covers the whole screen (`viewport-fit=cover`). */.topbar { padding-top: var(--safe-t); height: calc(var(--topbar-full) + var(--safe-t)); padding-left: max(clamp(16px, 3vw, 40px), var(--safe-l)); padding-right: max(clamp(16px, 3vw, 40px), var(--safe-r)); }
+/* Notches: the viewport covers the whole screen (`viewport-fit=cover`). */
 :root { --topbar-h: calc(var(--topbar-full) + var(--safe-t)); }
 body.topbar-hidden { --topbar-h: 0px; }
 main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
 @media (max-width: 760px) {
-  .topbar { padding-left: max(14px, var(--safe-l)); padding-right: max(14px, var(--safe-r)); }
-  .tabbar { padding-left: var(--safe-l); padding-right: var(--safe-r); }
+
+
   .player-bar { padding-left: max(10px, var(--safe-l)); padding-right: max(8px, var(--safe-r)); }}
 
 /* Pressed state: the feedback a finger gets instead of hover. */.nav-item,
 .bar-btn,
-.result,
 .edition-btn,
 .player-devices button,
 .manifest-play,
@@ -44,7 +43,8 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
 .manifest-queue:active {
   transform: scale(.94);
 }
-.result:active, .player-devices button:active, .playlist-index-row:active, .edition-row:active { background: color-mix(in oklab, var(--color-base-content) 9%, transparent); }
+.player-devices button:active,
+.edition-row:active { background: color-mix(in oklab, var(--color-base-content) 9%, transparent); }
 
 /* Touch devices: finger-sized targets (44px). Small inline controls grow
    their padding rather than the surrounding layout. */@media (pointer: coarse) {
@@ -76,7 +76,7 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
   .player-bar-seek { height: 28px; }}
 
 /* ============ Motion ============ */@keyframes sheet-in { from { opacity: 0; transform: translateY(18px) scale(.98); } to { opacity: 1; transform: none; } }
-.np-drawer:not([hidden]), .player-devices:not([hidden]) { animation: sheet-in .24s cubic-bezier(.2, .8, .2, 1); transform-origin: bottom center; }
+
 
 @keyframes tab-pop { 0% { transform: scale(1); } 40% { transform: scale(1.12); } 100% { transform: scale(1); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
@@ -85,45 +85,41 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
 .tabbar .nav-item { transition: color .2s ease, box-shadow .2s ease; }
 .tabbar .nav-item[aria-pressed="true"] svg { animation: tab-pop .32s cubic-bezier(.2, .8, .2, 1); }
 
-/* The mini-player's "more" button is phone-only. */.player-bar-more { display: none; }
-@media (max-width: 760px) {
-  .player-bar-more { display: flex; }}
+/* The mini-player's "more" button is phone-only. */
 
-/* ============ Playing page header (phone) ============ */.player-stage-info { display: none; }
+
+/* ============ Playing page header (phone) ============ */
 @media (max-width: 760px) {
-  .player-stage-info { display: block; }
-  .player-stage-title { margin: 0; font-size: 24px; line-height: 1.15; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
+
+
   .player-stage-title-link { color: var(--ink); text-decoration: none; display: inline-block; padding: 4px 0; }
-  .player-stage-sub { margin: 2px 0 0; font-size: 15px; color: var(--ink-soft); line-height: 1.5; }
+
   .player-stage-sub a { display: inline-block; padding: 6px 0; color: var(--ink-soft); text-decoration: underline; text-decoration-color: color-mix(in oklab, currentColor 35%, transparent); text-underline-offset: 3px; }}
 
 /* ============ Playlist track rows (phone) ============
    Bigger cover and type, and the width back from the row number. */@media (max-width: 760px) {
   .playlist-row { gap: 10px; padding: 10px 0; min-height: 68px; }
-  .playlist-row .manifest-no { display: none; }
+
   .playlist-row { gap: 8px; }
   .playlist-row .playlist-grip { width: 24px; min-width: 24px; height: 44px; margin-right: -4px; }
   /* The cover is the play button (touch.js); the row keeps its width for the title. */.playlist-row .manifest-play { display: none; }
   .playlist-row .track-thumb { cursor: pointer; }
   .playlist-row .manifest-queue { width: 36px; min-width: 36px; height: 44px; min-height: 44px; margin-right: -6px; }
   .playlist-row .track-thumb { width: 52px; height: 52px; border-radius: 6px; flex: none; }
-  .playlist-row .track-thumb .art-initial { font-size: 20px; }
-  .playlist-row .manifest-title { font-size: 17px; line-height: 1.25; font-weight: 550; padding: 2px; margin: -2px; }
-  .playlist-row .playlist-row-sub { font-size: 14px; margin-top: 2px; }}
 
-/* Settings: the per-device "Allow" tick on each playback source. */.provider-pref-allow { display: inline-flex;align-items: center;gap: 6px;margin-left: auto;margin-right: 10px;}
+
+  }
+
+/* Settings: the per-device "Allow" tick on each playback source. */
 .provider-pref-allow input { width: 18px;height: 18px;accent-color: var(--color-primary);}
 
-/* Hosted app: first-run setup and the servers list. */.servers-setup { position: fixed; inset: 0; z-index: 200; overflow: auto; display: flex; justify-content: center; align-items: flex-start; padding: calc(40px + var(--safe-t)) 20px 40px; background: var(--color-base-100); }
-.servers-card { width: 100%; max-width: 560px; }
+/* Hosted app: first-run setup and the servers list. */
+
 .servers-card .page-title { margin-bottom: 8px; }
-.servers-lede { margin: 0 0 24px; color: var(--ink-soft); line-height: 1.5; }
-.servers-form { display: grid; gap: 14px; }
-.servers-row { display: grid; grid-template-columns: 120px 1fr auto; gap: 8px; align-items: center; }
-.servers-actions { margin-top: 18px; }
-@media (max-width: 560px) {
-  .servers-row { grid-template-columns: 1fr auto; }
-  .servers-row .servers-url { grid-column: 1 / -1; grid-row: 2; }}
-.servers-status { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+
+
+
+
+
+
 .servers-status li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.servers-why { color: var(--color-error); }

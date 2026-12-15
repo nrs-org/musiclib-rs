@@ -107,7 +107,7 @@ export const NowPlaying = (() => {
   }
 
   function section(label, children) {
-    return el("div", { className: "np-section" }, [el("p", { className: "np-section-label", text: label }), ...children]);
+    return el("div", { className: "np-section border-t border-t-base-300 pt-2.5 mt-3" }, [el("p", { className: "np-section-label font-sans text-[11px] text-secondary mt-0 mr-0 mb-1.5 ml-0", text: label }), ...children]);
   }
 
   function slider(label, value, onInput) {
@@ -121,7 +121,7 @@ export const NowPlaying = (() => {
   }
 
   function seg(options, current, onPick) {
-    const wrap = el("div", { className: "join mix-seg" });
+    const wrap = el("div", { className: "join mix-seg [.np-head_&]:flex-1 [.np-head_&]:min-w-0" });
     for (const [value, label] of options) {
       wrap.appendChild(
         el("button", {
@@ -443,7 +443,7 @@ export const NowPlaying = (() => {
       const playing = data.playing.title || "another edition";
       const how = (target.transformation || "").replaceAll("_", " ");
       const label = how && !playing.toLowerCase().includes(how.toLowerCase()) ? ` (${how})` : "";
-      nodes.push(el("p", { className: "np-fold", text: `Playing ${playing}${label}, which scores its original.` }));
+      nodes.push(el("p", { className: "np-fold text-[12px] text-secondary mt-0 mr-0 mb-1.5 ml-0", text: `Playing ${playing}${label}, which scores its original.` }));
     }
     const sub = el("p", { className: "np-sub" });
     if (entry) {
@@ -539,7 +539,7 @@ export const NowPlaying = (() => {
         "button",
         {
           type: "button",
-          className: "np-ladder-row" + (isExact ? " is-exact" : "") + (isSelf ? " is-self" : ""),
+          className: "np-ladder-row grid grid-cols-[12px_32px_minmax(0,_1fr)] items-baseline gap-1.5 w-full py-0.5 px-[5px] border-0 bg-transparent text-base-content/68 [font:inherit] text-[12px] text-left cursor-pointer hover:bg-base-200 hover:text-base-content [&.is-exact]:bg-base-200 [&.is-exact]:text-secondary" + (isExact ? " is-exact" : "") + (isSelf ? " is-self" : ""),
           title: tip,
           onclick: () => setMusicValue(Math.round(anchor.value * 100)),
         },
@@ -569,7 +569,7 @@ export const NowPlaying = (() => {
       }
 
       // Tick rail directly under the slider track.
-      const ticks = el("div", { className: "np-ticks", role: "group", "aria-label": "Music score anchors" });
+      const ticks = el("div", { className: "np-ticks col-[2] relative h-3.5 my-0 mx-[7px]", role: "group", "aria-label": "Music score anchors" });
       for (const a of musicAnchors) {
         const isExact = a === eq;
         const isBracket = !eq && (a === lo || a === hi);
@@ -588,7 +588,7 @@ export const NowPlaying = (() => {
         btn.style.left = `${a.value * 100}%`;
         ticks.appendChild(btn);
       }
-      const tickRow = el("div", { className: "np-ticks-row" }, [ticks]);
+      const tickRow = el("div", { className: "np-ticks-row grid grid-cols-[74px_minmax(0,_1fr)_44px] gap-y-0 gap-x-3 -mt-0.5 mr-0 mb-1.5 ml-0" }, [ticks]);
 
       // Live neighbour readout.
       const near = el("div", { className: "np-ladder-near" });
@@ -634,18 +634,18 @@ export const NowPlaying = (() => {
           drawLadder();
         },
       });
-      const bar = el("div", { className: "np-ladder-bar" }, [
+      const bar = el("div", { className: "np-ladder-bar flex items-center gap-1.5 mt-1.5" }, [
         toggleAll,
         snapBtn,
-        el("span", { className: "np-ladder-ver", text: `v${musicLane.version}` }),
+        el("span", { className: "np-ladder-ver ml-auto font-sans text-[10px] text-base-content/48", text: `v${musicLane.version}` }),
       ]);
 
       const parts = [tickRow, near, bar];
       if (ladderOpen) {
-        const all = el("div", { className: "np-ladder-all" });
+        const all = el("div", { className: "np-ladder-all mt-1.5 max-h-[210px] overflow-y-auto border border-base-300 py-0.5 px-0" });
         const desc = [...musicAnchors].reverse();
         let placedCur = !active || !!eq;
-        const curLine = () => el("div", { className: "np-ladder-cur", text: `→ ${val.toFixed(2)} (current)` });
+        const curLine = () => el("div", { className: "np-ladder-cur border-t border-dashed border-t-primary my-px mx-[5px] pt-px font-sans text-[10px] text-(color:--brass-ink)", text: `→ ${val.toFixed(2)} (current)` });
         for (const a of desc) {
           if (!placedCur && val > a.value) {
             all.appendChild(curLine());
@@ -667,7 +667,7 @@ export const NowPlaying = (() => {
         "button",
         {
           type: "button",
-          className: "np-nb-row" + (isExact ? " is-exact" : ""),
+          className: "np-nb-row grid grid-cols-[12px_32px_minmax(0,_1fr)_auto] items-baseline gap-1.5 w-full py-0.5 px-[5px] border-0 bg-transparent text-base-content/68 [font:inherit] text-[12px] text-left cursor-pointer hover:bg-base-200 hover:text-base-content [&.is-exact]:bg-base-200 [&.is-exact]:text-secondary" + (isExact ? " is-exact" : ""),
           title: tip,
           onclick: () => setMusicValue(Math.round(item.music_base * 100)),
         },
@@ -675,7 +675,7 @@ export const NowPlaying = (() => {
           el("span", { className: "mark", text: mark }),
           el("span", { className: "val", text: item.music_base.toFixed(2) }),
           el("span", { className: "name", text: item.title }),
-          item.reason ? el("span", { className: "reason", text: item.reason }) : el("span"),
+          item.reason ? el("span", { className: "reason [.np-nb-row_&]:font-sans [.np-nb-row_&]:text-[10px] [.np-nb-row_&]:text-(color:--brass-ink) [.np-nb-row_&]:bg-base-200 [.np-nb-row_&]:py-0 [.np-nb-row_&]:px-[5px] [.np-nb-row_&]:max-w-[110px] [.np-nb-row_&]:overflow-hidden [.np-nb-row_&]:text-ellipsis [.np-nb-row_&]:whitespace-nowrap [.np-nb-row.is-exact_&]:bg-(--paper-deeper)", text: item.reason }) : el("span"),
         ]
       );
     };
@@ -685,8 +685,8 @@ export const NowPlaying = (() => {
       const ready = neighborsState.entryId === nbEntryId && neighborsState.data;
       if (!ready) {
         neighborsBox.replaceChildren(
-          el("div", { className: "np-nb" }, [
-            el("div", { className: "np-nb-head" }, [el("span", { className: "np-nb-label", text: "Neighbors" })]),
+          el("div", { className: "np-nb mt-2 pt-2 border-t border-dashed border-t-base-300" }, [
+            el("div", { className: "np-nb-head flex items-center gap-1.5 mt-0 mr-0 mb-1 ml-0" }, [el("span", { className: "np-nb-label font-sans text-[10px] text-base-content/48 uppercase tracking-[0.04em] mr-auto", text: "Neighbors" })]),
             el("p", { className: "np-ladder-note", text: "Loading neighbors…" }),
           ])
         );
@@ -702,8 +702,8 @@ export const NowPlaying = (() => {
       const active = d.musicSet || d.musicDirty;
       const val = d.music / 100;
 
-      const head = el("div", { className: "np-nb-head" }, [
-        el("span", { className: "np-nb-label", text: "Neighbors" }),
+      const head = el("div", { className: "np-nb-head flex items-center gap-1.5 mt-0 mr-0 mb-1 ml-0" }, [
+        el("span", { className: "np-nb-label font-sans text-[10px] text-base-content/48 uppercase tracking-[0.04em] mr-auto", text: "Neighbors" }),
       ]);
       if (related.length) {
         head.append(
@@ -734,7 +734,7 @@ export const NowPlaying = (() => {
       if (mode === "related") {
         const sorted = [...related].sort((a, b) => b.music_base - a.music_base || b.affinity - a.affinity);
         let placedCur = !active;
-        const curLine = () => el("div", { className: "np-ladder-cur", text: `→ ${val.toFixed(2)} (current)` });
+        const curLine = () => el("div", { className: "np-ladder-cur border-t border-dashed border-t-primary my-px mx-[5px] pt-px font-sans text-[10px] text-(color:--brass-ink)", text: `→ ${val.toFixed(2)} (current)` });
         for (const item of sorted) {
           const isExact = active && Math.abs(item.music_base - val) < 0.005;
           if (!placedCur && val > item.music_base + 0.0049) {
@@ -777,7 +777,7 @@ export const NowPlaying = (() => {
         for (const item of below) body.appendChild(neighborRow("↓", item, false));
       }
 
-      neighborsBox.replaceChildren(el("div", { className: "np-nb" }, [head, body]));
+      neighborsBox.replaceChildren(el("div", { className: "np-nb mt-2 pt-2 border-t border-dashed border-t-base-300" }, [head, body]));
     }
 
     drawLadder();
@@ -817,7 +817,7 @@ export const NowPlaying = (() => {
           ])
         );
       }
-      const grid = el("div", { className: "np-anchors" });
+      const grid = el("div", { className: "np-anchors grid grid-cols-[minmax(0,_1fr)_64px] gap-y-1 gap-x-2 mt-1 mr-0 mb-0 ml-0" });
       for (const a of d.anchors) {
         const select = el("select", { "aria-label": "Anchor" }, [
           el("option", { value: "", text: "— anchor —" }),
@@ -845,7 +845,7 @@ export const NowPlaying = (() => {
       responseNodes.unshift(
         el(
           "ul",
-          { className: "np-list" },
+          { className: "np-list list-none m-0 p-0" },
           given.map((i) => el("li", {}, [el("span", { className: "t", text: i.title }), el("span", { className: "k", text: i.metric?.value || "" })]))
         )
       );
@@ -900,14 +900,14 @@ export const NowPlaying = (() => {
             drawVisual();
           },
         }, [el("span", { text: label }), el("small", { text: value })]);
-      const kinds = el("div", { className: "np-kinds", role: "group", "aria-label": "Visual kind" }, [
+      const kinds = el("div", { className: "np-kinds flex flex-wrap gap-1 mt-0.5 mr-0 mb-1.5 ml-0", role: "group", "aria-label": "Visual kind" }, [
         ...VISUAL_KINDS.filter(([, , common]) => common || more).map(kindButton),
       ]);
       if (current?.[2]) {
         kinds.appendChild(
           el("button", {
             type: "button",
-            className: "np-kinds-more",
+            className: "np-kinds-more [.np-kinds_&]:border-dashed [.np-kinds_&]:text-base-content/68",
             text: more ? "Fewer ▴" : "More ▾",
             title: more ? "Only the kinds songs usually have" : "Kinds songs rarely have: anime, gacha art, album art…",
             onclick: () => {
@@ -943,7 +943,7 @@ export const NowPlaying = (() => {
     nodes.push(
       section(video ? "MV" : "Visual", [
         video
-          ? el("img", { className: "np-media", src: `https://i.ytimg.com/vi/${video.youtube}/hqdefault.jpg`, alt: video.label || "", loading: "lazy" })
+          ? el("img", { className: "np-media block w-full aspect-[16_/_9] object-cover border border-base-300 mt-1 mr-0 mb-1.5 ml-0 [&[hidden]]:hidden [&.np-art]:h-auto [&.np-art]:max-h-[420px] [&.np-art]:aspect-[auto] [&.np-art]:object-contain [&.np-art]:bg-base-200", src: `https://i.ytimg.com/vi/${video.youtube}/hqdefault.jpg`, alt: video.label || "", loading: "lazy" })
           : null,
         visualBox,
       ])
@@ -993,7 +993,7 @@ export const NowPlaying = (() => {
     if (data.nrs.albums?.length) {
       nodes.push(section("Albums", data.nrs.albums.map((a) => renderAlbum(a))));
     }
-    nodes.push(el("p", { className: "np-hint", text: "n toggles · 1–9, 0 set music · s saves" }));
+    nodes.push(el("p", { className: "np-hint font-sans text-[10px] text-base-content/48 mt-3 mr-0 mb-0 ml-0", text: "n toggles · 1–9, 0 set music · s saves" }));
     return nodes;
   }
 
@@ -1009,14 +1009,14 @@ export const NowPlaying = (() => {
       base: Math.round(numParam(visual, "base", 0.5) * 100),
       unique: Math.round(numParam(visual, "unique", 0.5) * 100),
     });
-    const head = el("div", { className: "np-album-head" }, [
+    const head = el("div", { className: "np-album-head flex items-baseline gap-2" }, [
       el("span", { className: "t", text: album.title || "(untitled)" }),
       album.from_release ? el("span", { className: "k", text: "playing from" }) : null,
       album.link ? el("a", { href: album.link, target: "_blank", rel: "noopener", text: "NRS ↗" }) : null,
     ]);
     const nodes = [head, el("p", { className: "np-sub", text: album.id ? scoreLine(album) : "Not in NRS yet. Grading its art adds it." })];
     if (album.id) {
-      const img = el("img", { className: "np-media np-art", alt: "", loading: "lazy", hidden: true });
+      const img = el("img", { className: "np-media np-art block w-full aspect-[16_/_9] object-cover border border-base-300 mt-1 mr-0 mb-1.5 ml-0 [&[hidden]]:hidden [&.np-art]:h-auto [&.np-art]:max-h-[420px] [&.np-art]:aspect-[auto] [&.np-art]:object-contain [&.np-art]:bg-base-200", alt: "", loading: "lazy", hidden: true });
       nodes.push(img);
       api(`/api/nrs/v1/entries/${encodeURIComponent(album.id)}/media`)
         .then((m) => {
@@ -1037,7 +1037,7 @@ export const NowPlaying = (() => {
       return "Saved.";
     });
     nodes.push(el("div", { className: "np-actions" }, [save.btn, save.statusEl]));
-    return el("div", { className: "np-album" }, nodes);
+    return el("div", { className: "np-album py-2 px-0 border-b border-b-base-300 last:border-b-0" }, nodes);
   }
 
   // ---- Relations ----
@@ -1075,7 +1075,7 @@ export const NowPlaying = (() => {
       nodes.push(status("No relations suggested."));
       return nodes;
     }
-    const list = el("ul", { className: "np-list" });
+    const list = el("ul", { className: "np-list list-none m-0 p-0" });
     for (const s of suggestions) {
       const li = el("li", { className: s.relation_exists ? "is-done" : "" }, [
         el("span", { className: "k", text: relationLabel(s) }),
@@ -1114,7 +1114,7 @@ export const NowPlaying = (() => {
       return nodes;
     }
     const titleOf = new Map(editions.map((e) => [e.entry_id, e.title]));
-    const list = el("ul", { className: "np-list" });
+    const list = el("ul", { className: "np-list list-none m-0 p-0" });
     for (const ed of editions) {
       const scores = ed.rank_target === ed.entry_id ? "own work" : `scores as ${titleOf.get(ed.rank_target) || ed.rank_target}`;
       list.appendChild(

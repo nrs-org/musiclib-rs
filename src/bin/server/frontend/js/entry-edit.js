@@ -40,9 +40,9 @@ export function entryLink(entryId, text, className) {
 // keeps the form open with the error.
 export function nameEditor({ label, value, aliases, renamed, resetLabel, className, onSave }) {
   let state = { value, aliases, renamed };
-  const root = el("div", { className: `rename ${className || ""}` });
+  const root = el("div", { className: `rename ${className || ""} flex flex-wrap items-baseline gap-2` });
   const toggle = el("button", { className: "btn btn-xs btn-ghost rename-toggle", type: "button", text: label });
-  const mark = el("span", { className: "rename-mark", text: "renamed" });
+  const mark = el("span", { className: "rename-mark font-sans text-[11px] text-(color:--brass-ink)", text: "renamed" });
   root.append(toggle, mark);
   let form = null;
 
@@ -63,7 +63,7 @@ export function nameEditor({ label, value, aliases, renamed, resetLabel, classNa
     mark.hidden = true;
     const input = el("input", {
       type: "text",
-      className: "rename-input",
+      className: "rename-input [.playlist-new_&]:flex-[1_1_220px] [.playlist-picker-new_&]:flex-1 [.playlist-picker-new_&]:min-w-0",
       "aria-label": "Name",
       spellcheck: "false",
       autocomplete: "off",
@@ -72,7 +72,7 @@ export function nameEditor({ label, value, aliases, renamed, resetLabel, classNa
     const chips = state.aliases.map((alias) =>
       el("button", {
         type: "button",
-        className: "rename-alias",
+        className: "rename-alias border border-base-300 bg-transparent text-base-content/68 py-[3px] px-2 text-[12px] cursor-pointer text-left [overflow-wrap:anywhere] hover:border-base-content/68 hover:text-base-content aria-pressed:border-primary aria-pressed:text-(color:--brass-ink)",
         text: alias,
         title: "Use this name",
         onclick: () => {
@@ -90,7 +90,7 @@ export function nameEditor({ label, value, aliases, renamed, resetLabel, classNa
     input.addEventListener("input", markChosen);
     markChosen();
 
-    const status = el("span", { className: "rename-status", role: "status" });
+    const status = el("span", { className: "rename-status font-sans text-[11px] text-base-content/68", role: "status" });
     const buttons = [];
     async function save(name) {
       for (const b of buttons) b.disabled = true;
@@ -112,10 +112,10 @@ export function nameEditor({ label, value, aliases, renamed, resetLabel, classNa
     }
     buttons.push(el("button", { type: "button", className: "btn btn-sm", text: "Cancel", onclick: close }));
 
-    form = el("div", { className: "rename-form" }, [
+    form = el("div", { className: "rename-form flex-[1_1_100%] flex flex-col gap-2 border border-base-300 bg-base-200 p-2.5" }, [
       input,
-      chips.length ? el("div", { className: "rename-aliases", role: "group", "aria-label": "Known names" }, chips) : null,
-      el("div", { className: "rename-actions" }, [...buttons, status]),
+      chips.length ? el("div", { className: "rename-aliases flex flex-wrap gap-1.5 max-h-[132px] overflow-y-auto", role: "group", "aria-label": "Known names" }, chips) : null,
+      el("div", { className: "rename-actions flex flex-wrap items-center gap-1.5" }, [...buttons, status]),
     ]);
     form.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -183,20 +183,20 @@ export function fillRoleCredits(container, roles) {
     }
     list.push(r);
   }
-  container.appendChild(el("h2", { className: "section-label", text: "Credits" }));
-  const dl = el("dl", { className: "role-credit-list" });
+  container.appendChild(el("h2", { className: "section-label font-sans text-[11px] font-medium tracking-[0] normal-case text-base-content/48 mt-0 mr-0 mb-1.5 ml-0 pb-1 border-b border-b-base-300 [.artist-section_&]:flex [.artist-section_&]:justify-between [.artist-section_&]:items-baseline [.artist-section_&]:gap-3", text: "Credits" }));
+  const dl = el("dl", { className: "role-credit-list grid grid-cols-[minmax(110px,_150px)_1fr] gap-y-[5px] gap-x-3.5 m-0 max-[560px]:grid-cols-[1fr] max-[560px]:gap-0.5" });
   for (const [role, items] of grouped) {
-    dl.appendChild(el("dt", { className: "role-credit-role", text: formatRoleLabel(role) }));
-    const dd = el("dd", { className: "role-credit-people" });
+    dl.appendChild(el("dt", { className: "role-credit-role font-sans text-[11px] text-base-content/68 pt-0.5", text: formatRoleLabel(role) }));
+    const dd = el("dd", { className: "role-credit-people flex flex-wrap items-baseline gap-y-0.5 gap-x-0 m-0 text-[13px] leading-[1.45] max-[560px]:mb-1.5" });
     for (const item of items) {
       const link = entryLink(item.artist_id, item.name, "credit-name");
       const tipParts = [];
       if (item.artist_name && item.artist_name !== item.name) tipParts.push(item.artist_name);
       if (item.sources && item.sources.length) tipParts.push(item.sources.join(", "));
       if (tipParts.length) link.title = tipParts.join(" · ");
-      const person = el("span", { className: "role-credit-person" }, [link]);
+      const person = el("span", { className: "role-credit-person inline" }, [link]);
       if (item.attributes && item.attributes.length) {
-        person.appendChild(el("span", { className: "role-credit-attr", text: `(${item.attributes.join(", ")})` }));
+        person.appendChild(el("span", { className: "role-credit-attr font-sans text-[11px] text-base-content/48 ml-1", text: `(${item.attributes.join(", ")})` }));
       }
       dd.appendChild(person);
     }
@@ -235,7 +235,7 @@ export function fillCredits(entryId, container, credits, byline, artistCredit, r
     });
     byline.appendChild(
       el("button", {
-        className: "btn btn-xs btn-ghost rename-toggle byline-edit",
+        className: "btn btn-xs btn-ghost rename-toggle byline-edit ml-2",
         type: "button",
         text: "edit credits",
         onclick: () => {
@@ -249,10 +249,10 @@ export function fillCredits(entryId, container, credits, byline, artistCredit, r
     container.hidden = true;
     return;
   }
-  container.appendChild(el("h2", { className: "section-label", text: "Credited artists" }));
+  container.appendChild(el("h2", { className: "section-label font-sans text-[11px] font-medium tracking-[0] normal-case text-base-content/48 mt-0 mr-0 mb-1.5 ml-0 pb-1 border-b border-b-base-300 [.artist-section_&]:flex [.artist-section_&]:justify-between [.artist-section_&]:items-baseline [.artist-section_&]:gap-3", text: "Credited artists" }));
   for (const c of credits) {
-    const row = el("div", { className: "credit" }, [entryLink(c.artist_id, c.name, "credit-name")]);
-    if (c.renamed) row.appendChild(el("span", { className: "credit-artist", text: c.artist_name }));
+    const row = el("div", { className: "credit flex flex-wrap items-baseline gap-y-1 gap-x-2.5 py-1 px-0" }, [entryLink(c.artist_id, c.name, "credit-name")]);
+    if (c.renamed) row.appendChild(el("span", { className: "credit-artist font-sans text-[11px] text-base-content/48", text: c.artist_name }));
     row.appendChild(
       nameEditor({
         label: "rename here",
@@ -319,13 +319,13 @@ export function mountRelatePicker(host, entryId, entryType, showError) {
     })
   );
   const connection = connectionControls((side) => (side === "a" ? "This entry" : "The picked entry"));
-  host.appendChild(el("div", { className: "graph-detail-fields" }, connection.elements));
+  host.appendChild(el("div", { className: "graph-detail-fields flex flex-wrap gap-1.5" }, connection.elements));
   const input = el("input", {
     type: "search",
     className: "merge-picker-input",
     placeholder: `Search ${friendlyType(entryType)}s…`,
   });
-  const results = el("ul", { className: "merge-picker-results" });
+  const results = el("ul", { className: "merge-picker-results list-none m-0 p-0 max-h-[220px] overflow-y-auto" });
   host.appendChild(input);
   host.appendChild(results);
 
@@ -353,14 +353,14 @@ export function mountRelatePicker(host, entryId, entryType, showError) {
     results.innerHTML = "";
     const candidates = data.results.filter((r) => r.entry_id !== entryId && r.entry_type === entryType);
     if (!candidates.length) {
-      results.appendChild(el("li", { className: "merge-picker-empty", text: "No matches." }));
+      results.appendChild(el("li", { className: "merge-picker-empty text-base-content/48 text-[12px] py-1.5 px-1", text: "No matches." }));
       return;
     }
     for (const r of candidates) {
       results.appendChild(
         el("li", {}, [
           el("button", {
-            className: "merge-picker-option",
+            className: "merge-picker-option block w-full text-left bg-transparent border-0 border-b border-b-base-300 py-2 px-1 cursor-pointer text-[13px] hover:bg-(--paper-deeper)",
             type: "button",
             text: `${catalogNo(r.entry_id)} — ${r.title || "(untitled)"}`,
             onclick: async () => {
@@ -393,7 +393,7 @@ export function mountMergePicker(host, entryId, entryType, excludeIds, showError
     className: "merge-picker-input",
     placeholder: `Search ${friendlyType(entryType)}s…`,
   });
-  const results = el("ul", { className: "merge-picker-results" });
+  const results = el("ul", { className: "merge-picker-results list-none m-0 p-0 max-h-[220px] overflow-y-auto" });
   host.appendChild(input);
   host.appendChild(results);
 
@@ -425,14 +425,14 @@ export function mountMergePicker(host, entryId, entryType, excludeIds, showError
       (r) => r.entry_id !== entryId && r.entry_type === entryType && !excludeIds.has(r.entry_id)
     );
     if (!candidates.length) {
-      results.appendChild(el("li", { className: "merge-picker-empty", text: "No matches." }));
+      results.appendChild(el("li", { className: "merge-picker-empty text-base-content/48 text-[12px] py-1.5 px-1", text: "No matches." }));
       return;
     }
     for (const r of candidates) {
       results.appendChild(
         el("li", {}, [
           el("button", {
-            className: "merge-picker-option",
+            className: "merge-picker-option block w-full text-left bg-transparent border-0 border-b border-b-base-300 py-2 px-1 cursor-pointer text-[13px] hover:bg-(--paper-deeper)",
             type: "button",
             text: `${catalogNo(r.entry_id)} — ${r.title || "(untitled)"}`,
             onclick: async () => {
@@ -454,7 +454,7 @@ export function mountMergePicker(host, entryId, entryType, excludeIds, showError
 
 export function buildPlayCta(entryId, title, sources) {
   const playing = Player.isPlayingEntry(entryId);
-  const iconEl = el("span", { className: "play-cta-icon" });
+  const iconEl = el("span", { className: "play-cta-icon text-[13px]" });
   iconEl.innerHTML = svgIcon(playing ? "pause" : "play", 13);
   const btn = el(
     "button",
@@ -485,10 +485,10 @@ export function buildPlayCta(entryId, title, sources) {
     },
     [queueIconEl, el("span", { text: "Queue" })]
   );
-  const row = el("div", { className: "play-cta-row" }, [btn, queueBtn]);
+  const row = el("div", { className: "play-cta-row flex items-center gap-3 mt-1 mr-0 mb-7 ml-0 [.find-cta_&]:m-0 [.entry-actions_&]:m-0 [.entry-actions_&]:flex-wrap [.entry-actions_&]:gap-2.5" }, [btn, queueBtn]);
   if (sources.length > 1) {
     const providers = [...new Set(sortByProviderPreference(sources).map((s) => providerLabel(s.provider)))];
-    row.appendChild(el("span", { className: "play-cta-hint", text: providers.join(" · ") }));
+    row.appendChild(el("span", { className: "play-cta-hint font-sans text-[11px] text-base-content/68 [.entry-actions_&]:text-[12.5px] [.entry-actions_&]:ml-1", text: providers.join(" · ") }));
   }
   return row;
 }
@@ -515,15 +515,15 @@ export function buildFindCta(entry) {
         refreshAfterEdit(entryId);
       },
     });
-  const iconEl = el("span", { className: "play-cta-icon" });
+  const iconEl = el("span", { className: "play-cta-icon text-[13px]" });
   iconEl.innerHTML = svgIcon("search", 13);
-  const wrap = el("div", { className: "find-cta" }, [
-    el("div", { className: "play-cta-row" }, [
-      el("button", { className: "btn btn-primary play-cta find-cta-btn", type: "button", onclick: find }, [
+  const wrap = el("div", { className: "find-cta mt-1 mr-0 mb-7 ml-0 [.entry-actions_&]:m-0 [.entry-actions_&]:flex-wrap [.entry-actions_&]:gap-2.5" }, [
+    el("div", { className: "play-cta-row flex items-center gap-3 mt-1 mr-0 mb-7 ml-0 [.find-cta_&]:m-0 [.entry-actions_&]:m-0 [.entry-actions_&]:flex-wrap [.entry-actions_&]:gap-2.5" }, [
+      el("button", { className: "btn btn-primary play-cta find-cta-btn bg-transparent text-base-content border border-dashed border-base-content/68", type: "button", onclick: find }, [
         iconEl,
         el("span", { className: "play-cta-label", text: "Find source" }),
       ]),
-      el("span", { className: "play-cta-hint", text: "Nothing to play yet: search YouTube Music and Spotify" }),
+      el("span", { className: "play-cta-hint font-sans text-[11px] text-base-content/68 [.entry-actions_&]:text-[12.5px] [.entry-actions_&]:ml-1", text: "Nothing to play yet: search YouTube Music and Spotify" }),
     ]),
     panel,
   ]);

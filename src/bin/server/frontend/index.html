@@ -52,8 +52,8 @@
 </head>
 <body>
   <div class="app">
-    <header class="topbar">
-      <a class="brand" href="/" aria-label="musiclib, now playing">
+    <header class="topbar sticky top-0 z-70 h-[calc(var(--topbar-full)_+_var(--safe-t))] [transition:transform_.22s_ease] flex items-center gap-7 py-0 px-[clamp(16px,_3vw,_40px)] bg-base-100/88 [backdrop-filter:blur(14px)] border-b border-b-base-300 max-[760px]:gap-2 max-[760px]:py-0 max-[760px]:px-3.5 [body.topbar-hidden_&]:[transform:translateY(-100%)] pt-[var(--safe-t)] pl-[max(clamp(16px,_3vw,_40px),_var(--safe-l))] pr-[max(clamp(16px,_3vw,_40px),_var(--safe-r))] max-[760px]:pl-[max(14px,_var(--safe-l))] max-[760px]:pr-[max(14px,_var(--safe-r))]">
+      <a class="brand flex items-center gap-2.5 text-base-content no-underline max-[760px]:flex-1" href="/" aria-label="musiclib, now playing">
         <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true">
           <rect x="2" y="14" width="4" height="12" rx="1" fill="var(--color-secondary)"/>
           <rect x="8" y="6" width="4" height="20" rx="1" fill="var(--color-primary)"/>
@@ -62,46 +62,46 @@
         </svg>
         <span class="wordmark">musiclib</span>
       </a>
-      <nav class="topnav" id="mode-switcher" aria-label="Sections">
+      <nav class="topnav flex gap-0.5 flex-1 max-[760px]:hidden" id="mode-switcher" aria-label="Sections">
         <button type="button" class="btn btn-ghost nav-item" data-mode="player" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4.5v11l9-5.5z" fill="currentColor"/></svg><span class="nav-label">Playing</span></button>
         <button type="button" class="btn btn-ghost nav-item" data-mode="search" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4.5 4.5"/></svg><span class="nav-label">Search</span></button>
         <button type="button" class="btn btn-ghost nav-item" data-mode="playlists" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h11M3 10h11M3 15h7"/><path d="m15 12 3 2-3 2z" fill="currentColor"/></svg><span class="nav-label">Playlists</span></button>
-        <button type="button" class="btn btn-ghost nav-item" data-mode="add" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg><span class="nav-label">Add</span><span class="mode-badge jobs-badge" hidden></span></button>
+        <button type="button" class="btn btn-ghost nav-item" data-mode="add" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg><span class="nav-label">Add</span><span class="mode-badge jobs-badge inline-block min-w-[1.4em] ml-0.5 max-[760px]:[.tabbar_.tabbar_&]:absolute max-[760px]:[.tabbar_.tabbar_&]:top-1 max-[760px]:[.tabbar_.tabbar_&]:left-[calc(50%_+_6px)] max-[760px]:[.tabbar_.tabbar_&]:m-0" hidden></span></button>
         <button type="button" class="btn btn-ghost nav-item" data-mode="settings" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg><span class="nav-label">Settings</span></button>
       </nav>
-      <button class="btn btn-ghost btn-square theme-toggle" type="button" data-theme-toggle title="Switch between night and sleeve themes" aria-label="Switch theme">
+      <button class="btn btn-ghost btn-square theme-toggle py-1 px-2 leading-[1]" type="button" data-theme-toggle title="Switch between night and sleeve themes" aria-label="Switch theme">
         <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.3"/><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor"/></svg>
       </button>
     </header>
-    <p id="edge-note" class="edge-note" hidden></p>
-    <p id="backend-note" class="edge-note" hidden></p>
-    <p id="share-note" class="edge-note" role="status" hidden></p>
+    <p id="edge-note" class="edge-note m-0 font-sans text-[13px] text-base-content [&[data-pending]:not([data-pending=0])]:text-(color:--brass-ink) py-1.5 px-[clamp(16px,_3vw,_40px)] bg-accent/14" hidden></p>
+    <p id="backend-note" class="edge-note m-0 font-sans text-[13px] text-base-content [&[data-pending]:not([data-pending=0])]:text-(color:--brass-ink) py-1.5 px-[clamp(16px,_3vw,_40px)] bg-accent/14" hidden></p>
+    <p id="share-note" class="edge-note m-0 font-sans text-[13px] text-base-content [&[data-pending]:not([data-pending=0])]:text-(color:--brass-ink) py-1.5 px-[clamp(16px,_3vw,_40px)] bg-accent/14" role="status" hidden></p>
     <main id="main">
       <section id="view-search" class="page" hidden>
-        <div class="page-head">
+        <div class="page-head flex items-center justify-between gap-4 flex-wrap mb-4.5 max-[760px]:mb-3.5">
           <h1 class="page-title">Search</h1>
-          <div class="join shuffle-group">
+          <div class="join shuffle-group flex items-stretch gap-0 max-[760px]:w-full [.player-stage-empty_&]:mt-5 [.player-stage-empty_&]:gap-2.5 [.invite_&]:justify-center [.player-stage-empty_&]:justify-center">
             <button id="shuffle-library" class="btn btn-primary join-item" type="button" title="Play a shuffle of your library, mixing familiar and new tracks">Shuffle all</button>
             <select id="shuffle-profile" class="select join-item w-auto" aria-label="Profile for Shuffle all"></select>
             <button id="shuffle-mix" class="btn join-item" type="button" title="Recommendation settings" aria-label="Recommendation settings"></button>
           </div>
         </div>
-        <label class="search-slot input w-full">
+        <label class="search-slot input w-full rounded-field [#view-search_&]:py-0 [#view-search_&]:px-3.5">
           <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <circle cx="7" cy="7" r="5" stroke="currentColor" stroke-width="1.3"/>
             <line x1="11" y1="11" x2="15" y2="15" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
           </svg>
           <input id="search" type="search" placeholder="Search your library" aria-label="Search your library" autocomplete="off" data-bare />
         </label>
-        <p id="rail-status" class="rail-status" aria-live="polite" hidden></p>
+        <p id="rail-status" class="rail-status mt-3.5 mr-0.5 mb-0 ml-0.5 py-3.5 px-4.5 text-base-content/68" aria-live="polite" hidden></p>
         <ul id="results" class="menu results" role="listbox" aria-label="Search results"></ul>
-        <div class="invite" id="invite">
+        <div class="invite max-w-[520px] mt-[12vh] mr-auto mb-0 ml-auto py-0 px-4 text-center max-[760px]:mt-[8vh] [#view-search_.results:not(:empty)~&]:hidden" id="invite">
           <p class="lede">Find something to play.</p>
           <p class="sub">Search across every source you've catalogued — press <kbd class="kbd kbd-sm">/</kbd> to jump to search.</p>
         </div>
       </section>
       <section id="view-entry" class="page" hidden>
-        <div class="tabs tabs-box mb-4 w-fit" role="tablist" aria-label="Entry views">
+        <div class="tabs tabs-box mb-4 w-fit max-[760px]:[#view-entry>&]:flex max-[760px]:[#view-entry>&]:sticky max-[760px]:[#view-entry>&]:top-[var(--topbar-h)] max-[760px]:[#view-entry>&]:z-20 max-[760px]:[#view-entry>&]:w-full" role="tablist" aria-label="Entry views">
           <button type="button" class="tab" role="tab" data-entry-tab="details" aria-selected="true">Details</button>
           <button type="button" class="tab" role="tab" data-entry-tab="graph" aria-selected="false">Graph</button>
         </div>
@@ -109,18 +109,18 @@
         <div id="view-graph" hidden></div>
       </section>
       <section id="view-player" class="page">
-        <div class="player-stage-wrap" id="player-stage-wrap" hidden>
-          <div class="player-stage-info" id="player-stage-info">
-            <h2 class="player-stage-title" id="player-stage-title"></h2>
-            <p class="player-stage-sub" id="player-stage-sub"></p>
+        <div class="player-stage-wrap flex flex-col gap-5 max-w-[max(80vw,_calc((100dvh_-_var(--player-bar-h)_-_64px)_*_16_/_9))] w-full my-0 mx-auto [&[hidden]]:hidden max-[760px]:max-w-none" id="player-stage-wrap" hidden>
+          <div class="player-stage-info hidden max-[760px]:block" id="player-stage-info">
+            <h2 class="player-stage-title max-[760px]:m-0 max-[760px]:text-[24px] max-[760px]:leading-[1.15] max-[760px]:font-bold max-[760px]:tracking-[-.02em] max-[760px]:[overflow-wrap:anywhere]" id="player-stage-title"></h2>
+            <p class="player-stage-sub max-[760px]:mt-0.5 max-[760px]:mr-0 max-[760px]:mb-0 max-[760px]:ml-0 max-[760px]:text-[15px] max-[760px]:text-base-content/68 max-[760px]:leading-[1.5]" id="player-stage-sub"></p>
           </div>
-          <p class="player-origin" id="player-origin" hidden></p>
+          <p class="player-origin mt-0 mr-0 -mb-2.5 ml-0 text-[12px] text-base-content/48 [overflow-wrap:anywhere] [&[hidden]]:hidden" id="player-origin" hidden></p>
           <div id="player-stage-mount"></div>
         </div>
-        <div class="player-stage-empty" id="player-stage-empty">
+        <div class="player-stage-empty max-w-[520px] mt-[12vh] mr-auto mb-0 ml-auto py-0 px-4 text-center text-base-content/68" id="player-stage-empty">
           <p class="lede">Nothing playing.</p>
           <p class="sub">Start a shuffle of your library, or search for something to play.</p>
-          <div class="join shuffle-group">
+          <div class="join shuffle-group flex items-stretch gap-0 max-[760px]:w-full [.player-stage-empty_&]:mt-5 [.player-stage-empty_&]:gap-2.5 [.invite_&]:justify-center [.player-stage-empty_&]:justify-center">
             <button id="player-empty-shuffle" class="btn btn-primary" type="button">Shuffle all</button>
             <button class="btn" type="button" data-goto="search">Search the library</button>
           </div>
@@ -128,7 +128,7 @@
       </section>
       <section id="view-playlists" class="page" hidden></section>
       <section id="view-add" class="page" hidden>
-        <div class="page-head"><h1 class="page-title">Add</h1></div>
+        <div class="page-head flex items-center justify-between gap-4 flex-wrap mb-4.5 max-[760px]:mb-3.5"><h1 class="page-title">Add</h1></div>
         <div class="add-grid">
           <div id="view-import"></div>
           <div id="view-jobs"></div>
@@ -136,47 +136,47 @@
       </section>
       <section id="view-settings" class="page" hidden></section>
     </main>
-    <nav class="tabbar dock" aria-label="Sections">
+    <nav class="tabbar dock hidden max-[760px]:flex max-[760px]:h-[var(--tabbar-h)] max-[760px]:z-80 max-[760px]:pl-[var(--safe-l)] max-[760px]:pr-[var(--safe-r)]" aria-label="Sections">
         <button type="button" class="nav-item" data-mode="player" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4.5v11l9-5.5z" fill="currentColor"/></svg><span class="nav-label dock-label">Playing</span></button>
         <button type="button" class="nav-item" data-mode="search" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4.5 4.5"/></svg><span class="nav-label dock-label">Search</span></button>
         <button type="button" class="nav-item" data-mode="playlists" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h11M3 10h11M3 15h7"/><path d="m15 12 3 2-3 2z" fill="currentColor"/></svg><span class="nav-label dock-label">Playlists</span></button>
-        <button type="button" class="nav-item" data-mode="add" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg><span class="nav-label dock-label">Add</span><span class="mode-badge jobs-badge" hidden></span></button>
+        <button type="button" class="nav-item" data-mode="add" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg><span class="nav-label dock-label">Add</span><span class="mode-badge jobs-badge inline-block min-w-[1.4em] ml-0.5 max-[760px]:[.tabbar_.tabbar_&]:absolute max-[760px]:[.tabbar_.tabbar_&]:top-1 max-[760px]:[.tabbar_.tabbar_&]:left-[calc(50%_+_6px)] max-[760px]:[.tabbar_.tabbar_&]:m-0" hidden></span></button>
         <button type="button" class="nav-item" data-mode="settings" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg><span class="nav-label dock-label">Settings</span></button>
     </nav>
-    <div id="spotify-stash" hidden><div id="spotify-panel" class="rail-foot"></div></div>
+    <div id="spotify-stash" hidden><div id="spotify-panel" class="rail-foot border-t border-t-base-300 pt-3 pr-4.5 pb-4 pl-4.5 flex-none [#settings-spotify_&]:p-0 [#settings-spotify_&]:border-0"></div></div>
   </div>
 
   <div id="player-dock" class="player-dock" hidden>
     <div id="player-dock-surface" class="player-dock-surface"></div>
-    <div id="player-dock-remote-strip" class="player-dock-remote-strip" hidden>
+    <div id="player-dock-remote-strip" class="player-dock-remote-strip flex items-center justify-between gap-2.5 pt-1.5 pr-2 pb-1.5 pl-3 border-t border-t-base-300 bg-base-200 font-sans text-[11px] text-base-content/68 [&[hidden]]:hidden" hidden>
       <span class="player-dock-remote-strip-where"></span>
       <button type="button" id="player-dock-remote-strip-take">Play here</button>
     </div>
-    <div id="player-dock-switch" class="player-dock-switch"></div>
+    <div id="player-dock-switch" class="player-dock-switch flex flex-wrap gap-1.5 p-2 border-t border-t-base-300 bg-base-200"></div>
     <div id="player-dock-find" class="player-dock-find" hidden></div>
     <div id="player-dock-editions" class="editions player-dock-editions" hidden></div>
     <div id="player-dock-queue" class="player-dock-queue" hidden></div>
   </div>
-  <ul id="player-devices" class="player-devices menu rounded-box border border-base-300 bg-base-100 shadow-xl" hidden role="menu" aria-label="Play on"></ul>
-  <aside id="np-drawer" class="np-drawer card card-border bg-base-100 shadow-xl" hidden aria-label="Score and fix what's playing">
-    <div class="np-head">
-      <div id="np-tabs" class="join mix-seg" role="tablist"></div>
+  <ul id="player-devices" class="player-devices menu rounded-box border border-base-300 bg-base-100 shadow-xl fixed right-4 bottom-[calc(var(--player-bar-h)_+_8px)] w-[min(280px,_calc(100vw_-_32px))] z-80 [&[hidden]]:hidden [&:not([hidden])]:[animation:sheet-in_.24s_cubic-bezier(.2,_.8,_.2,_1)] [&:not([hidden])]:[transform-origin:bottom_center]" hidden role="menu" aria-label="Play on"></ul>
+  <aside id="np-drawer" class="np-drawer card card-border bg-base-100 shadow-xl fixed left-5 bottom-[calc(var(--player-bar-h)_+_20px)] w-[min(380px,_calc(100vw_-_40px))] max-h-[calc(100dvh_-_var(--player-bar-h)_-_40px)] flex flex-col z-60 [&[hidden]]:hidden max-[760px]:left-0 max-[760px]:right-0 max-[760px]:w-auto max-[760px]:bottom-[calc(var(--tabbar-h)_+_var(--bar-h))] max-[760px]:max-h-[70dvh] max-[760px]:rounded-[16px_16px_0_0] [&:not([hidden])]:[animation:sheet-in_.24s_cubic-bezier(.2,_.8,_.2,_1)] [&:not([hidden])]:[transform-origin:bottom_center]" hidden aria-label="Score and fix what's playing">
+    <div class="np-head flex items-center gap-2 pt-2 pr-2 pb-2 pl-3 border-b border-b-base-300 bg-base-200">
+      <div id="np-tabs" class="join mix-seg [.np-head_&]:flex-1 [.np-head_&]:min-w-0" role="tablist"></div>
       <button id="np-close" class="btn btn-ghost btn-square bar-btn bar-btn-toggle" type="button" aria-label="Close"></button>
     </div>
-    <div id="np-body" class="np-body"></div>
+    <div id="np-body" class="np-body overflow-y-auto pt-3 pr-3.5 pb-3.5 pl-3.5 text-[13px]"></div>
   </aside>
   <footer id="player-bar" class="player-bar" hidden aria-label="Now playing">
-    <div class="player-bar-left">
-      <button id="player-bar-art" class="player-bar-art" type="button" aria-label="Toggle player">
+    <div class="player-bar-left flex items-center gap-3 min-w-0 max-[760px]:gap-2.5">
+      <button id="player-bar-art" class="player-bar-art flex-none w-11 h-11 border border-base-300 p-0 cursor-pointer bg-base-200 overflow-hidden max-[760px]:w-11 max-[760px]:h-11" type="button" aria-label="Toggle player">
         <img id="player-bar-thumb" alt="" hidden />
       </button>
-      <div class="player-bar-info">
-        <button id="player-bar-title" class="player-bar-title marquee" type="button"><span class="marquee-inner"></span></button>
-        <p id="player-bar-sub" class="player-bar-sub marquee"><span class="marquee-inner"></span></p>
+      <div class="player-bar-info flex-1 min-w-0 flex flex-col gap-0.5">
+        <button id="player-bar-title" class="player-bar-title marquee" type="button"><span class="marquee-inner [.marquee_&]:whitespace-nowrap [.marquee.is-scrolling_&]:inline-block [.marquee.is-scrolling_&]:[animation:marquee_var(--marquee-duration,_10s)_ease-in-out_infinite]"></span></button>
+        <p id="player-bar-sub" class="player-bar-sub marquee"><span class="marquee-inner [.marquee_&]:whitespace-nowrap [.marquee.is-scrolling_&]:inline-block [.marquee.is-scrolling_&]:[animation:marquee_var(--marquee-duration,_10s)_ease-in-out_infinite]"></span></p>
       </div>
     </div>
-    <div class="player-bar-center">
-      <div class="player-bar-transport">
+    <div class="player-bar-center flex flex-col items-center justify-center gap-0.5 min-w-0 max-[760px]:flex max-[760px]:items-center">
+      <div class="player-bar-transport flex items-center gap-1.5 max-[760px]:gap-1">
         <button id="player-bar-shuffle" class="btn btn-ghost btn-square bar-btn bar-btn-toggle" type="button" aria-label="Shuffle" aria-pressed="false"></button>
         <button id="player-bar-prev" class="btn btn-ghost btn-square bar-btn" type="button" aria-label="Previous" disabled></button>
         <button id="player-bar-playpause" class="btn btn-primary btn-circle bar-btn bar-btn-accent" type="button" aria-label="Play">
@@ -184,21 +184,21 @@
         </button>
         <button id="player-bar-next" class="btn btn-ghost btn-square bar-btn" type="button" aria-label="Next" disabled></button>
         <button id="player-bar-repeat" class="btn btn-ghost btn-square bar-btn bar-btn-toggle" type="button" aria-label="Repeat off" aria-pressed="false"></button>
-        <button id="player-bar-more" class="btn btn-ghost btn-square bar-btn player-bar-more" type="button" aria-label="More controls" aria-haspopup="dialog" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="14" cy="9" r="1.6"/></svg></button>
+        <button id="player-bar-more" class="btn btn-ghost btn-square bar-btn player-bar-more hidden max-[760px]:flex" type="button" aria-label="More controls" aria-haspopup="dialog" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="14" cy="9" r="1.6"/></svg></button>
       </div>
       <div id="player-bar-progress" class="player-bar-progress" hidden>
-        <span id="player-bar-time-elapsed" class="player-bar-time">0:00</span>
+        <span id="player-bar-time-elapsed" class="player-bar-time flex-none w-8 font-sans text-[10px] text-base-content/68 text-center max-[760px]:hidden max-[760px]:[.player-bar-progress_&]:hidden">0:00</span>
         <input id="player-bar-seek" class="range range-xs range-primary bar-range player-bar-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek" />
-        <span id="player-bar-time-total" class="player-bar-time">0:00</span>
+        <span id="player-bar-time-total" class="player-bar-time flex-none w-8 font-sans text-[10px] text-base-content/68 text-center max-[760px]:hidden max-[760px]:[.player-bar-progress_&]:hidden">0:00</span>
       </div>
     </div>
-    <div class="player-bar-right">
-      <div id="player-bar-volume" class="player-bar-volume">
-        <div class="player-bar-volume-row">
+    <div class="player-bar-right flex items-center justify-end gap-1 max-[760px]:gap-0 max-[760px]:hidden">
+      <div id="player-bar-volume" class="player-bar-volume flex flex-col justify-center gap-0 mr-2 [&[hidden]]:hidden max-[900px]:hidden">
+        <div class="player-bar-volume-row flex items-center gap-1.5">
           <span id="player-bar-volume-player-icon" class="player-bar-volume-icon" aria-hidden="true"></span>
           <input id="player-bar-volume-player-slider" class="range range-xs range-primary bar-range player-bar-volume-slider" type="range" min="0" max="100" value="100" step="1" aria-label="Player volume" title="Player volume — balance between sources" />
         </div>
-        <div class="player-bar-volume-row">
+        <div class="player-bar-volume-row flex items-center gap-1.5">
           <button id="player-bar-mute" class="player-bar-volume-icon player-bar-volume-mute" type="button" aria-label="Mute" aria-pressed="false"></button>
           <input id="player-bar-volume-global-slider" class="range range-xs range-primary bar-range player-bar-volume-slider" type="range" min="0" max="100" value="80" step="1" aria-label="Global volume" title="Global volume — scales everything" />
         </div>

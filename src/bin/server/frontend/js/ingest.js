@@ -106,14 +106,14 @@ export const Ingest = (() => {
 
     viewEl.appendChild(
       el("div", { className: "import-view" }, [
-        el("h2", { className: "section-title", text: reimport ? "Reimport entry" : "Import from a URL" }),
+        el("h2", { className: "section-title font-(family-name:--font-display) text-[22px] font-bold tracking-[-.02em] leading-[1.15] mt-0 mr-0 mb-2 ml-0", text: reimport ? "Reimport entry" : "Import from a URL" }),
         el("p", {
-          className: "card-meta",
+          className: "card-meta text-base-content/68 mt-0 mr-0 mb-5 ml-0 text-[13.5px] leading-[1.5]",
           text: reimport
             ? "Choose the fetch options for this import. Preview shows which items those options will fetch."
             : "Paste a URL and choose a fetch preset. Preview shows what it will fetch. Add as root includes the URL in library updates.",
         }),
-        el("div", { className: "import-form" }, [
+        el("div", { className: "import-form flex flex-wrap gap-2 mt-1 mr-0 mb-1.5 ml-0" }, [
           urlInput,
           fetchPreset,
           submitBtn,
@@ -140,7 +140,7 @@ export const Ingest = (() => {
       .slice(0, RECENT_SHOWN);
     jobsHost.innerHTML = "";
     jobsHost.appendChild(
-      el("div", { className: "roots-head" }, [
+      el("div", { className: "roots-head flex items-baseline justify-between gap-2 mt-7" }, [
         el("p", { className: "manifest-label", text: shown.length ? "Recent jobs" : "No imports yet" }),
         el("button", { className: "btn btn-sm", type: "button", text: "All jobs →", onclick: () => goToMode("add") }),
       ])
@@ -149,7 +149,7 @@ export const Ingest = (() => {
       jobsHost.appendChild(
         el(
           "ul",
-          { className: "ingest-jobs import-jobs" },
+          { className: "ingest-jobs import-jobs list-none mt-2.5 mr-0 mb-0 ml-0 p-0 [.job-history-item_&]:mt-1.5" },
           shown.map((v) =>
             Jobs.renderCard(v, {
               onDismiss: () => {
@@ -278,7 +278,7 @@ export const Ingest = (() => {
   }
 
   function renderRootEdit(root) {
-    return el("div", { className: "root-edit" }, [
+    return el("div", { className: "root-edit flex flex-wrap gap-1.5 basis-[100%]" }, [
       presetSelect(editing.preset, (preset) => {
         editing.preset = preset;
       }),
@@ -315,10 +315,10 @@ export const Ingest = (() => {
     } else {
       meta.push(el("span", { text: " · never updated" }));
     }
-    const main = el("div", { className: "root-main" }, [
+    const main = el("div", { className: "root-main flex-[1_1_240px] min-w-0" }, [
       root.entry_id
         ? el("a", {
-            className: "root-title",
+            className: "root-title [.root-row.disabled_&]:text-base-content/68 [.root-row.disabled_&]:line-through text-[14px] [overflow-wrap:anywhere]",
             href: "#",
             text: rootName(root),
             onclick: (e) => {
@@ -326,13 +326,13 @@ export const Ingest = (() => {
               viewEntry(root.entry_id);
             },
           })
-        : el("span", { className: "root-title", text: rootName(root) }),
+        : el("span", { className: "root-title [.root-row.disabled_&]:text-base-content/68 [.root-row.disabled_&]:line-through text-[14px] [overflow-wrap:anywhere]", text: rootName(root) }),
       el("div", { className: "root-meta" }, [el("span", { text: root.url })]),
       el("div", { className: "root-meta" }, meta),
       last?.error ? el("div", { className: "root-meta failed", text: last.error }) : null,
     ]);
     const btn = (text, onclick, extra = {}) => el("button", { className: "btn btn-sm", type: "button", text, onclick, ...extra });
-    const actions = el("div", { className: "root-actions" }, [
+    const actions = el("div", { className: "root-actions flex flex-wrap gap-1.5 [.entry-import_.root-actions+&]:mt-1.5 [.entry-import_&[hidden]]:hidden [.entry-import_&]:gap-1.5" }, [
       btn("Update", () => startUpdate(root), { title: "Update just this root now" }),
       btn("Preview", () => {
         inputValue = root.url;
@@ -349,7 +349,7 @@ export const Ingest = (() => {
         title: "Stop updating this root. What it imported stays in the library.",
       }),
     ]);
-    return el("li", { className: `root-row${root.enabled ? "" : " disabled"}` }, [
+    return el("li", { className: `root-row${root.enabled ? "" : " disabled"} flex flex-wrap items-baseline gap-y-1 gap-x-2.5 py-[9px] px-0 border-t border-t-base-300 first:border-t-0` }, [
       main,
       actions,
       editing?.id === root.id ? renderRootEdit(root) : null,
@@ -364,7 +364,7 @@ export const Ingest = (() => {
       ? roots.filter((r) => `${rootName(r)} ${r.url}`.toLowerCase().includes(needle))
       : roots;
     return [
-      el("div", { className: "roots-head" }, [
+      el("div", { className: "roots-head flex items-baseline justify-between gap-2 mt-7" }, [
         el("p", {
           className: "manifest-label",
           text: roots.length
@@ -398,7 +398,7 @@ export const Ingest = (() => {
             },
           })
         : null,
-      shownRoots.length ? el("ul", { className: "roots-list" }, shownRoots.slice(0, rootsShown).map(renderRoot)) : null,
+      shownRoots.length ? el("ul", { className: "roots-list list-none m-0 p-0" }, shownRoots.slice(0, rootsShown).map(renderRoot)) : null,
       roots.length && !shownRoots.length ? el("p", { className: "preview-note", text: `No roots match "${rootsQuery}".` }) : null,
       shownRoots.length > rootsShown
         ? el("button", {
@@ -446,7 +446,7 @@ export const Ingest = (() => {
   function renderPreview() {
     if (!preview) return null;
     const close = el("button", {
-      className: "ingest-job-dismiss",
+      className: "ingest-job-dismiss flex-none border-0 bg-none text-base-content/48 cursor-pointer text-[13px] py-0 px-0.5 leading-[1] hover:text-base-content",
       type: "button",
       "aria-label": "Close preview",
       text: "×",
@@ -460,7 +460,7 @@ export const Ingest = (() => {
     }
     if (preview.error) {
       return el("div", { className: "preview" }, [
-        el("div", { className: "preview-head" }, [el("p", { className: "rail-foot-error", text: preview.error }), close]),
+        el("div", { className: "preview-head flex gap-2 items-baseline justify-between" }, [el("p", { className: "rail-foot-error", text: preview.error }), close]),
       ]);
     }
     const d = preview.data;
@@ -469,8 +469,8 @@ export const Ingest = (() => {
     if (d.errors?.length) notes.push(`Listing errors: ${d.errors.join("; ")}`);
     const rules = Array.isArray(d.rules) ? d.rules : [];
     const body = [
-      el("div", { className: "preview-head" }, [
-        el("p", { className: "preview-title", text: `${d.root.name || d.root.identifier} · ${d.root.entry_type}` }),
+      el("div", { className: "preview-head flex gap-2 items-baseline justify-between" }, [
+        el("p", { className: "preview-title text-[14px] m-0 [overflow-wrap:anywhere]", text: `${d.root.name || d.root.identifier} · ${d.root.entry_type}` }),
         close,
       ]),
       ...notes.map((n) => el("p", { className: "preview-note", text: n })),
@@ -498,11 +498,11 @@ export const Ingest = (() => {
         el("summary", { text: summary }),
         el(
           "ul",
-          { className: "preview-children" },
+          { className: "preview-children list-none mt-1.5 mr-0 mb-0 ml-0 p-0" },
           children.map((c) =>
             el("li", {}, [
-              el("span", { className: `decision ${c.decision}`, text: decisionLabel(c, l.discography) }),
-              el("span", { className: "preview-child-name" }, [
+              el("span", { className: `decision ${c.decision} flex-none min-w-[7.5em] font-sans text-[11px] text-base-content/68 [&.fetch]:text-secondary [&.undecided]:text-primary`, text: decisionLabel(c, l.discography) }),
+              el("span", { className: "preview-child-name flex-1 min-w-0 [overflow-wrap:anywhere]" }, [
                 c.url
                   ? el("a", { href: c.url, target: "_blank", rel: "noopener", text: c.name || c.url })
                   : el("span", { text: c.name || "(untitled)" }),
@@ -539,7 +539,7 @@ export const Ingest = (() => {
           el("summary", { text: `${plural(rules.length, "rule")} in ${preview.preset}` }),
           el(
             "ol",
-            { className: "preview-rules" },
+            { className: "preview-rules list-none mt-1.5 mr-0 mb-0 ml-0 p-0" },
             rules.map((r, i) => el("li", { text: `${i + 1}. ${describeRule(r)}` }))
           ),
         ])

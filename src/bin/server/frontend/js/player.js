@@ -743,7 +743,7 @@ export const Player = (() => {
         }
         if (context?.kind === "playlist") {
           if (nodes.length) nodes.push(" · ");
-          const link = el("a", { className: "player-bar-artist", href: `/playlists/${context.id}`, text: context.name });
+          const link = el("a", { className: "player-bar-artist text-inherit no-underline cursor-pointer focus-visible:text-base-content focus-visible:underline hover:text-base-content hover:underline", href: `/playlists/${context.id}`, text: context.name });
           link.addEventListener("click", (e) => {
             if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
             e.preventDefault();
@@ -806,7 +806,7 @@ export const Player = (() => {
 
   function mountYoutube(videoId, watchUrl, { startAt, autoplay }) {
     const token = mountToken;
-    const wrapper = el("div", { className: "yt-mount" });
+    const wrapper = el("div", { className: "yt-mount [.player-dock-surface.video_&]:absolute [.player-dock-surface.video_&]:inset-0 [.player-dock-surface.video_&]:w-full [.player-dock-surface.video_&]:h-full [.player-dock-surface.video_&]:border-0 [.player-dock-surface.video_&]:flex [.player-dock-surface.video_&]:flex-col [.player-dock-surface.video_&]:items-center [.player-dock-surface.video_&]:justify-center [.player-dock-surface.video_&]:gap-2.5 [.player-dock-surface.video_&]:p-4 [.player-dock-surface.video_&]:text-center" });
     const placeholder = el("div");
     wrapper.appendChild(placeholder);
     surfaceEl.appendChild(wrapper);
@@ -940,8 +940,8 @@ export const Player = (() => {
       className: "player-dock-spotify-sub",
       text: autoplay ? "Connecting to Spotify…" : "Paused",
     });
-    const byline = el("p", { className: "player-dock-spotify-artist", text: snap?.artist || "" });
-    const backdrop = el("div", { className: "player-dock-spotify-backdrop", "aria-hidden": "true" });
+    const byline = el("p", { className: "player-dock-spotify-artist text-[13px] text-base-content/68 mt-0 mr-0 mb-2 ml-0 [overflow-wrap:anywhere] [&:empty]:hidden [#player-dock.stage_&]:text-[15px] [#player-dock.stage_&]:mb-3", text: snap?.artist || "" });
+    const backdrop = el("div", { className: "player-dock-spotify-backdrop absolute inset--8 [background:center_/_cover_no-repeat] [filter:blur(32px)_saturate(1.3)] opacity-32 pointer-events-none", "aria-hidden": "true" });
     const art = artBox(entryId, "player-dock-spotify-art", title);
     const showBackdrop = (src) => (backdrop.style.backgroundImage = `url("${src}")`);
     let libraryArtMissing = entryId == null;
@@ -964,11 +964,11 @@ export const Player = (() => {
       art.appendChild(img);
     }
     surfaceEl.appendChild(
-      el("div", { className: "player-dock-spotify" }, [
+      el("div", { className: "player-dock-spotify flex items-center gap-3.5 [#player-dock.stage_&]:py-9 [#player-dock.stage_&]:px-6 [#player-dock.stage_&]:gap-7 max-[560px]:[#player-dock.stage_&]:gap-4 max-[560px]:[#player-dock.stage_&]:py-6 max-[560px]:[#player-dock.stage_&]:px-4" }, [
         backdrop,
         art,
         el("div", { className: "player-dock-spotify-text" }, [
-          el("p", { className: "player-dock-spotify-title", text: title || "(untitled)" }),
+          el("p", { className: "player-dock-spotify-title font-medium [overflow-wrap:anywhere] mt-0 mr-0 mb-1 ml-0 [#player-dock.stage_&]:text-[22px]", text: title || "(untitled)" }),
           byline,
           status,
         ]),
@@ -1027,7 +1027,7 @@ export const Player = (() => {
   }
 
   function mountSoundcloud(embedUrl, { startAt, autoplay }) {
-    const wrapper = el("div", { className: "yt-mount" });
+    const wrapper = el("div", { className: "yt-mount [.player-dock-surface.video_&]:absolute [.player-dock-surface.video_&]:inset-0 [.player-dock-surface.video_&]:w-full [.player-dock-surface.video_&]:h-full [.player-dock-surface.video_&]:border-0 [.player-dock-surface.video_&]:flex [.player-dock-surface.video_&]:flex-col [.player-dock-surface.video_&]:items-center [.player-dock-surface.video_&]:justify-center [.player-dock-surface.video_&]:gap-2.5 [.player-dock-surface.video_&]:p-4 [.player-dock-surface.video_&]:text-center" });
     const iframe = el("iframe", {
       src: embedUrl,
       allow: "autoplay",
@@ -1126,7 +1126,7 @@ export const Player = (() => {
     nicoPlayerId++;
     nicoPlaying = false;
     const myPlayerId = nicoPlayerId;
-    const wrapper = el("div", { className: "yt-mount" });
+    const wrapper = el("div", { className: "yt-mount [.player-dock-surface.video_&]:absolute [.player-dock-surface.video_&]:inset-0 [.player-dock-surface.video_&]:w-full [.player-dock-surface.video_&]:h-full [.player-dock-surface.video_&]:border-0 [.player-dock-surface.video_&]:flex [.player-dock-surface.video_&]:flex-col [.player-dock-surface.video_&]:items-center [.player-dock-surface.video_&]:justify-center [.player-dock-surface.video_&]:gap-2.5 [.player-dock-surface.video_&]:p-4 [.player-dock-surface.video_&]:text-center" });
     const iframe = el("iframe", {
       src: `${embedUrl}&playerId=${myPlayerId}`,
       allow: "autoplay; fullscreen",
@@ -1326,7 +1326,7 @@ export const Player = (() => {
       if (ordered.length && !playable.length) {
         // Sources exist, just none allowed here: say so and move on rather
         // than offering the finder.
-        surfaceEl.className = "player-dock-surface compact";
+        surfaceEl.className = "player-dock-surface compact [&.player-dock-surface]:py-5 [&.player-dock-surface]:px-4 [&.player-dock-surface]:bg-base-200 [&.player-dock-surface]:text-base-content";
         surfaceEl.appendChild(
           el("p", { className: "player-dock-spotify-sub", text: "Skipped: no source allowed on this device (Settings → Playback)." })
         );
@@ -1338,7 +1338,7 @@ export const Player = (() => {
       if (!ordered.length) {
         // Nothing this device can play: offer the finder, then skip,
         // same as when every source fails.
-        surfaceEl.className = "player-dock-surface compact";
+        surfaceEl.className = "player-dock-surface compact [&.player-dock-surface]:py-5 [&.player-dock-surface]:px-4 [&.player-dock-surface]:bg-base-200 [&.player-dock-surface]:text-base-content";
         surfaceEl.appendChild(el("p", { className: "player-dock-spotify-sub", text: "No playable source." }));
         offerFinder(mountToken, "This track has no playable source.");
         return;
@@ -1421,13 +1421,13 @@ export const Player = (() => {
     const key = [s.current.entry_id, where].join("|");
     if (key === remoteCardKey) return;
     remoteCardKey = key;
-    surfaceEl.className = "player-dock-surface compact";
+    surfaceEl.className = "player-dock-surface compact [&.player-dock-surface]:py-5 [&.player-dock-surface]:px-4 [&.player-dock-surface]:bg-base-200 [&.player-dock-surface]:text-base-content";
     surfaceEl.innerHTML = "";
     surfaceEl.appendChild(
-      el("div", { className: "player-dock-remote" }, [
+      el("div", { className: "player-dock-remote flex gap-3.5 items-center" }, [
         el("img", { src: coverUrl(s.current.entry_id), alt: "", onerror: (e) => e.target.remove() }),
         el("div", { className: "player-dock-remote-text" }, [
-          el("p", { className: "player-dock-spotify-title", text: s.current.title || "(untitled)" }),
+          el("p", { className: "player-dock-spotify-title font-medium [overflow-wrap:anywhere] mt-0 mr-0 mb-1 ml-0 [#player-dock.stage_&]:text-[22px]", text: s.current.title || "(untitled)" }),
           el("p", { className: "player-dock-spotify-sub", text: where }),
           el("button", {
             type: "button",
@@ -1470,8 +1470,8 @@ export const Player = (() => {
   function mountMirror(key, videoId) {
     teardownMirror();
     surfaceEl.innerHTML = "";
-    surfaceEl.className = "player-dock-surface video";
-    const wrapper = el("div", { className: "yt-mount" });
+    surfaceEl.className = "player-dock-surface video [&.player-dock-surface]:aspect-[16_/_9] [&.player-dock-surface.soundcloud]:aspect-[auto] [&.player-dock-surface.soundcloud]:h-[120px]";
+    const wrapper = el("div", { className: "yt-mount [.player-dock-surface.video_&]:absolute [.player-dock-surface.video_&]:inset-0 [.player-dock-surface.video_&]:w-full [.player-dock-surface.video_&]:h-full [.player-dock-surface.video_&]:border-0 [.player-dock-surface.video_&]:flex [.player-dock-surface.video_&]:flex-col [.player-dock-surface.video_&]:items-center [.player-dock-surface.video_&]:justify-center [.player-dock-surface.video_&]:gap-2.5 [.player-dock-surface.video_&]:p-4 [.player-dock-surface.video_&]:text-center" });
     const placeholder = el("div");
     wrapper.appendChild(placeholder);
     surfaceEl.appendChild(wrapper);
@@ -1584,7 +1584,7 @@ export const Player = (() => {
       switcherKey = key;
       switchEl.innerHTML = "";
       const findBtn = el("button", {
-        className: "btn btn-sm find-btn",
+        className: "btn btn-sm find-btn [.player-dock-switch_&]:ml-auto [.player-dock-switch_&]:border-dashed [.player-dock-switch_&]:bg-transparent [.player-dock-switch_&]:text-base-content/68 [.player-dock-switch_&]:font-sans [.player-dock-switch_&]:text-[11px] [.player-dock-switch_&[aria-expanded=true]]:border-solid [.player-dock-switch_&[aria-expanded=true]]:text-base-content",
         type: "button",
         text: "Find source",
         title: "Search YouTube Music and Spotify for this track",
@@ -1905,10 +1905,10 @@ export const Player = (() => {
     f.host.hidden = false;
     f.skipEl =
       f.skipToken != null
-        ? el("span", { className: "find-skip", text: f.skipLeft != null ? `skipping in ${f.skipLeft}s` : "skip paused" })
+        ? el("span", { className: "find-skip [.find-head_&]:font-sans [.find-head_&]:text-[11px] [.find-head_&]:text-(color:--brass-ink)", text: f.skipLeft != null ? `skipping in ${f.skipLeft}s` : "skip paused" })
         : null;
-    const head = el("div", { className: "find-head" }, [
-      el("span", { className: "find-title", text: `Find a source · ${f.title || "this track"}`, title: f.title || null }),
+    const head = el("div", { className: "find-head flex items-baseline gap-2 text-[12px]" }, [
+      el("span", { className: "find-title [.find-head_&]:flex-1 [.find-head_&]:min-w-0 [.find-head_&]:overflow-hidden [.find-head_&]:text-ellipsis [.find-head_&]:whitespace-nowrap", text: `Find a source · ${f.title || "this track"}`, title: f.title || null }),
       f.skipEl,
       f.skipToken != null
         ? el("button", {
@@ -1926,7 +1926,7 @@ export const Player = (() => {
     const form = el(
       "form",
       {
-        className: "find-form",
+        className: "find-form flex gap-1.5",
         onsubmit: (e) => {
           e.preventDefault();
           runFind();
@@ -1945,7 +1945,7 @@ export const Player = (() => {
       return el(
         "button",
         {
-          className: "find-row",
+          className: "find-row grid grid-cols-[36px_minmax(0,_1fr)_auto] gap-2 items-center p-1 border border-transparent bg-transparent text-base-content [font:inherit] text-left cursor-pointer [&:hover:not(:disabled)]:border-base-300 [&:hover:not(:disabled)]:bg-base-100 disabled:cursor-default disabled:opacity-50 [&[aria-busy=true]]:opacity-100 [&[aria-busy=true]]:border-primary",
           type: "button",
           disabled: c.linked || !!f.attaching,
           "aria-busy": String(f.attaching === c.identifier),
@@ -1954,17 +1954,17 @@ export const Player = (() => {
         },
         [
           c.thumbnail
-            ? el("img", { className: "find-thumb", src: c.thumbnail, alt: "", loading: "lazy", referrerpolicy: "no-referrer" })
-            : el("span", { className: "find-thumb" }),
+            ? el("img", { className: "find-thumb w-9 h-9 object-cover bg-(--paper-deeper)", src: c.thumbnail, alt: "", loading: "lazy", referrerpolicy: "no-referrer" })
+            : el("span", { className: "find-thumb w-9 h-9 object-cover bg-(--paper-deeper)" }),
           el("div", {}, [
-            el("div", { className: "find-name", text: c.title || c.identifier }),
-            el("div", { className: "find-sub" }, [
-              el("span", { className: "badge badge-sm badge-ghost find-tag", text: tags.join(" · ") }),
+            el("div", { className: "find-name overflow-hidden text-ellipsis whitespace-nowrap text-[12px]", text: c.title || c.identifier }),
+            el("div", { className: "find-sub overflow-hidden text-ellipsis whitespace-nowrap text-[11px] text-base-content/68" }, [
+              el("span", { className: "badge badge-sm badge-ghost find-tag normal-case mr-1.5 tracking-[0]", text: tags.join(" · ") }),
               el("span", { text: [c.artists.join(", "), c.album].filter(Boolean).join(" · ") }),
             ]),
           ]),
           el("span", {
-            className: "find-len",
+            className: "find-len font-sans text-[11px] text-base-content/68 [&[data-off]]:text-(color:--brass-ink)",
             "data-off": off ? "" : null,
             title: off ? "Not the track's length: maybe another cut" : null,
             text: c.duration_ms ? formatTime(c.duration_ms / 1000) : "",
@@ -1975,14 +1975,14 @@ export const Player = (() => {
     f.host.replaceChildren(
       ...[
         head,
-        f.reason ? el("p", { className: "find-reason", text: f.reason }) : null,
+        f.reason ? el("p", { className: "find-reason text-[12px] text-error", text: f.reason }) : null,
         form,
-        notes.length ? el("p", { className: "find-note", text: notes.join(" · ") }) : null,
-        f.status ? el("p", { className: "find-note", text: f.status }) : null,
+        notes.length ? el("p", { className: "find-note text-[11px] text-base-content/48", text: notes.join(" · ") }) : null,
+        f.status ? el("p", { className: "find-note text-[11px] text-base-content/48", text: f.status }) : null,
         rows.length
-          ? el("div", { className: "find-results" }, rows)
+          ? el("div", { className: "find-results flex flex-col gap-0.5" }, rows)
           : f.results && !f.searching
-            ? el("p", { className: "find-note", text: "No results. Try other words." })
+            ? el("p", { className: "find-note text-[11px] text-base-content/48", text: "No results. Try other words." })
             : null,
       ].filter(Boolean)
     );
@@ -2007,9 +2007,9 @@ export const Player = (() => {
       return;
     }
     dockQueueEl.hidden = false;
-    dockQueueEl.appendChild(el("p", { className: "player-dock-queue-label", text: stageMode ? "Queue" : "Up next" }));
+    dockQueueEl.appendChild(el("p", { className: "player-dock-queue-label m-0 pt-2 pr-2.5 pb-1 pl-2.5 font-sans text-[10px] tracking-[0] normal-case text-base-content/68", text: stageMode ? "Queue" : "Up next" }));
     if (!items.length) {
-      dockQueueEl.appendChild(el("p", { className: "player-dock-queue-empty", text: "Nothing queued." }));
+      dockQueueEl.appendChild(el("p", { className: "player-dock-queue-empty m-0 pt-0 pr-2.5 pb-2.5 pl-2.5 text-[11px] text-base-content/68", text: "Nothing queued." }));
       return;
     }
     // Divider between the explicitly-queued layer and Post-queue (the
@@ -2023,7 +2023,7 @@ export const Player = (() => {
       if (isCurrent || !item.is_post_queue) {
         sawNonPostQueueRow = true;
       } else if (sawNonPostQueueRow) {
-        dockQueueEl.appendChild(el("p", { className: "player-dock-queue-divider", text: "Post-queue" }));
+        dockQueueEl.appendChild(el("p", { className: "player-dock-queue-divider m-0 pt-1.5 pr-2.5 pb-0.5 pl-2.5 font-sans text-[9px] tracking-[0] normal-case text-base-content/48 border-t border-t-base-300", text: "Post-queue" }));
         sawNonPostQueueRow = false;
       }
       const removeBtn = el("button", {
@@ -2037,7 +2037,7 @@ export const Player = (() => {
       });
       removeBtn.innerHTML = svgIcon("x", 12);
       dockQueueEl.appendChild(
-        el("div", { className: "player-dock-queue-row" + (isCurrent ? " is-current" : "") }, [
+        el("div", { className: "player-dock-queue-row flex items-center gap-1 border-b border-b-base-300 last:border-b-0" + (isCurrent ? " is-current" : "") }, [
           artBox(item.entry_id, "queue-thumb", item.title),
           el("button", {
             type: "button",
@@ -2113,7 +2113,7 @@ export const Player = (() => {
     const text = originText(origin);
     if (!text) return null;
     const leaf = origin.path.filter(Boolean).at(-1);
-    return el("span", { className: "badge badge-sm badge-ghost queue-origin", text: leaf, title: text, "aria-label": text });
+    return el("span", { className: "badge badge-sm badge-ghost queue-origin flex-none max-w-[9em] overflow-hidden text-ellipsis whitespace-nowrap", text: leaf, title: text, "aria-label": text });
   }
   let originKey = null;
   function showOrigin(origin) {

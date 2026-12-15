@@ -259,7 +259,7 @@ export const YouTubeAccountSettings = (() => {
   }
 
   function section() {
-    const box = el("div", { className: "settings-section youtube-settings" }, [
+    const box = el("div", { className: "settings-section youtube-settings [html[data-server=edge]_&]:hidden!" }, [
       el("h2", { text: "YouTube account" }),
       el("p", { className: "sub", text: "Signed in, YouTube personalizes the YouTube Music radio and the YouTube mix in auto-recommend. The player copies your YouTube login from a browser on the server's computer, keeping only youtube.com's cookies." }),
     ]);
@@ -293,7 +293,7 @@ export const YouTubeAccountSettings = (() => {
 
       if (status.signed_in) {
         const who = status.handle ? `${status.name || "?"} (${status.handle})` : status.name || "a YouTube account";
-        content.appendChild(el("div", { className: "youtube-account" }, [
+        content.appendChild(el("div", { className: "youtube-account flex items-center gap-2.5 mt-0 mr-0 mb-3 ml-0" }, [
           status.photo ? el("img", { src: status.photo, alt: "", referrerpolicy: "no-referrer" }) : null,
           el("div", {}, [
             el("p", { text: `Signed in as ${who}` }),
@@ -386,7 +386,7 @@ export const Settings = (() => {
       setAllowedProviders(box.checked ? [...new Set([...cur, provider])] : cur.filter((p) => p !== provider));
       window.dispatchEvent(new CustomEvent("allowedchange"));
     };
-    return el("label", { className: "flex cursor-pointer items-center gap-2 provider-pref-allow", title: "Allow on this device" }, [box, el("span", { text: "Allow" })]);
+    return el("label", { className: "cursor-pointer provider-pref-allow inline-flex items-center gap-1.5 ml-auto mr-2.5", title: "Allow on this device" }, [box, el("span", { text: "Allow" })]);
   }
 
   function moveButton(label, disabled, iconName, onclick) {
@@ -401,17 +401,17 @@ export const Settings = (() => {
 
     const list = el(
       "ul",
-      { className: "provider-pref-list" },
+      { className: "provider-pref-list list-none m-0 p-0 border border-base-300" },
       order.map((provider, i) =>
-        el("li", { className: "provider-pref-row" }, [
-          el("span", { className: "provider-pref-rank", text: `${i + 1}.` }),
+        el("li", { className: "provider-pref-row flex items-center gap-2.5 py-[9px] px-2.5 bg-base-200 [.provider-pref-row+&]:border-t [.provider-pref-row+&]:border-t-base-300" }, [
+          el("span", { className: "provider-pref-rank font-sans text-[11px] text-base-content/48 w-[1.4em] flex-none", text: `${i + 1}.` }),
           el("span", {
-            className: "provider-pref-dot",
+            className: "provider-pref-dot w-[9px] h-[9px] rounded-[50%] flex-none",
             style: `background:${PLATFORM_COLOR[provider] || "var(--ink-faint)"}`,
           }),
-          el("span", { className: "provider-pref-name", text: providerLabel(provider) }),
+          el("span", { className: "provider-pref-name flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap", text: providerLabel(provider) }),
           allowBox(provider),
-          el("span", { className: "provider-pref-moves" }, [
+          el("span", { className: "provider-pref-moves flex gap-1 flex-none" }, [
             moveButton(`Move ${providerLabel(provider)} up`, i === 0, "chevron-up", () => move(order, i, i - 1)),
             moveButton(
               `Move ${providerLabel(provider)} down`,
@@ -427,9 +427,9 @@ export const Settings = (() => {
     viewEl.appendChild(
       el("div", { className: "settings-view has-mix" }, [
         el("h1", { className: "page-title", text: "Settings" }),
-        el("div", { className: "settings-group" }, [el("h2", { className: "settings-group-title", text: "App" }), installSection(), serversSection()].filter(Boolean)),
-        el("div", { className: "settings-group" }, [
-          el("h2", { className: "settings-group-title", text: "Playback" }),
+        el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "App" }), installSection(), serversSection()].filter(Boolean)),
+        el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [
+          el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "Playback" }),
         el("div", { className: "settings-section" }, [
             el("h2", { text: "Playback source" }),
             el("p", {
@@ -449,12 +449,12 @@ export const Settings = (() => {
             smartTransitionsCheck(),
           ]),
         ]),
-        el("div", { className: "settings-group" }, [
-          el("h2", { className: "settings-group-title", text: "Recommendations" }),
+        el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [
+          el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "Recommendations" }),
           Recommend.section(),
         ]),
-        el("div", { className: "settings-group" }, [
-          el("h2", { className: "settings-group-title", text: "Accounts" }),
+        el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [
+          el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "Accounts" }),
           el("div", { className: "settings-section", id: "settings-spotify" }, [
             el("h2", { text: "Spotify" }),
             el("p", { className: "sub", text: "Connect to play tracks through Spotify and mix them into recommendations." }),
@@ -472,7 +472,7 @@ export const Settings = (() => {
     const box = el("input", { type: "checkbox" });
     box.checked = getSmartTransitions();
     box.onchange = () => setSmartTransitions(box.checked);
-    return el("label", { className: "flex cursor-pointer items-center gap-2 mix-check" }, [box, el("span", { text: "Smart transitions" })]);
+    return el("label", { className: "cursor-pointer mix-check inline-flex items-center gap-1.5" }, [box, el("span", { text: "Smart transitions" })]);
   }
 
   return { render };

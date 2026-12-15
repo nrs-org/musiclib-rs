@@ -101,7 +101,7 @@ export function hostOf(identifier) {
 export function entryImportActions(sources) {
   if (!sources?.length) return null;
   let mode = null;
-  const options = el("div", { className: "root-actions", hidden: true }, sources.map((source) =>
+  const options = el("div", { className: "root-actions flex flex-wrap gap-1.5 [.entry-import_.root-actions+&]:mt-1.5 [.entry-import_&[hidden]]:hidden [.entry-import_&]:gap-1.5", hidden: true }, sources.map((source) =>
     el("button", {
       className: "btn btn-sm",
       type: "button",
@@ -132,8 +132,8 @@ export function entryImportActions(sources) {
       if (mode) options.firstElementChild?.focus();
     },
   }));
-  return el("div", { className: "entry-import" }, [
-    el("div", { className: "root-actions" }, buttons),
+  return el("div", { className: "entry-import mt-2 mt-0 mr-0 mb-0 ml-auto max-[760px]:ml-0" }, [
+    el("div", { className: "root-actions flex flex-wrap gap-1.5 [.entry-import_.root-actions+&]:mt-1.5 [.entry-import_&[hidden]]:hidden [.entry-import_&]:gap-1.5" }, buttons),
     sources.length > 1 ? options : null,
   ]);
 }
@@ -195,10 +195,10 @@ export function fillSources(host, entry) {
       const key = `${s.source}\u0000${s.identifier}`;
       const row = privacy.get(key) || { source: s.source, identifier: s.identifier, provider: null, manual: null };
       privacy.set(key, row);
-      stamps.appendChild(el("span", { className: "stamp-group" }, [stamp, privacyChip(row)]));
+      stamps.appendChild(el("span", { className: "stamp-group inline-flex" }, [stamp, privacyChip(row)]));
     }
     host.appendChild(
-      el("div", { className: "source-section" }, [el("span", { className: "source-section-label", text: label }), stamps])
+      el("div", { className: "source-section flex gap-3 items-baseline mb-2 max-[520px]:flex-col max-[520px]:gap-1" }, [el("span", { className: "source-section-label flex-none w-[6em] font-sans text-[11px] tracking-[0] normal-case text-base-content/48", text: label }), stamps])
     );
   }
 }

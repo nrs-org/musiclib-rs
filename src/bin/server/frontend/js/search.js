@@ -62,7 +62,7 @@ export function renderSearchResults(data, list, onPick) {
   ];
   for (const key of orderedKeys) {
     list.appendChild(
-      el("li", { className: "menu-title col-span-full result-group-label", role: "presentation" }, [
+      el("li", { className: "menu-title col-span-full result-group-label [.graph-add-results_&]:col-span-full", role: "presentation" }, [
         el("span", { text: TYPE_LABEL[key] || friendlyType(key) }),
       ])
     );
@@ -88,7 +88,7 @@ export function renderSearchResults(data, list, onPick) {
             el(
               "button",
               {
-                className: "btn btn-ghost btn-block h-auto min-h-12 justify-start gap-3 py-2 text-left font-normal aria-selected:bg-primary/15 result",
+                className: "btn btn-ghost btn-block h-auto min-h-12 justify-start gap-3 py-2 text-left font-normal aria-selected:bg-primary/15 result [transition:transform_.12s_ease,_background-color_.12s_ease,_filter_.12s_ease,_color_.12s_ease,_border-color_.12s_ease] active:bg-base-content/9",
                 role: "option",
                 type: "button",
                 "data-entry-id": String(targetId),
@@ -102,9 +102,9 @@ export function renderSearchResults(data, list, onPick) {
               },
               [
                 artBox(targetId, "result-thumb", r.title),
-                el("span", { className: "result-text" }, [
-                  el("span", { className: "result-title", text: r.title || "(untitled)" }),
-                  matched ? el("span", { className: "result-edition", text: matchedEditionLabel(matched, r.title) }) : null,
+                el("span", { className: "result-text flex flex-col flex-1 min-w-0" }, [
+                  el("span", { className: "result-title block [overflow-wrap:anywhere]", text: r.title || "(untitled)" }),
+                  matched ? el("span", { className: "result-edition text-[12px] text-base-content/48 [overflow-wrap:anywhere]", text: matchedEditionLabel(matched, r.title) }) : null,
                 ]),
               ]
             ),

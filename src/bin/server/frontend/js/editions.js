@@ -107,7 +107,7 @@ export const MAX_PREFER_WEIGHT = 99;
 // preferred plays when the track comes up; several take turns at random,
 // in proportion to their weights (`preferences::resolve`).
 export function preferPill({ className, label, title, current, playability = null, weight, editing, onPick, setWeight }) {
-  const star = weight > 0 ? el("span", { className: "prefer-star", text: weight > 1 ? `★${weight}` : "★" }) : null;
+  const star = weight > 0 ? el("span", { className: "prefer-star text-primary mr-1.5", text: weight > 1 ? `★${weight}` : "★" }) : null;
   if (!editing) {
     return el(
       "button",
@@ -126,11 +126,11 @@ export function preferPill({ className, label, title, current, playability = nul
     );
   }
   const step = (delta) => setWeight(Math.max(0, Math.min(MAX_PREFER_WEIGHT, weight + delta)));
-  return el("span", { className: "prefer-edit" + (weight > 0 ? " is-preferred" : "") }, [
+  return el("span", { className: "prefer-edit inline-flex items-stretch border border-base-300 bg-base-100 font-sans text-[11px] [&.is-preferred]:border-primary" + (weight > 0 ? " is-preferred" : "") }, [
     el(
       "button",
       {
-        className: "prefer-name",
+        className: "prefer-name [.prefer-edit.is-preferred_&]:text-(color:--brass-ink)",
         type: "button",
         "aria-pressed": String(weight > 0),
         title: weight > 0 ? "Stop preferring" : "Prefer",
@@ -139,16 +139,16 @@ export function preferPill({ className, label, title, current, playability = nul
       [star, el("span", { text: label })]
     ),
     el("button", {
-      className: "btn btn-xs btn-square btn-ghost prefer-step",
+      className: "btn btn-xs btn-square btn-ghost prefer-step [.player-dock-switch_.prefer-edit_&]:py-1 [.player-dock-switch_.prefer-edit_&]:px-[7px] [.player-dock-switch_.prefer-edit_&]:border-l [.player-dock-switch_.prefer-edit_&]:border-l-base-300 [.prefer-edit_&]:py-1 [.prefer-edit_&]:px-[7px] [.prefer-edit_&]:border-l [.prefer-edit_&]:border-l-base-300 [.prefer-edit_&:disabled]:opacity-35 [.prefer-edit_&:disabled]:cursor-default",
       type: "button",
       text: "−",
       "aria-label": "Lower weight",
       disabled: weight === 0,
       onclick: () => step(-1),
     }),
-    el("span", { className: "prefer-weight", text: String(weight), title: "Weight" }),
+    el("span", { className: "prefer-weight min-w-[2.2ch] py-1 px-0.5 text-center border-l border-l-base-300 text-base-content", text: String(weight), title: "Weight" }),
     el("button", {
-      className: "btn btn-xs btn-square btn-ghost prefer-step",
+      className: "btn btn-xs btn-square btn-ghost prefer-step [.player-dock-switch_.prefer-edit_&]:py-1 [.player-dock-switch_.prefer-edit_&]:px-[7px] [.player-dock-switch_.prefer-edit_&]:border-l [.player-dock-switch_.prefer-edit_&]:border-l-base-300 [.prefer-edit_&]:py-1 [.prefer-edit_&]:px-[7px] [.prefer-edit_&]:border-l [.prefer-edit_&]:border-l-base-300 [.prefer-edit_&:disabled]:opacity-35 [.prefer-edit_&:disabled]:cursor-default",
       type: "button",
       text: "+",
       "aria-label": "Raise weight",
@@ -160,7 +160,7 @@ export function preferPill({ className, label, title, current, playability = nul
 
 export function preferToggle(editing, toggle) {
   return el("button", {
-    className: "btn btn-xs prefer-toggle",
+    className: "btn btn-xs prefer-toggle [.player-dock-switch_.find-btn+&]:ml-0 [.player-dock-switch_&]:ml-auto [.player-dock-switch_&]:border [.player-dock-switch_&]:border-dashed [.player-dock-switch_&]:border-base-300 [.player-dock-switch_&]:bg-transparent [.player-dock-switch_&]:text-base-content/68 [.player-dock-switch_&]:font-sans [.player-dock-switch_&]:text-[11px] [.player-dock-switch_&]:py-1 [.player-dock-switch_&]:px-2.5 [.player-dock-switch_&]:cursor-pointer [.player-dock-editions_&]:ml-auto [.player-dock-editions_&]:border [.player-dock-editions_&]:border-dashed [.player-dock-editions_&]:border-base-300 [.player-dock-editions_&]:bg-transparent [.player-dock-editions_&]:text-base-content/68 [.player-dock-editions_&]:font-sans [.player-dock-editions_&]:text-[11px] [.player-dock-editions_&]:py-1 [.player-dock-editions_&]:px-2.5 [.player-dock-editions_&]:cursor-pointer [.player-dock-switch_&[aria-pressed=true]]:border-solid [.player-dock-switch_&[aria-pressed=true]]:border-primary [.player-dock-switch_&[aria-pressed=true]]:text-(color:--brass-ink) [.player-dock-editions_&[aria-pressed=true]]:border-solid [.player-dock-editions_&[aria-pressed=true]]:border-primary [.player-dock-editions_&[aria-pressed=true]]:text-(color:--brass-ink)",
     type: "button",
     "aria-pressed": String(editing),
     text: editing ? "Done" : "★ Prefer",
@@ -181,7 +181,7 @@ export function fillEditionList(host, editionsList) {
   const list = editionsList || [];
   host.hidden = list.length <= 1;
   if (list.length <= 1) return;
-  host.appendChild(el("h2", { className: "section-label", text: `Editions · ${list.length}` }));
+  host.appendChild(el("h2", { className: "section-label font-sans text-[11px] font-medium tracking-[0] normal-case text-base-content/48 mt-0 mr-0 mb-1.5 ml-0 pb-1 border-b border-b-base-300 [.artist-section_&]:flex [.artist-section_&]:justify-between [.artist-section_&]:items-baseline [.artist-section_&]:gap-3", text: `Editions · ${list.length}` }));
 
   const original = list.find((ed) => ed.is_default);
   const originalTitle = (original?.title || "").trim().toLowerCase();
@@ -200,7 +200,7 @@ export function fillEditionList(host, editionsList) {
       (a, b) =>
         (a.release_date || "￿").localeCompare(b.release_date || "￿") || a.entry_id - b.entry_id
     );
-    const rows = el("ul", { className: "edition-rows" });
+    const rows = el("ul", { className: "edition-rows list-none m-0 p-0" });
     const collapse = eds.length > EDITION_GROUP_PREVIEW + 1;
     const hiddenRows = [];
     eds.forEach((ed, i) => {
@@ -211,16 +211,16 @@ export function fillEditionList(host, editionsList) {
       }
       rows.appendChild(row);
     });
-    const group = el("div", { className: "edition-group" }, [
-      el("h3", { className: "edition-group-label" }, [
+    const group = el("div", { className: "edition-group [.edition-group+&]:mt-2.5" }, [
+      el("h3", { className: "edition-group-label flex gap-1.5 items-baseline font-sans text-[11px] font-medium text-base-content/68 mt-2 mr-0 mb-0.5 ml-0" }, [
         el("span", { text: EDITION_GROUP_LABEL[kind] || friendlyType(kind) }),
-        eds.length > 1 ? el("span", { className: "edition-group-count", text: String(eds.length) }) : null,
+        eds.length > 1 ? el("span", { className: "edition-group-count text-base-content/48", text: String(eds.length) }) : null,
       ]),
       rows,
     ]);
     if (hiddenRows.length) {
       const more = el("button", {
-        className: "edition-more",
+        className: "edition-more bg-none border-0 py-1 px-2 font-sans text-[11px] text-base-content/68 cursor-pointer focus-visible:text-base-content focus-visible:underline hover:text-base-content hover:underline",
         type: "button",
         text: `Show ${hiddenRows.length} more`,
         onclick: () => {
@@ -241,7 +241,7 @@ export function editionRow(ed, originalTitle, showArtists) {
   const who = showArtists ? editionArtistLine(ed) || null : null;
   const title = ed.title || "(untitled)";
   const titleSaysMore = title.trim().toLowerCase() !== originalTitle;
-  const dots = el("span", { className: "edition-dots" });
+  const dots = el("span", { className: "edition-dots flex gap-1 flex-none" });
   for (const kind of ed.source_kinds || []) {
     if (!PLATFORM_COLOR[kind]) continue;
     const dot = el("span", { className: "dot", title: providerLabel(kind) });
@@ -249,18 +249,18 @@ export function editionRow(ed, originalTitle, showArtists) {
     dots.appendChild(dot);
   }
   const preferred = ed.preferred_weight > 0;
-  const body = el("span", { className: "edition-body" }, [
-    el("span", { className: "edition-who" }, [
+  const body = el("span", { className: "edition-body flex-auto min-w-0 flex flex-wrap items-baseline gap-y-0.5 gap-x-2.5" }, [
+    el("span", { className: "edition-who [overflow-wrap:anywhere] [.edition-row[aria-current=true]_&]:text-secondary" }, [
       preferred
         ? el("span", {
-            className: "prefer-star",
+            className: "prefer-star text-primary mr-1.5",
             text: ed.preferred_weight > 1 ? `★${ed.preferred_weight}` : "★",
             title: "Preferred: plays when this track comes up",
           })
         : null,
       el("span", { text: who || title }),
     ]),
-    who && titleSaysMore ? el("span", { className: "edition-title", text: title }) : null,
+    who && titleSaysMore ? el("span", { className: "edition-title text-[12px] text-base-content/68 [overflow-wrap:anywhere]", text: title }) : null,
   ]);
   return el("li", {}, [
     el(
@@ -276,7 +276,7 @@ export function editionRow(ed, originalTitle, showArtists) {
       [
         body,
         dots,
-        el("span", { className: "edition-date", text: friendlyDate(ed.release_date) || "—" }),
+        el("span", { className: "edition-date flex-none font-sans text-[11px] text-base-content/48 min-w-[10ch] text-right", text: friendlyDate(ed.release_date) || "—" }),
       ]
     ),
   ]);

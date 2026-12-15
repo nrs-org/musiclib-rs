@@ -375,7 +375,7 @@ export function buildGraphLegend() {
   ];
   return el(
     "ul",
-    { className: "graph-legend" },
+    { className: "graph-legend flex flex-wrap gap-y-1 gap-x-3.5 mt-0 mr-0 mb-2.5 ml-0 p-0 list-none font-sans text-[10px] text-base-content/68 [&[hidden]]:hidden" },
     items.map(([swatch, text]) => el("li", {}, [swatch, el("span", { text })]))
   );
 }
@@ -409,7 +409,7 @@ export function buildSongLegend() {
   ];
   return el(
     "ul",
-    { className: "graph-legend" },
+    { className: "graph-legend flex flex-wrap gap-y-1 gap-x-3.5 mt-0 mr-0 mb-2.5 ml-0 p-0 list-none font-sans text-[10px] text-base-content/68 [&[hidden]]:hidden" },
     items.map(([svg, text]) => el("li", {}, [svg, el("span", { text })]))
   );
 }
@@ -431,7 +431,7 @@ export function buildSongLegend() {
 //     all, instead of the old `viewEntry(entryId, {push:false})` full
 //     detail-view rebuild.
 export function createGraphEditor() {
-  const section = el("div", { className: "merge-section" });
+  const section = el("div", { className: "merge-section mb-7 [#view-graph_&]:flex [#view-graph_&]:flex-col [#view-graph_&]:flex-1 [#view-graph_&]:min-h-0 [#view-graph_&]:mb-0" });
   // Mutable "what entry is this graph currently anchored on" state —
   // `load()` below is the only thing that changes these. Everything in
   // this function that used to read the old per-call `entryId`/
@@ -439,7 +439,7 @@ export function createGraphEditor() {
   let currentEntryId = null;
   let currentEntryType = null;
   let currentSoftLinkedIds = [];
-  const labelEl = el("p", { className: "merge-label", text: "Relations" });
+  const labelEl = el("p", { className: "merge-label font-sans text-[11px] text-secondary mt-0 mr-0 mb-2 ml-0", text: "Relations" });
   const hintEl = el("p", { className: "merge-picker-hint" });
   // Song view draws the anchor's song as a tree: one node per recording
   // (duplicate uploads collapsed, see `expanded`), each version under
@@ -471,11 +471,11 @@ export function createGraphEditor() {
       if (!present(node.entry_id)) nodes.push({ ...node });
     }
   }
-  const graphHost = el("div", { className: "dedup-graph" });
-  const detailPanel = el("div", { className: "graph-detail-panel" }, [
+  const graphHost = el("div", { className: "dedup-graph relative border border-base-300 bg-base-200 mb-2.5 w-full h-[320px] overflow-hidden [&.drag-over]:border-primary [&.drag-over]:[box-shadow:inset_0_0_0_1px_var(--brass)] [#view-graph_&]:flex-1 [#view-graph_&]:min-h-0 [#view-graph_&]:h-auto [#view-graph_&]:mb-0 [&.tool-cut]:cursor-crosshair" });
+  const detailPanel = el("div", { className: "graph-detail-panel [#view-graph_&]:absolute [#view-graph_&]:left-0 [#view-graph_&]:right-0 [#view-graph_&]:bottom-0 [#view-graph_&]:max-h-[28vh] [#view-graph_&]:overflow-y-auto [#view-graph_&]:[box-shadow:0_-6px_16px_rgba(0,_0,_0,_0.18)] border border-base-300 bg-base-200 p-2.5 mb-2.5" }, [
     el("p", { className: "graph-detail-empty", text: "Click a node for details." }),
   ]);
-  const errorEl = el("p", { className: "merge-picker-error", hidden: true });
+  const errorEl = el("p", { className: "merge-picker-error text-error text-[12px] mt-2 mr-0 mb-0 ml-0", hidden: true });
   // Disabled rows stay hidden unless this is on, or their pair was edited
   // since the anchor last changed (`touchedPairs`) — so a link someone
   // just unlinked stays on screen with its one-click undo.
@@ -488,14 +488,14 @@ export function createGraphEditor() {
     resetSelection();
     if (lastData) buildGraph(lastData);
   });
-  const removedLabel = el("label", { className: "graph-removed-toggle" }, [removedToggle, removedToggleText]);
+  const removedLabel = el("label", { className: "graph-removed-toggle [.graph-toolbar_&[hidden]]:hidden" }, [removedToggle, removedToggleText]);
 
   // A row of mutually exclusive buttons (`aria-pressed`).
   function segmented(name, options, onPick) {
     const buttons = options.map(([value, text]) =>
       el("button", { type: "button", className: "btn btn-sm join-item graph-seg-btn", text, "data-value": value, onclick: () => onPick(value) })
     );
-    const group = el("div", { className: "join graph-seg", role: "group", "aria-label": name }, buttons);
+    const group = el("div", { className: "join graph-seg [&[hidden]]:hidden", role: "group", "aria-label": name }, buttons);
     group.sync = (current) => {
       for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.value === current));
     };
@@ -519,8 +519,8 @@ export function createGraphEditor() {
   const undoBtn = el("button", { className: "btn btn-sm", type: "button", text: "Undo", onclick: () => undo() });
   const redoBtn = el("button", { className: "btn btn-sm", type: "button", text: "Redo", onclick: () => redo() });
   const fitBtn = el("button", { className: "btn btn-sm", type: "button", text: "Fit view", onclick: () => fitToContent() });
-  const toolbar = el("div", { className: "graph-toolbar" }, [modeSeg, viewSeg, toolSeg, undoBtn, redoBtn, fitBtn, removedLabel]);
-  const stage = el("div", { className: "graph-stage" }, [graphHost, detailPanel]);
+  const toolbar = el("div", { className: "graph-toolbar flex flex-wrap items-center gap-y-1.5 gap-x-3 mb-2.5" }, [modeSeg, viewSeg, toolSeg, undoBtn, redoBtn, fitBtn, removedLabel]);
+  const stage = el("div", { className: "graph-stage [#view-graph_&]:relative [#view-graph_&]:flex [#view-graph_&]:flex-col [#view-graph_&]:flex-1 [#view-graph_&]:min-h-0" }, [graphHost, detailPanel]);
   const songLegend = buildSongLegend();
   const rawLegend = buildGraphLegend();
   section.appendChild(labelEl);
@@ -602,7 +602,7 @@ export function createGraphEditor() {
   const redo = () => step(redoStack, undoStack, "Redid");
 
   // A short note under the toolbar for what just happened.
-  const flashEl = el("p", { className: "graph-flash", hidden: true });
+  const flashEl = el("p", { className: "graph-flash font-sans text-[11px] text-secondary -mt-1 mr-0 mb-2 ml-0", hidden: true });
   let flashTimer = null;
   function flash(text) {
     flashEl.textContent = text;
@@ -745,7 +745,7 @@ export function createGraphEditor() {
       el("p", { className: "graph-detail-type", text: [friendlyType(data.entry_type), meta].filter(Boolean).join(" · ") })
     );
     const role = roleText(data);
-    if (role) detailPanel.appendChild(el("p", { className: "graph-detail-role", text: role }));
+    if (role) detailPanel.appendChild(el("p", { className: "graph-detail-role text-[13px] mt-0 mr-0 mb-2 ml-0", text: role }));
     const sources = data.sources || [];
     if (sources.length) {
       const stamps = el("div", { className: "stamps" });
@@ -798,7 +798,7 @@ export function createGraphEditor() {
 
   // Edit actions for one or more versions in song view.
   function songActions(nodes) {
-    const box = el("div", { className: "graph-detail-edition" });
+    const box = el("div", { className: "graph-detail-edition mt-2.5 pt-2.5 border-t border-t-base-300" });
     const inSong = nodes.filter((n) => n.inSong);
     const outside = nodes.filter((n) => !n.inSong);
     const ids = (list) => list.map((n) => n.entry_id);
@@ -808,7 +808,7 @@ export function createGraphEditor() {
       );
       const kind = kindSelect("cover");
       box.appendChild(
-        el("div", { className: "graph-detail-relate" }, [
+        el("div", { className: "graph-detail-relate flex gap-1.5 mt-2.5 pt-2.5 border-t border-t-base-300 [.graph-detail-edition_&]:flex-wrap [.graph-detail-edition_&]:mt-1 [.graph-detail-edition_&]:pt-0 [.graph-detail-edition_&]:border-t-0" }, [
           kind,
           button("Attach under…", () => startPickParent(outside, kind.value)),
         ])
@@ -841,7 +841,7 @@ export function createGraphEditor() {
       flash(label);
       refreshAfterEdit(currentEntryId);
     });
-    box.appendChild(el("div", { className: "graph-detail-relate" }, [kind, relabel]));
+    box.appendChild(el("div", { className: "graph-detail-relate flex gap-1.5 mt-2.5 pt-2.5 border-t border-t-base-300 [.graph-detail-edition_&]:flex-wrap [.graph-detail-edition_&]:mt-1 [.graph-detail-edition_&]:pt-0 [.graph-detail-edition_&]:border-t-0" }, [kind, relabel]));
     const actions = el("div", { className: "graph-detail-actions" });
     if (single && !single.isOriginal) {
       actions.appendChild(
@@ -930,7 +930,7 @@ export function createGraphEditor() {
     const nodes = [...selection].map((id) => currentNodesById.get(id)).filter(Boolean);
     detailPanel.innerHTML = "";
     detailPanel.appendChild(el("p", { className: "graph-detail-title", text: `${nodes.length} selected` }));
-    const list = el("ul", { className: "graph-selection-list" });
+    const list = el("ul", { className: "graph-selection-list mt-0 mr-0 mb-1 ml-0 pl-4.5 text-[12px] max-h-[9em] overflow-y-auto" });
     for (const n of nodes) list.appendChild(el("li", { text: `${nodeName(n)} · ${catalogNo(n.entry_id)}` }));
     detailPanel.appendChild(list);
     if (editing && viewMode === "song") detailPanel.appendChild(songActions(nodes));
@@ -1063,7 +1063,7 @@ export function createGraphEditor() {
   svg.appendChild(defs);
   svg.appendChild(viewport);
   graphHost.appendChild(svg);
-  const hoverLabel = el("div", { className: "graph-hover-label", hidden: true });
+  const hoverLabel = el("div", { className: "graph-hover-label absolute z-5 pointer-events-none bg-base-content text-base-100 font-sans text-[11px] py-[3px] px-1.5 max-w-[220px] whitespace-nowrap overflow-hidden text-ellipsis [transform:translate(-50%,_-130%)]", hidden: true });
   graphHost.appendChild(hoverLabel);
 
   // Labels stay a fixed screen size/offset regardless of zoom, the same
@@ -2239,7 +2239,7 @@ export function createGraphEditor() {
       sync();
       detailPanel.appendChild(line);
       const kind = kindSelect("cover");
-      detailPanel.appendChild(el("div", { className: "graph-detail-fields" }, [kind]));
+      detailPanel.appendChild(el("div", { className: "graph-detail-fields flex flex-wrap gap-1.5" }, [kind]));
       detailPanel.appendChild(
         el("div", { className: "graph-detail-actions" }, [
           button("Save", () => chooseParent({ nodes: [to], transformation: kind.value }, from)),
@@ -2263,7 +2263,7 @@ export function createGraphEditor() {
       (side) => `${truncateLabel(nodeName(side === "a" ? nodeA : nodeB), 40)} (${catalogNo(side === "a" ? a : b)})`,
       { identity: true }
     );
-    detailPanel.appendChild(el("div", { className: "graph-detail-fields" }, connection.elements));
+    detailPanel.appendChild(el("div", { className: "graph-detail-fields flex flex-wrap gap-1.5" }, connection.elements));
     const [kindEl, originalEl] = connection.elements;
     const create = () => {
       touch(a, b);
@@ -2354,7 +2354,7 @@ export function createGraphEditor() {
       { className: "graph-detail-relate-select", "aria-label": "Other relation" },
       OTHER_RELATE_KINDS.map((kind) => el("option", { value: kind, text: friendlyType(kind) }))
     );
-    return el("div", { className: "graph-detail-relate" }, [
+    return el("div", { className: "graph-detail-relate flex gap-1.5 mt-2.5 pt-2.5 border-t border-t-base-300 [.graph-detail-edition_&]:flex-wrap [.graph-detail-edition_&]:mt-1 [.graph-detail-edition_&]:pt-0 [.graph-detail-edition_&]:border-t-0" }, [
       select,
       el("button", {
         className: "btn btn-sm",
@@ -2416,9 +2416,9 @@ export function createGraphEditor() {
         transformation: kind.value || null,
       });
     };
-    return el("div", { className: "graph-detail-edition" }, [
+    return el("div", { className: "graph-detail-edition mt-2.5 pt-2.5 border-t border-t-base-300" }, [
       el("p", { className: "graph-detail-empty", text: d.enabled ? "Edit as an edition:" : "Accept as an edition:" }),
-      el("div", { className: "graph-detail-relate" }, [
+      el("div", { className: "graph-detail-relate flex gap-1.5 mt-2.5 pt-2.5 border-t border-t-base-300 [.graph-detail-edition_&]:flex-wrap [.graph-detail-edition_&]:mt-1 [.graph-detail-edition_&]:pt-0 [.graph-detail-edition_&]:border-t-0" }, [
         original,
         kind,
         el("button", { className: "btn btn-sm", type: "button", text: "Save", onclick: save }),
@@ -2653,9 +2653,9 @@ export function createGraphEditor() {
   // "Add to graph": search the library here and drag a result onto the
   // graph, or click it to drop it in beside the anchor.
   const addBtn = el("button", { className: "btn btn-sm", type: "button", text: "Add to graph…" });
-  const addPanel = el("div", { className: "graph-add", hidden: true });
+  const addPanel = el("div", { className: "graph-add relative z-30 my-2.5 mx-0 p-3 border border-base-300 rounded-box bg-base-200", hidden: true });
   const addInput = el("input", { type: "search", placeholder: "Search the library to add an entry", "aria-label": "Search the library to add an entry", autocomplete: "off" });
-  const addStatus = el("p", { className: "graph-add-status", hidden: true });
+  const addStatus = el("p", { className: "graph-add-status mt-2 mr-0.5 mb-0 ml-0.5 text-base-content/68", hidden: true });
   const addList = el("ul", { className: "menu results graph-add-results", role: "listbox" });
   addPanel.append(addInput, addStatus, addList);
   let addToken = 0;
@@ -2691,7 +2691,7 @@ export function createGraphEditor() {
   section.appendChild(addPanel);
 
   const mergeBtn = el("button", { className: "btn btn-sm", type: "button", text: "Merge with…" });
-  const pickerHost = el("div", { className: "merge-picker", hidden: true });
+  const pickerHost = el("div", { className: "merge-picker mt-2.5 border border-base-300 bg-base-200 p-2.5", hidden: true });
   mergeBtn.addEventListener("click", () => {
     pickerHost.hidden = !pickerHost.hidden;
     if (!pickerHost.hidden) {
@@ -2702,7 +2702,7 @@ export function createGraphEditor() {
   section.appendChild(pickerHost);
 
   const relateBtn = el("button", { className: "btn btn-sm", type: "button", text: "Relate as…" });
-  const relatePickerHost = el("div", { className: "merge-picker", hidden: true });
+  const relatePickerHost = el("div", { className: "merge-picker mt-2.5 border border-base-300 bg-base-200 p-2.5", hidden: true });
   relateBtn.addEventListener("click", () => {
     relatePickerHost.hidden = !relatePickerHost.hidden;
     if (!relatePickerHost.hidden) {
@@ -2773,7 +2773,7 @@ export function createGraphEditor() {
 // nested inside the entry-detail card. No parking spot needed anymore.
 export const graphEditor = createGraphEditor();
 
-export const graphEmptyEl = el("div", { className: "graph-empty" }, [
+export const graphEmptyEl = el("div", { className: "graph-empty max-w-[520px] mt-[12vh] mr-auto mb-0 ml-auto py-0 px-4 text-center text-base-content/68" }, [
   el("p", { className: "lede", text: "Nothing to show yet." }),
   el("p", { className: "sub", text: "Search your library, then open an entry's Graph tab to inspect an entry's relations." }),
 ]);

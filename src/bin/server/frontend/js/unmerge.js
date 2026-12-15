@@ -15,7 +15,7 @@ import { el } from "./util.js";
 // re-imports included, until it's undone from the list below.
 export function mountUnmerge(host, entry) {
   const entryId = entry.entry_id;
-  const panel = el("div", { className: "merge-picker", hidden: true });
+  const panel = el("div", { className: "merge-picker mt-2.5 border border-base-300 bg-base-200 p-2.5", hidden: true });
   const toggle = el("button", {
     className: "btn btn-sm",
     type: "button",
@@ -34,7 +34,7 @@ export async function loadUnmerge(panel, entryId) {
   try {
     data = await api(`/api/entries/${entryId}/identity`);
   } catch (err) {
-    panel.replaceChildren(el("p", { className: "merge-picker-error", text: err.message }));
+    panel.replaceChildren(el("p", { className: "merge-picker-error text-error text-[12px] mt-2 mr-0 mb-0 ml-0", text: err.message }));
     return;
   }
   panel.replaceChildren();
@@ -52,7 +52,7 @@ export async function loadUnmerge(panel, entryId) {
     const name = names.get(key(p));
     return name ? `${source} “${name}”` : `${source} ${tagOf(p)}`;
   };
-  const errorEl = el("p", { className: "merge-picker-error", hidden: true });
+  const errorEl = el("p", { className: "merge-picker-error text-error text-[12px] mt-2 mr-0 mb-0 ml-0", hidden: true });
 
   if (data.pairs.length < 2) {
     panel.appendChild(el("p", { className: "merge-picker-hint", text: "Only one source here; nothing to split off." }));
@@ -121,9 +121,9 @@ export async function loadUnmerge(panel, entryId) {
         }
       };
       panel.appendChild(
-        el("div", { className: "unmerge-barrier" }, [
-          el("span", { className: "unmerge-barrier-name", text: b.name }),
-          el("span", { className: "unmerge-flag", text: origin }),
+        el("div", { className: "unmerge-barrier flex flex-wrap gap-y-1 gap-x-2.5 items-baseline py-[5px] px-0 border-t border-t-base-300 text-[12px]" }, [
+          el("span", { className: "unmerge-barrier-name [overflow-wrap:anywhere]", text: b.name }),
+          el("span", { className: "unmerge-flag font-sans text-[11px] text-base-content/48", text: origin }),
           ...others.map((id) => entryLink(id, catalogNo(id))),
           undo,
         ])
@@ -202,7 +202,7 @@ export function identityGraph(data, { key, pairLabel, tagOf, onSplit }) {
       );
   }
 
-  const wrap = el("div", { className: "unmerge-graph" });
+  const wrap = el("div", { className: "unmerge-graph h-[380px] border border-base-300 bg-base-100 mb-2 [touch-action:none] cursor-crosshair" });
   const svg = svgEl("svg", { class: "graph-svg", viewBox: `0 0 ${UNMERGE_W} ${UNMERGE_H}` });
   const viewport = svgEl("g");
   const hullLayer = svgEl("g");
@@ -213,15 +213,15 @@ export function identityGraph(data, { key, pairLabel, tagOf, onSplit }) {
   viewport.append(hullLayer, edgeLayer, nodeLayer, labelLayer, cutPath);
   svg.appendChild(viewport);
   wrap.appendChild(svg);
-  const info = el("p", { className: "merge-picker-hint unmerge-info" });
-  const partsEl = el("ul", { className: "unmerge-parts" });
+  const info = el("p", { className: "merge-picker-hint unmerge-info min-h-[1.5em] [overflow-wrap:anywhere]" });
+  const partsEl = el("ul", { className: "unmerge-parts list-none mt-0 mr-0 mb-2.5 ml-0 p-0 text-[13px]" });
   const submit = el("button", { className: "btn btn-sm", type: "button", text: "Split" });
   const reset = el("button", { className: "btn btn-sm", type: "button", text: "Restore all lines" });
   const box = el("div", {}, [
     wrap,
     info,
     partsEl,
-    el("div", { className: "unmerge-actions" }, [submit, reset]),
+    el("div", { className: "unmerge-actions flex gap-2" }, [submit, reset]),
   ]);
 
   let selected = null;
@@ -366,13 +366,13 @@ export function identityGraph(data, { key, pairLabel, tagOf, onSplit }) {
         ? current.map((part, i) => {
             const named = part.members.find((n) => n.pair.name) || part.members[0];
             const n = part.members.length;
-            const swatch = el("span", { className: "unmerge-swatch" });
+            const swatch = el("span", { className: "unmerge-swatch flex-none w-2.5 h-2.5 border border-base-content/48 rounded-[50%]" });
             swatch.style.background = part.loose ? "transparent" : UNMERGE_GROUP_COLORS[i % UNMERGE_GROUP_COLORS.length];
             const keep =
               part.loose || i === 0
                 ? null
                 : el("button", {
-                    className: "btn btn-sm unmerge-keep",
+                    className: "btn btn-sm unmerge-keep [.unmerge-parts_&]:py-px [.unmerge-parts_&]:px-1.5 [.unmerge-parts_&]:text-[11px]",
                     type: "button",
                     text: "keep the entry here",
                     onclick: () => {
@@ -384,7 +384,7 @@ export function identityGraph(data, { key, pairLabel, tagOf, onSplit }) {
               swatch,
               el("span", { text: part.loose ? `${n} bare link${n === 1 ? "" : "s"}` : nameOf(named) }),
               el("span", {
-                className: "unmerge-flag",
+                className: "unmerge-flag font-sans text-[11px] text-base-content/48",
                 text: part.loose
                   ? "not pinned; follows its other links"
                   : `${n} source${n === 1 ? "" : "s"}${i === 0 ? " · keeps this entry" : ""}`,
@@ -444,11 +444,11 @@ export function identityGraph(data, { key, pairLabel, tagOf, onSplit }) {
         : null;
     const href = n.pair.identifier.startsWith("http") ? n.pair.identifier : null;
     info.replaceChildren(
-      el("span", { className: "unmerge-selected" }, [
+      el("span", { className: "unmerge-selected flex flex-wrap gap-y-1.5 gap-x-2.5 items-baseline" }, [
         href
           ? el("a", { href, target: "_blank", rel: "noopener noreferrer", text: pairLabel(n.pair) })
           : el("span", { text: pairLabel(n.pair) }),
-        n.pair.fetched ? null : el("span", { className: "unmerge-flag", text: "only linked" }),
+        n.pair.fetched ? null : el("span", { className: "unmerge-flag font-sans text-[11px] text-base-content/48", text: "only linked" }),
         action(`Cut the ${stated.length} line${stated.length === 1 ? "" : "s"} it stated`, stated, true),
         action(`Cut all ${own.length} of its lines`, own, true),
         action("Restore its lines", own, false),
@@ -534,7 +534,7 @@ export function privacyChip(row) {
   const chip = el("button", {
     type: "button",
     className:
-      "privacy-chip" +
+      "privacy-chip border border-base-300 bg-base-100 py-1 px-2 font-sans text-[11px] text-secondary cursor-pointer hover:text-base-content hover:border-base-content/68 [&.is-hidden]:text-error [&.is-unknown]:text-base-content/48 [&.is-manual]:border-primary" +
       (shared ? "" : effective ? " is-hidden" : " is-unknown") +
       (row.manual ? " is-manual" : ""),
     text: effective || "unknown",

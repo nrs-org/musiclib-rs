@@ -440,7 +440,7 @@ export const ShuffleMix = (() => {
     syncers.push(() => {
       options.forEach(([value], i) => buttons[i].setAttribute("aria-pressed", String(settings[key] === value)));
     });
-    return el("span", { className: "join mix-seg", role: "group", "aria-label": label }, buttons);
+    return el("span", { className: "join mix-seg [.np-head_&]:flex-1 [.np-head_&]:min-w-0", role: "group", "aria-label": label }, buttons);
   }
 
   function check(key, label) {
@@ -449,13 +449,13 @@ export const ShuffleMix = (() => {
     syncers.push(() => {
       box.checked = settings[key];
     });
-    return el("label", { className: "flex cursor-pointer items-center gap-2 mix-check" }, [box, el("span", { text: label })]);
+    return el("label", { className: "cursor-pointer mix-check inline-flex items-center gap-1.5" }, [box, el("span", { text: label })]);
   }
 
   function tierRow(tier, label, extra) {
     const box = el("input", { type: "checkbox", "aria-label": `Use ${label.toLowerCase()}` });
     box.onchange = () => set({ [`${tier}On`]: box.checked });
-    const count = el("span", { className: "mix-count" });
+    const count = el("span", { className: "mix-count font-sans text-[11px] text-base-content/48" });
     refs[`count_${tier}`] = count;
     const input = el("input", { type: "range", min: 0, max: 2, step: 0.05, "aria-label": `${label} weight` });
     input.oninput = () => set({ [tier]: Number(input.value) });
@@ -483,7 +483,7 @@ export const ShuffleMix = (() => {
   }
 
   function group(title, children) {
-    return el("div", { className: "mix-group" }, [el("h3", { text: title }), ...children]);
+    return el("div", { className: "mix-group mt-5.5" }, [el("h3", { text: title }), ...children]);
   }
 
   function presetMatches(p) {
@@ -502,14 +502,14 @@ export const ShuffleMix = (() => {
       PRESETS.forEach((p, i) => presetButtons[i].setAttribute("aria-pressed", String(presetMatches(p))));
     });
 
-    refs.pool = el("div", { className: "mix-pool" });
-    refs.bar = el("div", { className: "mix-bar", role: "img" });
-    refs.legend = el("div", { className: "mix-legend" });
+    refs.pool = el("div", { className: "mix-pool text-[12px] text-base-content/68 flex items-center gap-2 flex-wrap mt-0 mr-0 mb-3.5 ml-0 [&.is-error]:text-error" });
+    refs.bar = el("div", { className: "mix-bar flex h-4 border border-base-300 bg-base-200 overflow-hidden", role: "img" });
+    refs.legend = el("div", { className: "mix-legend flex gap-y-1.5 gap-x-3.5 flex-wrap text-[12px] text-base-content/68 mt-1.5 mr-0 mb-1 ml-0" });
     refs.chart = el("div", { className: "mix-chart" });
-    refs.stats = el("div", { className: "mix-stats" });
-    refs.held = el("span", { className: "mix-count" });
-    refs.likely = el("ol", { className: "mix-list" });
-    refs.preview = el("ol", { className: "mix-list", hidden: true });
+    refs.stats = el("div", { className: "mix-stats grid grid-cols-[repeat(auto-fit,_minmax(140px,_1fr))] gap-2 mt-2.5" });
+    refs.held = el("span", { className: "mix-count font-sans text-[11px] text-base-content/48" });
+    refs.likely = el("ol", { className: "mix-list list-none m-0 p-0 border border-base-300" });
+    refs.preview = el("ol", { className: "mix-list list-none m-0 p-0 border border-base-300", hidden: true });
     refs.playPreview = el("button", {
       className: "btn btn-sm",
       type: "button",
@@ -519,9 +519,9 @@ export const ShuffleMix = (() => {
     });
 
     sectionEl = el("div", { className: "mix-editor" }, [
-      el("div", { className: "mix-head" }, [
+      el("div", { className: "mix-head flex items-baseline justify-between gap-3 flex-wrap" }, [
         el("h3", { text: "Mix settings" }),
-        el("span", { className: "join mix-seg", role: "group", "aria-label": "Presets" }, presetButtons),
+        el("span", { className: "join mix-seg [.np-head_&]:flex-1 [.np-head_&]:min-w-0", role: "group", "aria-label": "Presets" }, presetButtons),
       ]),
       el("p", {
         className: "sub",
@@ -636,7 +636,7 @@ export const ShuffleMix = (() => {
       group("Most likely familiar picks per batch", [refs.likely]),
 
       group("Try it", [
-        el("div", { className: "mix-actions" }, [
+        el("div", { className: "mix-actions flex gap-2 flex-wrap my-2.5 mx-0" }, [
           el("button", {
             className: "btn btn-sm",
             type: "button",
@@ -745,7 +745,7 @@ export const ShuffleMix = (() => {
     bins.forEach((n, i) => {
       if (!n) return;
       const h = (n / bmax) * ih * 0.9;
-      rects += `<rect class="bin" x="${(pad.l + (i / BINS) * iw).toFixed(1)}" y="${(pad.t + ih - h).toFixed(1)}" width="${Math.max(1, iw / BINS - 1).toFixed(1)}" height="${h.toFixed(1)}"></rect>`;
+      rects += `<rect class="bin [.mix-chart_&]:[fill:var(--paper-deeper)]" x="${(pad.l + (i / BINS) * iw).toFixed(1)}" y="${(pad.t + ih - h).toFixed(1)}" width="${Math.max(1, iw / BINS - 1).toFixed(1)}" height="${h.toFixed(1)}"></rect>`;
     });
     // Relative odds of one pick as a function of value, before cooldown.
     const s = settings;
@@ -764,8 +764,8 @@ export const ShuffleMix = (() => {
     host.innerHTML =
       `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Familiar tracks by value, with the odds curve">` +
       rects +
-      `<line class="axis" x1="${pad.l}" y1="${pad.t + ih}" x2="${W - pad.r}" y2="${pad.t + ih}"></line>` +
-      `<polyline class="curve" points="${pts.join(" ")}"></polyline>` +
+      `<line class="axis [.mix-chart_&]:[stroke:var(--rail)]" x1="${pad.l}" y1="${pad.t + ih}" x2="${W - pad.r}" y2="${pad.t + ih}"></line>` +
+      `<polyline class="curve [.mix-chart_&]:[fill:none] [.mix-chart_&]:[stroke:var(--brass)] [.mix-chart_&]:[stroke-width:1.6]" points="${pts.join(" ")}"></polyline>` +
       `<text x="${pad.l}" y="${H - 4}">0</text>` +
       `<text x="${W - pad.r}" y="${H - 4}" text-anchor="end">value ${vmax.toFixed(2)}</text>` +
       `<text x="${W - pad.r}" y="${pad.t + 2}" text-anchor="end" dominant-baseline="hanging">odds per pick</text>` +
@@ -773,7 +773,7 @@ export const ShuffleMix = (() => {
   }
 
   function stat(value, label) {
-    return el("div", { className: "mix-stat" }, [el("b", { text: value }), el("span", { text: label })]);
+    return el("div", { className: "mix-stat border border-base-300 bg-base-200 py-[7px] px-[9px]" }, [el("b", { text: value }), el("span", { text: label })]);
   }
 
   function renderDerived() {
@@ -804,7 +804,7 @@ export const ShuffleMix = (() => {
     for (const t of TIERS) {
       if (per[t] > 0) refs.bar.append(el("span", { style: `flex-grow:${per[t]};background:${TIER_COLOR[t]}` }));
     }
-    if (newCount > 0) refs.bar.append(el("span", { className: "mix-new", style: `flex-grow:${newCount}` }));
+    if (newCount > 0) refs.bar.append(el("span", { className: "mix-new [background:repeating-linear-gradient(135deg,_var(--ink-faint)_0_1.5px,_transparent_1.5px_5px)]", style: `flex-grow:${newCount}` }));
     refs.bar.setAttribute(
       "aria-label",
       `Per batch of ${n}: ${Math.round(familiarCount)} familiar, ${Math.round(newCount)} new`
@@ -821,7 +821,7 @@ export const ShuffleMix = (() => {
     }
     refs.legend.append(
       el("span", {}, [
-        el("span", { className: "mix-swatch mix-new" }),
+        el("span", { className: "mix-swatch mix-new [background:repeating-linear-gradient(135deg,_var(--ink-faint)_0_1.5px,_transparent_1.5px_5px)]" }),
         document.createTextNode("New "),
         el("b", { text: newCount.toFixed(newCount < 10 ? 1 : 0) }),
       ]),
@@ -876,7 +876,7 @@ export const ShuffleMix = (() => {
           ]),
           el("span", { className: "why", text: whyText(r) }),
           el("span", { className: "p", text: fmtPct(p) }),
-          el("span", { className: "meter", style: `width:${(p * 100).toFixed(1)}%` }),
+          el("span", { className: "meter [.mix-list_&]:absolute [.mix-list_&]:left-0 [.mix-list_&]:bottom-0 [.mix-list_&]:h-0.5 [.mix-list_&]:bg-primary [.mix-list_&]:opacity-60", style: `width:${(p * 100).toFixed(1)}%` }),
         ])
       );
     });

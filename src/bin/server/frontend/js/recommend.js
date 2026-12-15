@@ -411,7 +411,7 @@ export const Recommend = (() => {
     batch.value = String(d.shuffleBatch);
     batch.onchange = () => change((x) => (x.shuffleBatch = Number(batch.value)), true);
     root.appendChild(
-      el("div", { className: "profile-uses" }, [
+      el("div", { className: "profile-uses flex flex-wrap gap-y-2.5 gap-x-5.5 mt-0 mr-0 mb-4 ml-0" }, [
         el("label", {}, [el("span", { text: "Auto-recommend" }), autoSel]),
         el("label", {}, [el("span", { text: "Shuffle all" }), shuffleSel]),
         el("label", {}, [el("span", { text: "Shuffle all batch" }), batch]),
@@ -421,7 +421,7 @@ export const Recommend = (() => {
     root.appendChild(
       el(
         "ul",
-        { className: "profile-list" },
+        { className: "profile-list list-none mt-0 mr-0 mb-2.5 ml-0 p-0 border border-base-300" },
         d.profiles.map((p, i) => {
           const swatch = el("span", { className: "swatch" });
           swatch.style.background = PALETTE[i % PALETTE.length];
@@ -460,7 +460,7 @@ export const Recommend = (() => {
       selected = id;
       render();
     };
-    root.appendChild(el("div", { className: "profile-add" }, [add]));
+    root.appendChild(el("div", { className: "profile-add mt-0 mr-0 mb-3 ml-0" }, [add]));
 
     const p = byId(d, selected);
     if (p) root.appendChild(editor(d, p));
@@ -474,7 +474,7 @@ export const Recommend = (() => {
     };
     const used = d.auto === p.id || d.shuffle === p.id;
     const inBlends = d.profiles.filter((b) => b.type === "blend" && b.settings.parts.some((pt) => pt.profile === p.id));
-    const head = el("div", { className: "profile-head" }, [
+    const head = el("div", { className: "profile-head flex flex-wrap items-center gap-2 mb-2.5" }, [
       name,
       el("button", {
         type: "button",
@@ -515,7 +515,7 @@ export const Recommend = (() => {
     } else {
       body.append(...radioEditor(p));
     }
-    return el("div", { className: "profile-editor" }, [head, note, body]);
+    return el("div", { className: "profile-editor border border-base-300 pt-3.5 pr-4 pb-1.5 pl-4 mt-1.5" }, [head, note, body]);
   }
 
   function setSetting(id, patch, structural = false) {
@@ -535,7 +535,7 @@ export const Recommend = (() => {
     const box = el("input", { type: "checkbox" });
     box.checked = value;
     box.onchange = () => onChange(box.checked);
-    return el("label", { className: "flex cursor-pointer items-center gap-2 mix-check" }, [box, el("span", { text: label })]);
+    return el("label", { className: "cursor-pointer mix-check inline-flex items-center gap-1.5" }, [box, el("span", { text: label })]);
   }
 
   function radioEditor(p) {
@@ -624,7 +624,7 @@ export const Recommend = (() => {
           b.settings.parts.push({ profile: id, share });
         }, true);
       };
-      box.appendChild(el("div", { className: "profile-add" }, [add]));
+      box.appendChild(el("div", { className: "profile-add mt-0 mr-0 mb-3 ml-0" }, [add]));
     }
     box.appendChild(el("p", {
       className: "sub",
@@ -657,12 +657,12 @@ export const Recommend = (() => {
     };
 
     const segs = names.map((_, i) => {
-      const seg = el("span", { className: "split-seg" });
+      const seg = el("span", { className: "split-seg absolute top-0 bottom-0 flex items-center justify-center overflow-hidden whitespace-nowrap font-sans text-[11px] text-base-100 first:rounded-[4px_0_0_4px] [&:nth-last-child(1_of_.split-seg)]:rounded-[0_4px_4px_0]" });
       seg.style.background = colorOf(i);
       return seg;
     });
     const handles = names.slice(0, -1).map((_, i) => {
-      const handle = el("span", { className: "split-handle", role: "slider", tabindex: "0", "aria-label": `${names[i]} | ${names[i + 1]}` });
+      const handle = el("span", { className: "split-handle focus-visible:outline-none", role: "slider", tabindex: "0", "aria-label": `${names[i]} | ${names[i + 1]}` });
       const bounds = (v) => {
         const lower = v.slice(0, i).reduce((a, b) => a + b, 0);
         return [lower, lower + v[i] + v[i + 1]];
@@ -705,7 +705,7 @@ export const Recommend = (() => {
       };
       return handle;
     });
-    const bar = el("div", { className: "split-bar" }, [...segs, ...handles]);
+    const bar = el("div", { className: "split-bar relative h-6 mt-1 mr-0 mb-0.5 ml-0 rounded-[4px] bg-(--paper-deeper)" }, [...segs, ...handles]);
 
     const inputs = names.map((name, i) => {
       const input = el("input", { type: "number", min: "0", max: "100", step: "5", "aria-label": `${name} share in percent` });
@@ -720,16 +720,16 @@ export const Recommend = (() => {
       };
       return input;
     });
-    const chips = el("div", { className: "split-chips" }, [
+    const chips = el("div", { className: "split-chips flex flex-wrap items-center gap-y-1 gap-x-3.5 text-[12px] text-base-content/68" }, [
       ...names.map((name, i) => {
-        const swatch = el("span", { className: "split-swatch" });
+        const swatch = el("span", { className: "split-swatch w-[9px] h-[9px] rounded-[2px]" });
         swatch.style.background = colorOf(i);
-        return el("span", { className: "split-chip" }, [
+        return el("span", { className: "split-chip inline-flex items-center gap-[5px]" }, [
           swatch,
           el("span", { text: name }),
           inputs[i],
           el("span", { text: "%" }),
-          el("button", { type: "button", className: "btn btn-xs btn-circle btn-ghost chip-x", text: "×", "aria-label": `Remove ${name}`, onclick: () => onRemove(i) }),
+          el("button", { type: "button", className: "btn btn-xs btn-circle btn-ghost chip-x [.split-chip_&]:border-0 [.split-chip_&]:py-0 [.split-chip_&]:px-0.5 [.split-chip_&]:bg-none [.split-chip_&]:[font:inherit] [.split-chip_&]:text-base-content/48 [.split-chip_&]:cursor-pointer [.split-chip_&:hover]:text-error", text: "×", "aria-label": `Remove ${name}`, onclick: () => onRemove(i) }),
         ]);
       }),
       names.length > 1
@@ -755,7 +755,7 @@ export const Recommend = (() => {
       });
     }
     paint(values);
-    return el("div", { className: "split-editor" }, [bar, chips]);
+    return el("div", { className: "split-editor mt-0 mr-0 mb-2.5 ml-0" }, [bar, chips]);
   }
 
   // ---------- rail ----------

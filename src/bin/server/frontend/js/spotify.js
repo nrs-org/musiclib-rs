@@ -452,9 +452,9 @@ export const Spotify = (() => {
         })
       );
     }
-    panelEl.appendChild(el("div", { className: "rail-foot-row" }, [input, ...buttons]));
+    panelEl.appendChild(el("div", { className: "rail-foot-row flex gap-1.5" }, [input, ...buttons]));
     panelEl.appendChild(
-      el("div", { className: "redirect-box" }, [
+      el("div", { className: "redirect-box mt-2 flex items-center gap-1.5 border border-base-300 bg-base-200 pt-[5px] pr-1.5 pb-[5px] pl-2" }, [
         el("code", { text: REDIRECT_URI }),
         el("button", {
           className: "btn btn-sm",
@@ -477,7 +477,7 @@ export const Spotify = (() => {
     panelEl.innerHTML = "";
     const dot = el("span", { className: "dot" + (isConnected() ? " on" : "") });
     const label = el("span", { text: isConnected() ? "Spotify connected" : "Spotify" });
-    panelEl.appendChild(el("p", { className: "rail-foot-label" }, [dot, label]));
+    panelEl.appendChild(el("p", { className: "rail-foot-label flex items-center gap-1.5 font-sans text-[11px] text-base-content/68 mt-0 mr-0 mb-2 ml-0" }, [dot, label]));
     if (!statusLoaded) return;
 
     if (isConnected()) {
@@ -492,7 +492,7 @@ export const Spotify = (() => {
       );
     } else if (getClientId() && !editingClientId) {
       panelEl.appendChild(
-        el("div", { className: "rail-foot-row" }, [
+        el("div", { className: "rail-foot-row flex gap-1.5" }, [
           el("button", { className: "btn btn-sm", type: "button", onclick: startConnect, text: "Connect" }),
           el("button", {
             className: "btn btn-sm",

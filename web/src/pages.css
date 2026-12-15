@@ -136,23 +136,11 @@
     flex: 1;
   }
 
-  .result-text {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-width: 0;
-  }
 
-  .result-title {
-    display: block;
-    overflow-wrap: anywhere;
-  }
 
-  /* The edition that matched, when it isn't the row's default one. */.result-edition {
-    font-size: 12px;
-    color: var(--ink-faint);
-    overflow-wrap: anywhere;
-  }
+
+
+  /* The edition that matched, when it isn't the row's default one. */
 
   .result-thumb {
     width: 32px;
@@ -160,29 +148,13 @@
     border-radius: 3px;
   }
 
-  .result-thumb .art-initial { font-size: 14px; }
 
-  .rail-status {
-    margin: 0;
-    padding: 14px 18px;
-    color: var(--ink-soft);
-  }
 
-  .rail-foot {
-    border-top: 1px solid var(--rail);
-    padding: 12px 18px 16px;
-    flex: none;
-  }
 
-  .rail-foot-label {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-    margin: 0 0 8px;
-  }
+
+
+
+
 
   .rail-foot-label .dot {
     width: 6px;
@@ -201,10 +173,7 @@
     line-height: 1.4;
   }
 
-  .rail-foot-row {
-    display: flex;
-    gap: 6px;
-  }
+
 
   .rail-foot input[type="text"] {
     flex: 1;
@@ -219,15 +188,7 @@
   .rail-head-actions { display: inline-flex; flex: none; gap: 4px; }
   .rail-head-title .wordmark { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .redirect-box {
-    margin-top: 8px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    padding: 5px 6px 5px 8px;
-  }
+
 
   .redirect-box code {
     flex: 1;
@@ -245,29 +206,11 @@
     font-size: 12px;
   }
 
-  /* ---------- ingest: "add a song" panel + its job list ---------- */.ingest-jobs {
-    list-style: none;
-    margin: 10px 0 0;
-    padding: 0;
-  }
+  /* ---------- ingest: "add a song" panel + its job list ---------- */
 
-  .ingest-job {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 7px 0;
-    border-top: 1px solid var(--rail);
-  }
 
-  .ingest-job-status {
-    flex: none;
-    width: 14px;
-    height: 14px;
-    margin-top: 1px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
+
+
 
   .ingest-job-spinner {
     width: 10px;
@@ -285,67 +228,31 @@
     to { transform: rotate(360deg); }
   }
 
-  .ingest-job-status.done { color: var(--verdigris); }
-  .ingest-job-status.error { color: var(--danger); }
 
-  .ingest-job-body {
-    flex: 1;
-    min-width: 0;
-  }
 
-  .ingest-job-query {
-    overflow-wrap: anywhere;
-    color: var(--ink-soft);
-    font-size: 12px;
-  }
 
-  .ingest-job-detail {
-    margin: 2px 0 0;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-  }
 
-  .ingest-job-detail.error { color: var(--danger); }
+
+
+
+
+
+
 
   /* live activity panel: fetched/failed counters, recent fetch-event log,
      per-domain HTTP in-flight/done — the server-side answer to the `import`
      CLI's progress bars, rendered from `JobProgress.detail` (see
-     `ingest_progress::JobProgressSink`). */.ingest-job-activity {
-    margin-top: 4px;
-    padding: 6px 8px;
-    background: var(--paper-deep);
-    border: 1px solid var(--rail);
-  }
-
-  .ingest-job-counters {
-    margin: 0 0 4px;
-    display: flex;
-    gap: 10px;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-  }
-
-  .ingest-job-counter-failed { color: var(--danger); }
-
-  .ingest-job-failures {
-    margin: 0 0 4px;
-    font-family: var(--mono);
-    font-size: 10.5px;
-  }
+     `ingest_progress::JobProgressSink`). */
 
 
 
-  .ingest-job-failures-list {
-    list-style: none;
-    margin: 4px 0 0;
-    padding: 0;
-    max-height: 160px;
-    overflow-y: auto;
-    line-height: 1.5;
-    color: var(--ink-soft);
-  }
+
+
+
+
+
+
+
 
   .ingest-job-failures-list li {
     overflow-wrap: anywhere;
@@ -356,17 +263,7 @@
 
   .ingest-job-failures-list li:first-child { border-top: none; }
 
-  .ingest-job-log {
-    list-style: none;
-    margin: 0 0 4px;
-    padding: 0;
-    max-height: 96px;
-    overflow-y: auto;
-    font-family: var(--mono);
-    font-size: 10.5px;
-    line-height: 1.5;
-    color: var(--ink-faint);
-  }
+
 
   .ingest-job-log li {
     overflow-wrap: anywhere;
@@ -375,16 +272,7 @@
 
   .ingest-job-log li:last-child { color: var(--ink-soft); }
 
-  .ingest-job-domains {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 10px;
-    font-family: var(--mono);
-    font-size: 10.5px;
-  }
+
 
   .ingest-job-domains li {
     display: flex;
@@ -394,68 +282,24 @@
 
   .ingest-job-domains li.active { color: var(--brass); }
 
-  .ingest-job-domain-host { overflow-wrap: anywhere; }
 
-  .ingest-job-cancel {
-    flex: none;
-    border: 1px solid var(--rail);
-    background: none;
-    color: var(--ink-soft);
-    cursor: pointer;
-    font-size: 11px;
-    padding: 3px 8px;
-    line-height: 1;
-    align-self: flex-start;
-  }
 
-  @media (hover: hover) {
-    .ingest-job-cancel:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }}
-  .ingest-job-cancel:disabled { opacity: 0.6; cursor: default; }
 
-  .ingest-job-download {
-    flex: none;
-    border: 1px solid var(--rail);
-    background: none;
-    color: var(--ink-soft);
-    cursor: pointer;
-    font-size: 11px;
-    padding: 3px 8px;
-    line-height: 1;
-    align-self: flex-start;
-  }
 
-  @media (hover: hover) {
-    .ingest-job-download:hover { border-color: var(--brass); color: var(--brass); }}
 
-  .ingest-job-link {
-    display: inline-block;
-    margin-top: 2px;
-    border: none;
-    background: none;
-    padding: 0;
-    font: inherit;
-    font-size: 12px;
-    color: var(--verdigris);
-    text-decoration: none;
-    cursor: pointer;
-  }
 
-  @media (hover: hover) {
-    .ingest-job-link:hover { text-decoration: underline; }}
 
-  .ingest-job-dismiss {
-    flex: none;
-    border: none;
-    background: none;
-    color: var(--ink-faint);
-    cursor: pointer;
-    font-size: 13px;
-    padding: 0 2px;
-    line-height: 1;
-  }
 
-  @media (hover: hover) {
-    .ingest-job-dismiss:hover { color: var(--ink); }}
+
+
+
+
+
+
+
+
+
+
 
   /* ---------- import mode: dedicated full-page "add a song" screen,
      replacing the old rail-foot mini box — same job-row markup/CSS above,
@@ -465,98 +309,49 @@
     padding: 44px 28px 40px;
   }
 
-  .import-form {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 4px 0 6px;
-  }
 
-  .import-jobs .ingest-job {
-    padding: 10px 0;
-  }
 
-  .import-jobs .ingest-job-query {
-    font-size: 13px;
-  }
 
-  .import-jobs .ingest-job-detail,
-  .import-jobs .ingest-job-link {
-    font-size: 12px;
-  }
+
+
+
+
 
   /* ---------- jobs mode: running jobs, history (see the `Jobs` module) ---------- */
 
   /* ---------- the edge server: an always-on copy of the library ----------
      (docs/plan-edge-server.md). It plays and keeps basic edits; importing,
      jobs, curation and account logins stay on the PC. */
-  .edge-note {
-    margin: 2px 0 0;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-  }
-  .edge-note[data-pending]:not([data-pending="0"]) { color: var(--brass-ink); }
+
+
   html[data-server="edge"] #mode-switcher [data-mode="import"],
-  html[data-server="edge"] #mode-switcher [data-mode="jobs"],
-  html[data-server="edge"] .youtube-settings {
+html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
     display: none !important;
   }
 
-  .mode-badge {
-    display: inline-block;min-width: 1.4em;margin-left: 4px;}
 
-  .job-history { list-style: none; margin: 0 0 12px; padding: 0; }
-  .job-history-item { border-top: 1px solid var(--rail); }
-  .job-history-item:first-child { border-top: none; }
-  .job-row {
-    display: flex;
-    gap: 10px;
-    align-items: baseline;
-    width: 100%;
-    padding: 8px 0;
-    border: none;
-    background: none;
-    color: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
-  @media (hover: hover) {
-    .job-row:hover .job-row-label { color: var(--brass); }}
-  .job-mark { flex: none; width: 1.2em; font-family: var(--mono); font-size: 13px; }
-  .job-mark.done { color: var(--verdigris); }
-  .job-mark.error { color: var(--danger); }
-  .job-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .job-row-label { font-size: 14px; overflow-wrap: anywhere; }
-  .job-row-meta, .job-row-summary {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-    overflow-wrap: anywhere;
-  }
 
-  .roots-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-    margin-top: 28px;
-  }
+
+
+
+
+
+
+
+
+
+
+
+
+
   .roots-head .manifest-label { flex: 1; }
 
-  .roots-list { list-style: none; margin: 0; padding: 0; }
-  .root-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 10px;
-    padding: 9px 0;
-    border-top: 1px solid var(--rail);
-  }
-  .root-row:first-child { border-top: none; }
-  .root-row.disabled .root-title { color: var(--ink-soft); text-decoration: line-through; }
-  .root-main { flex: 1 1 240px; min-width: 0; }
-  .root-title { font-size: 14px; overflow-wrap: anywhere; }
+
+
+
+
+
+
   .root-meta {
     font-family: var(--mono);
     font-size: 11px;
@@ -565,11 +360,11 @@
   }
   .root-meta .ok { color: var(--verdigris); }
   .root-meta .failed { color: var(--danger); }
-  .root-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .root-edit { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
-  .entry-import { margin-top: 8px; }
-  .entry-import .root-actions + .root-actions { margin-top: 6px; }
-  .entry-import .root-actions[hidden] { display: none; }
+
+
+
+
+
 
   .preview {
     margin: 10px 0 4px;
@@ -577,11 +372,11 @@
     border: 1px solid var(--rail);
     background: var(--paper-deep);
   }
-  .preview-head { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
-  .preview-title { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+
+
   .preview-note { font-size: 12px; color: var(--ink-soft); margin: 4px 0; }
   .preview details { margin-top: 8px; }
-  .preview-rules, .preview-children { list-style: none; margin: 6px 0 0; padding: 0; }
+
   .preview-rules li {
     font-family: var(--mono);
     font-size: 11px;
@@ -595,17 +390,11 @@
     font-size: 13px;
     padding: 2px 0;
   }
-  .preview-child-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
   .preview-child-name a { color: inherit; }
-  .decision {
-    flex: none;
-    min-width: 7.5em;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-  }
-  .decision.fetch { color: var(--verdigris); }
-  .decision.undecided { color: var(--brass); }
+
+
+
 
   /* ---------- settings mode ---------- */.settings-view {
     max-width: 640px;
@@ -638,12 +427,7 @@
     width: 100%;max-width: 420px;}
   .youtube-settings select { margin: 0 0 10px;}
   .youtube-settings textarea { display: block;min-height: 6em;margin-bottom: 10px;}
-  .youtube-account {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 0 0 12px;
-  }
+
   .youtube-account img { width: 36px; height: 36px; border-radius: 50%; }
   .youtube-account p { margin: 0; }
   :is(.lastfm-settings, .discord-settings) input {
@@ -652,78 +436,30 @@
   .discord-settings code { overflow-wrap: anywhere; }
   .discord-settings label { margin-bottom: 12px; }
 
-  .provider-pref-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    border: 1px solid var(--rail);
-  }
-
-  .provider-pref-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 9px 10px;
-    background: var(--paper-deep);
-  }
-
-  .provider-pref-row + .provider-pref-row {
-    border-top: 1px solid var(--rail);
-  }
-
-  .provider-pref-rank {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-    width: 1.4em;
-    flex: none;
-  }
-
-  .provider-pref-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    flex: none;
-  }
-
-  .provider-pref-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .provider-pref-moves {
-    display: flex;
-    gap: 4px;
-    flex: none;
-  }
 
 
-  @media (hover: hover) {}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
   /* ---------- settings mode: shuffle mix ---------- */.settings-view.has-mix { max-width: 720px; }
 
-  .mix-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
 
-  .mix-pool {
-    font-size: 12px;
-    color: var(--ink-soft);
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin: 0 0 14px;
-  }
-  .mix-pool.is-error { color: var(--danger); }
+
+
+
 
   .mix-pool details { flex-basis: 100%; }
 
@@ -734,24 +470,11 @@
     overflow-y: auto;
   }
 
-  .mix-bar {
-    display: flex;
-    height: 16px;
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    overflow: hidden;
-  }
+
 
   .mix-bar span { transition: flex-grow 120ms ease-out; min-width: 0; }
 
-  .mix-legend {
-    display: flex;
-    gap: 6px 14px;
-    flex-wrap: wrap;
-    font-size: 12px;
-    color: var(--ink-soft);
-    margin: 6px 0 4px;
-  }
+
 
   .mix-legend b {
     font-family: var(--mono);
@@ -767,11 +490,9 @@
     vertical-align: 0;
   }
 
-  .mix-new {
-    background: repeating-linear-gradient(135deg, var(--ink-faint) 0 1.5px, transparent 1.5px 5px);
-  }
 
-  .mix-group { margin-top: 22px; }
+
+
 
   .mix-group h3 {
     font-family: var(--mono);
@@ -819,11 +540,7 @@
     text-align: right;
   }
 
-  .mix-count {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-  }
+
 
   .mix-hint {
     grid-column: 2 / -1;
@@ -831,17 +548,11 @@
     color: var(--ink-faint);
   }
 
-  .mix-check {
-    display: inline-flex;align-items: center;gap: 6px;}
+
 
   .mix-row.is-off > label { color: var(--ink-faint); }
 
-  /* Recommendation profiles (`Recommend`). */.profile-uses {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px 22px;
-    margin: 0 0 16px;
-  }
+  /* Recommendation profiles (`Recommend`). */
 
   .profile-uses label {
     display: flex;
@@ -853,12 +564,7 @@
 
   .profile-uses input { width: 6.5em; }
 
-  .profile-list {
-    list-style: none;
-    margin: 0 0 10px;
-    padding: 0;
-    border: 1px solid var(--rail);
-  }
+
 
   .profile-list li + li { border-top: 1px solid var(--rail); }
 
@@ -893,21 +599,11 @@
     overflow-wrap: anywhere;
   }
 
-  .profile-add { margin: 0 0 12px; }
 
-  .profile-editor {
-    border: 1px solid var(--rail);
-    padding: 14px 16px 6px;
-    margin-top: 6px;
-  }
 
-  .profile-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 10px;
-  }
+
+
+
 
   .profile-head input {
     flex: 1;min-width: 10em;}
@@ -919,45 +615,19 @@
     margin: 0;
   }
 
-  .split-editor { margin: 0 0 10px; }
-
-  .split-chip .chip-x {
-    border: 0;
-    padding: 0 2px;
-    background: none;
-    font: inherit;
-    color: var(--ink-faint);
-    cursor: pointer;
-  }
-
-  @media (hover: hover) {
-    .split-chip .chip-x:hover { color: var(--danger); }}
 
 
-  .split-bar {
-    position: relative;
-    height: 24px;
-    margin: 4px 0 2px;
-    border-radius: 4px;
-    background: var(--paper-deeper);
-  }
 
-  .split-seg {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    white-space: nowrap;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--paper);
-  }
 
-  .split-seg:first-child { border-radius: 4px 0 0 4px; }
-  .split-seg:nth-last-child(1 of .split-seg) { border-radius: 0 4px 4px 0; }
+
+
+
+
+
+
+
+
+
 
   .split-handle {
     position: absolute;
@@ -986,18 +656,11 @@
   .split-handle:focus-visible::after { background: var(--brass-ink); }
   @media (hover: hover) {
     .split-handle:hover::after { background: var(--brass-ink); }}
-  .split-handle:focus-visible { outline: none; }
 
-  .split-chips {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 14px;
-    font-size: 12px;
-    color: var(--ink-soft);
-  }
 
-  .split-chip { display: inline-flex; align-items: center; gap: 5px; }
+
+
+
 
   .split-chip input {
     width: 5em;
@@ -1006,7 +669,7 @@
     text-align: right;
   }
 
-  .split-swatch { width: 9px; height: 9px; border-radius: 2px; }
+
 
   .mix-chart svg {
     display: block;
@@ -1015,9 +678,9 @@
     overflow: visible;
   }
 
-  .mix-chart .bin { fill: var(--paper-deeper); }
-  .mix-chart .curve { fill: none; stroke: var(--brass); stroke-width: 1.6; }
-  .mix-chart .axis { stroke: var(--rail); }
+
+
+
   .mix-chart .floor { stroke: var(--danger); stroke-dasharray: 3 3; }
 
   .mix-chart text {
@@ -1026,18 +689,9 @@
     fill: var(--ink-faint);
   }
 
-  .mix-stats {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 8px;
-    margin-top: 10px;
-  }
 
-  .mix-stat {
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    padding: 7px 9px;
-  }
+
+
 
   .mix-stat b {
     display: block;
@@ -1049,12 +703,7 @@
 
   .mix-stat span { font-size: 11px; color: var(--ink-soft); }
 
-  .mix-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    border: 1px solid var(--rail);
-  }
+
 
   .mix-list li {
     display: grid;
@@ -1096,14 +745,7 @@
     text-align: right;
   }
 
-  .mix-list .meter {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 2px;
-    background: var(--brass);
-    opacity: 0.6;
-  }
+
 
   .mix-tag {
     display: inline-block;
@@ -1113,12 +755,7 @@
     vertical-align: 1px;
   }
 
-  .mix-actions {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin: 10px 0;
-  }
+
 
   @media (max-width: 560px) {
     .mix-row { grid-template-columns: minmax(0, 1fr) 56px; }
@@ -1133,12 +770,7 @@
     min-width: 0;
   }
 
-  .invite {
-    max-width: 420px;
-    margin: 14vh auto 0;
-    padding: 0 24px;
-    text-align: left;
-  }
+
 
   .invite p.lede {
     font-family: var(--serif);
@@ -1180,15 +812,7 @@
     to { opacity: 1; transform: translateY(0); }
   }
 
-  .card-kicker {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--ink-soft);
-    margin-bottom: 18px;
-  }
+
 
   .card-title {
     font-family: var(--serif);
@@ -1199,89 +823,34 @@
     overflow-wrap: anywhere;
   }
 
-  .card-meta {
-    color: var(--ink-soft);
-    margin: 0 0 20px;
-  }
 
-  /* ---------- renaming (`nameEditor`) ---------- */.rename {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 8px;
-  }
 
-  .card-rename { margin: -4px 0 14px; }
+  /* ---------- renaming (`nameEditor`) ---------- */
 
-  .rename-mark {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--brass-ink);
-  }
 
-  .rename-form {
-    flex: 1 1 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    padding: 10px;
-  }
 
-  .rename-aliases {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    max-height: 132px;
-    overflow-y: auto;
-  }
 
-  .rename-alias {
-    border: 1px solid var(--rail);
-    background: transparent;
-    color: var(--ink-soft);
-    padding: 3px 8px;
-    font-size: 12px;
-    cursor: pointer;
-    text-align: left;
-    overflow-wrap: anywhere;
-  }
 
-  @media (hover: hover) {
-    .rename-alias:hover { border-color: var(--ink-soft); color: var(--ink); }}
 
-  .rename-alias[aria-pressed="true"] { border-color: var(--brass); color: var(--brass-ink); }
 
-  .rename-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-  }
 
-  .rename-status {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-  }
 
-  /* ---------- an entry's credited artists ---------- */.credits { margin-bottom: 20px; }
 
-  .credits[hidden] { display: none; }
+
+
+
+
+
+
+
+
+
+  /* ---------- an entry's credited artists ---------- */
+
+
 
   /* The heading over each section of an entry's page (credits, editions,
-     sources). */.section-label {
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink-faint);
-    margin: 0 0 6px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--rail);
-  }
+     sources). */
 
   .card-byline:not(:empty)::after,
   .card-from:not(:empty)::after {
@@ -1293,15 +862,9 @@
   .card-byline .credit-name,
   .card-from .credit-name { color: var(--ink); }
 
-  .byline-edit { margin-left: 8px; }
 
-  .credit {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 10px;
-    padding: 4px 0;
-  }
+
+
 
   .credit-name {
     color: var(--ink);
@@ -1312,60 +875,28 @@
   @media (hover: hover) {
     .credit-name:hover { text-decoration: underline; }}
 
-  .credit-artist {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-  }
 
-  /* ---------- role credits (composer, lyricist, vocals, etc.) ---------- */.role-credits { margin-bottom: 24px; }
 
-  .role-credits[hidden] { display: none; }
+  /* ---------- role credits (composer, lyricist, vocals, etc.) ---------- */
 
-  .role-credit-list {
-    display: grid;
-    grid-template-columns: minmax(110px, 150px) 1fr;
-    gap: 5px 14px;
-    margin: 0;
-  }
 
-  .role-credit-role {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-    padding-top: 2px;
-  }
 
-  .role-credit-people {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 2px 0;
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.45;
-  }
 
-  .role-credit-person { display: inline; }
+
+
+
+
+
+
 
   .role-credit-person:not(:last-child)::after {
     content: ",\00a0";
     color: var(--ink-faint);
   }
 
-  .role-credit-attr {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-    margin-left: 4px;
-  }
 
-  @media (max-width: 560px) {
-    .role-credit-list {
-      grid-template-columns: 1fr;
-      gap: 2px;
-    }
-    .role-credit-people { margin-bottom: 6px; }}
+
+
 
   .stamps {
     display: flex;
@@ -1405,35 +936,19 @@
     margin-bottom: 28px;
   }
 
-  .relations-link {
-    display: inline-block;
-    margin-bottom: 28px;
-  }
 
-  /* ---------- an entry's editions (`fillEditionList`) ---------- */.edition-list { margin-bottom: 28px; }
 
-  .edition-list[hidden] { display: none; }
+  /* ---------- an entry's editions (`fillEditionList`) ---------- */
 
-  .edition-group + .edition-group { margin-top: 10px; }
 
-  .edition-group-label {
-    display: flex;
-    gap: 6px;
-    align-items: baseline;
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--ink-soft);
-    margin: 8px 0 2px;
-  }
 
-  .edition-group-count { color: var(--ink-faint); }
 
-  .edition-rows {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
+
+
+
+
+
+
 
   .edition-rows li[hidden] { display: none; }
 
@@ -1461,30 +976,15 @@
     cursor: default;
   }
 
-  .edition-body {
-    flex: 1 1 auto;
-    min-width: 0;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 2px 10px;
-  }
 
-  .edition-who { overflow-wrap: anywhere; }
 
-  .edition-row[aria-current="true"] .edition-who { color: var(--verdigris); }
 
-  .edition-title {
-    font-size: 12px;
-    color: var(--ink-soft);
-    overflow-wrap: anywhere;
-  }
 
-  .edition-dots {
-    display: flex;
-    gap: 4px;
-    flex: none;
-  }
+
+
+
+
+
 
   .edition-dots .dot {
     width: 7px;
@@ -1492,49 +992,20 @@
     border-radius: 50%;
   }
 
-  .edition-date {
-    flex: none;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-    min-width: 10ch;
-    text-align: right;
-  }
 
-  .edition-more {
-    background: none;
-    border: none;
-    padding: 4px 8px;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-    cursor: pointer;
-  }
 
-  .edition-more:focus-visible { color: var(--ink); text-decoration: underline; }
-  @media (hover: hover) {
-    .edition-more:hover { color: var(--ink); text-decoration: underline; }}
+
+
+
+
 
   /* ---------- an entry's sources (`fillSources`) ---------- */.sources { margin-bottom: 20px; }
 
   .sources[hidden] { display: none; }
 
-  .source-section {
-    display: flex;
-    gap: 12px;
-    align-items: baseline;
-    margin-bottom: 8px;
-  }
 
-  .source-section-label {
-    flex: none;
-    width: 6em;
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink-faint);
-  }
+
+
 
   .source-section .stamps { margin-bottom: 0; }
 
@@ -1542,33 +1013,23 @@
 
   /* The provider reported this source deleted; its data is kept. */.stamp.is-gone { text-decoration: line-through; opacity: 0.6; }
 
-  /* A playable source's privacy, beside its stamp (`privacyChip`). */.stamp-group { display: inline-flex; }
+  /* A playable source's privacy, beside its stamp (`privacyChip`). */
 
   .stamp-group .stamp { border-right: 0; }
 
-  .privacy-chip {
-    border: 1px solid var(--rail);
-    background: var(--paper);
-    padding: 4px 8px;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--verdigris);
-    cursor: pointer;
-  }
 
-  @media (hover: hover) {
-    .privacy-chip:hover { color: var(--ink); border-color: var(--ink-soft); }}
+
+
 
   .privacy-chip:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 1px; }
 
-  .privacy-chip.is-hidden { color: var(--danger); }
 
-  .privacy-chip.is-unknown { color: var(--ink-faint); }
 
-  .privacy-chip.is-manual { border-color: var(--brass); }
 
-  @media (max-width: 520px) {
-    .source-section { flex-direction: column; gap: 4px; }}
+
+
+
+
 
   .editions {
     display: flex;
@@ -1606,31 +1067,13 @@
   @media (hover: hover) {
     .edition-btn[data-playability="unavailable"]:hover { border-color: var(--rail); color: var(--ink-soft); }}
 
-  /* ---------- manual soft-merge (dedup calibration) ---------- */.merge-section {
-    margin-bottom: 28px;
-  }
+  /* ---------- manual soft-merge (dedup calibration) ---------- */
 
-  .merge-label {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--verdigris);
-    margin: 0 0 8px;
-  }
 
-  .dedup-graph {
-    position: relative;
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    margin-bottom: 10px;
-    width: 100%;
-    height: 320px;
-    overflow: hidden;
-  }
 
-  .dedup-graph.drag-over {
-    border-color: var(--brass);
-    box-shadow: inset 0 0 0 1px var(--brass);
-  }
+
+
+
 
   /* ---------- graph mode: the same editor, given a full screen instead of
      a 320px box inside the entry-detail card ---------- */#view-graph {
@@ -1643,57 +1086,17 @@
 
   #view-graph[hidden] { display: none; }
 
-  #view-graph .merge-section {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    margin-bottom: 0;
-  }
+
 
   /* The canvas plus the detail panel floating over its bottom edge — the
      panel's positioning context. Kept apart from the toolbar and pickers
-     above it, so the panel only ever covers the canvas, never a button. */#view-graph .graph-stage {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-  }
+     above it, so the panel only ever covers the canvas, never a button. */
 
-  #view-graph .dedup-graph {
-    /* The canvas is now the *only* flex item competing for height here —
-       the detail panel is taken out of flow (see below) — so its size
-       stays constant regardless of how much the panel's content grows or
-       shrinks (a long edge/relation-kind picker used to visibly steal
-       height from the canvas since both were flex siblings). */
-    flex: 1;
-    min-height: 0;
-    height: auto;
-    margin-bottom: 0;
-  }
 
-  #view-graph .graph-detail-panel {
-    /* Floats over the bottom of the canvas instead of pushing it — its own
-       content (node details, edge actions, the create-link kind picker)
-       can grow or shrink freely without ever resizing the graph beneath
-       it. Scrolls internally past `max-height` rather than growing further. */
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    max-height: 28vh;
-    overflow-y: auto;
-    box-shadow: 0 -6px 16px rgba(0, 0, 0, 0.18);
-  }
 
-  .graph-empty {
-    max-width: 420px;
-    margin: 14vh auto 0;
-    padding: 0 24px;
-    text-align: left;
-    color: var(--ink-soft);
-  }
+
+
+
 
   .graph-svg {
     display: block;
@@ -1892,17 +1295,7 @@
     fill: var(--brass-ink);
   }
 
-  .graph-legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 14px;
-    margin: 0 0 10px;
-    padding: 0;
-    list-style: none;
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink-soft);
-  }
+
   .graph-legend li {
     display: inline-flex;
     align-items: center;
@@ -1913,13 +1306,7 @@
     overflow: visible;
   }
 
-  .graph-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
-    margin-bottom: 10px;
-  }
+
   .graph-toolbar label {
     display: inline-flex;
     align-items: center;
@@ -1931,28 +1318,9 @@
     cursor: pointer;
   }
 
-  .graph-hover-label {
-    position: absolute;
-    z-index: 5;
-    pointer-events: none;
-    background: var(--ink);
-    color: var(--paper);
-    font-family: var(--mono);
-    font-size: 11px;
-    padding: 3px 6px;
-    max-width: 220px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    transform: translate(-50%, -130%);
-  }
 
-  .graph-detail-panel {
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    padding: 10px;
-    margin-bottom: 10px;
-  }
+
+
 
   .graph-detail-title {
     font-size: 14px;
@@ -1979,60 +1347,27 @@
     margin-top: 8px;
   }
 
-  .graph-detail-relate {
-    display: flex;
-    gap: 6px;
-    margin-top: 10px;
-    padding-top: 10px;
-    border-top: 1px solid var(--rail);
-  }
 
-  .graph-detail-edition {
-    margin-top: 10px;
-    padding-top: 10px;
-    border-top: 1px solid var(--rail);
-  }
 
-  .graph-detail-edition .graph-detail-relate {
-    flex-wrap: wrap;
-    margin-top: 4px;
-    padding-top: 0;
-    border-top: none;
-  }
+
+
+
 
   .graph-detail-edition .graph-detail-relate-select:first-child {
     flex-basis: 100%;min-height: 32px;}
 
-  .graph-detail-fields {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+
   .graph-detail-fields .graph-detail-relate-select {
     min-width: 180px;min-height: 28px;}
 
   .graph-detail-relate-select {
     flex: 1;}
-  .graph-seg[hidden] { display: none; }
-  .graph-toolbar .graph-removed-toggle[hidden] { display: none; }
-  .graph-flash {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--verdigris);
-    margin: -4px 0 8px;
-  }
-  .graph-detail-role {
-    font-size: 13px;
-    margin: 0 0 8px;
-  }
-  .graph-selection-list {
-    margin: 0 0 4px;
-    padding-left: 18px;
-    font-size: 12px;
-    max-height: 9em;
-    overflow-y: auto;
-  }
-  .graph-legend[hidden] { display: none; }
+
+
+
+
+
+
 
   .node-label .node-sublabel { fill: var(--ink-soft); }
 
@@ -2087,15 +1422,10 @@
     opacity: 0;
   }
   .cut-path.visible { opacity: 0.9; }
-  .dedup-graph.tool-cut { cursor: crosshair; }
+
   .dedup-graph.tool-connect .node circle { cursor: cell; }
 
-  .merge-picker {
-    margin-top: 10px;
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    padding: 10px;
-  }
+
 
   .merge-picker-hint {
     color: var(--ink-soft);
@@ -2103,69 +1433,25 @@
     margin: 0 0 8px;
   }
 
-  .merge-picker-results {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    max-height: 220px;
-    overflow-y: auto;
-  }
 
-  .merge-picker-option {
-    display: block;
-    width: 100%;
-    text-align: left;
-    background: transparent;
-    border: none;
-    border-bottom: 1px solid var(--rail);
-    padding: 8px 4px;
-    cursor: pointer;
-    font-size: 13px;
-  }
 
-  @media (hover: hover) {
-    .merge-picker-option:hover { background: var(--paper-deeper); }}
 
-  .merge-picker-empty {
-    color: var(--ink-faint);
-    font-size: 12px;
-    padding: 6px 4px;
-  }
 
-  .merge-picker-error {
-    color: var(--danger);
-    font-size: 12px;
-    margin: 8px 0 0;
-  }
 
-  /* ---------- splitting an entry's sources apart (`mountUnmerge`) ---------- */.unmerge { margin-bottom: 20px; }
 
-  .unmerge-flag {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-  }
 
-  .unmerge-barrier {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 10px;
-    align-items: baseline;
-    padding: 5px 0;
-    border-top: 1px solid var(--rail);
-    font-size: 12px;
-  }
 
-  .unmerge-barrier-name { overflow-wrap: anywhere; }
 
-  /* The identity graph (`identityGraph`): a part's tint is its hull. */.unmerge-graph {
-    height: 380px;
-    border: 1px solid var(--rail);
-    background: var(--paper);
-    margin-bottom: 8px;
-    touch-action: none;
-    cursor: crosshair;
-  }
+
+  /* ---------- splitting an entry's sources apart (`mountUnmerge`) ---------- */
+
+
+
+
+
+
+
+  /* The identity graph (`identityGraph`): a part's tint is its hull. */
   .unmerge-graph .node circle {
     fill: var(--node-color);
     stroke: var(--paper);
@@ -2197,19 +1483,9 @@
     opacity: 0.16;
     pointer-events: none;
   }
-  .unmerge-info { min-height: 1.5em; overflow-wrap: anywhere; }
-  .unmerge-selected {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 10px;
-    align-items: baseline;
-  }
-  .unmerge-parts {
-    list-style: none;
-    margin: 0 0 10px;
-    padding: 0;
-    font-size: 13px;
-  }
+
+
+
   .unmerge-parts li {
     display: flex;
     flex-wrap: wrap;
@@ -2217,39 +1493,20 @@
     align-items: baseline;
     padding: 3px 0;
   }
-  .unmerge-swatch {
-    flex: none;
-    width: 10px;
-    height: 10px;
-    border: 1px solid var(--ink-faint);
-    border-radius: 50%;
-  }
-  .unmerge-actions { display: flex; gap: 8px; }
-  .unmerge-parts .unmerge-keep { padding: 1px 6px; font-size: 11px; }
 
-  /* ---------- play call-to-action (on an entry's own page) ---------- */.play-cta-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin: 4px 0 28px;
-  }
 
-  .play-cta-icon { font-size: 13px; }
 
-  .play-cta-hint {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-  }
+
+  /* ---------- play call-to-action (on an entry's own page) ---------- */
+
+
+
+
 
   /* No playable source (`buildFindCta`): the play button's place, outlined
-     until something's attached, with the finder opening right under it. */.find-cta { margin: 4px 0 28px; }
-  .find-cta .play-cta-row { margin: 0; }
-  .find-cta-btn {
-    background: transparent;
-    color: var(--ink);
-    border: 1px dashed var(--ink-soft);
-  }
+     until something's attached, with the finder opening right under it. */
+
+
   .find-cta .entry-find {
     margin-top: 12px;
     border: 1px solid var(--rail);
@@ -2265,21 +1522,11 @@
     border-top: 1px solid var(--rail);
   }
 
-  .manifest {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
 
-  /* A multi-disc tracklist's disc heading. */.manifest-disc {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-    padding: 12px 4px 4px;
-    border-bottom: 1px solid var(--rail);
-  }
 
-  .manifest-disc:first-child { padding-top: 0; }
+  /* A multi-disc tracklist's disc heading. */
+
+
 
   .manifest-row {
     display: flex;
@@ -2290,14 +1537,7 @@
     padding: 6px 4px;
   }
 
-  .manifest-no {
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--ink-faint);
-    flex: none;
-    width: 2em;
-    text-align: right;
-  }
+
 
   .manifest-play,
   .manifest-queue {
@@ -2329,80 +1569,31 @@
     .manifest-play[disabled]:hover,
     .manifest-queue[disabled]:hover { background: transparent; }}
 
-  .manifest-title {
-    flex: 1;
-    text-align: left;
-    background: transparent;
-    border: none;
-    padding: 4px;
-    margin: -4px;
-    font: inherit;
-    color: inherit;
-    cursor: pointer;
-    overflow-wrap: anywhere;
-  }
 
-  @media (hover: hover) {
-    .manifest-title:hover { text-decoration: underline; }}
 
-  .manifest-row.is-playing .manifest-no,
-  .manifest-row.is-playing .manifest-play,
-  .manifest-row.is-playing .manifest-title {
+
+
+  .manifest-row.is-playing .manifest-play {
     color: var(--verdigris);
   }
 
-  /* An artist's track rows: date, role and play count after the title. */.manifest-role {
-    flex: none;
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink-faint);
-    border: 1px solid var(--rail);
-    padding: 0 5px;
-  }
+  /* An artist's track rows: date, role and play count after the title. */
 
-  .manifest-date,
-  .manifest-plays {
-    flex: none;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-    text-align: right;
-  }
 
-  .manifest-date { min-width: 10ch; }
-  .manifest-plays { min-width: 7ch; }
-  .manifest-row[data-dim] .manifest-title { color: var(--ink-faint); }
 
-  /* ---------- playlists (`Playlists`) ---------- */.playlist-new {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin: 4px 0 24px;
-  }
 
-  .playlist-new .rename-input { flex: 1 1 220px; }
 
-  .playlist-index {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    border-top: 1px solid var(--rail);
-  }
 
-  .playlist-index-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 12px 4px;
-    border-bottom: 1px solid var(--rail);
-    color: inherit;
-    text-decoration: none;
-  }
 
-  @media (hover: hover) {
-    .playlist-index-row:hover .playlist-index-name { text-decoration: underline; }}
+  /* ---------- playlists (`Playlists`) ---------- */
+
+
+
+
+
+
+
+
 
   .playlist-index-name {
     font-family: var(--serif);
@@ -2410,42 +1601,20 @@
     overflow-wrap: anywhere;
   }
 
-  .playlist-index-meta {
-    flex: none;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-  }
 
-  .playlist-back {
-    color: inherit;
-    text-decoration: none;
-  }
 
-  @media (hover: hover) {
-    .playlist-back:hover { color: var(--ink); text-decoration: underline; }}
 
-  .playlist-delete { margin-left: auto; }
-  .playlist-delete.is-armed { border-color: var(--danger); color: var(--danger); }
 
-  .playlist-row-text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-  }
 
-  .playlist-row-text .manifest-title { flex: none; max-width: 100%; }
 
-  .playlist-row-sub {
-    font-size: 12px;
-    color: var(--ink-soft);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 100%;
-  }
+
+
+
+
+
+
+
+
 
   .playlist-grip {
     flex: none;
@@ -2469,11 +1638,7 @@
 
   .playlist-items li.is-dragging { opacity: 0.4; }
 
-  /* The tracklist label with its add-to-playlist button at the far end. */.manifest-label.has-action {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
+  /* The tracklist label with its add-to-playlist button at the far end. */
 
   .manifest-label-action {
     display: flex;
@@ -2490,107 +1655,40 @@
 
   .manifest-queue[aria-expanded="true"] { background: var(--paper-deeper); color: var(--ink); }
 
-  .playlist-picker {
-    position: fixed;
-    z-index: 90;
-    width: min(260px, calc(100vw - 16px));
-    border: 1px solid var(--rail);
-    background: var(--paper);
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25);
-    padding: 6px 0 8px;
-  }
 
-  .playlist-picker-label {
-    margin: 4px 12px 6px;
-    font-family: var(--mono);
-    font-size: 10px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink-soft);
-  }
 
-  .playlist-picker-list {
-    max-height: 240px;
-    overflow-y: auto;
-  }
 
-  .playlist-picker-item {
-    display: flex;
-    width: 100%;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 7px 12px;
-    background: transparent;
-    border: none;
-    text-align: left;
-    cursor: pointer;
-  }
 
-  .playlist-picker-item:focus-visible { background: var(--paper-deep); }
-  @media (hover: hover) {
-    .playlist-picker-item:hover { background: var(--paper-deep); }}
 
-  .playlist-picker-name { overflow-wrap: anywhere; }
 
-  .playlist-picker-count {
-    flex: none;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-  }
 
-  .playlist-picker-note {
-    margin: 4px 12px;
-    font-size: 12px;
-    color: var(--ink-soft);
-  }
 
-  .playlist-picker-note:empty { display: none; }
 
-  .playlist-picker-new {
-    display: flex;
-    gap: 6px;
-    margin: 6px 12px 0;
-    padding-top: 8px;
-    border-top: 1px solid var(--rail);
-  }
 
-  .playlist-picker-new .rename-input { flex: 1; min-width: 0; }
 
-  /* ---------- an artist's page (`fillArtistPage`) ---------- */.artist-aliases {
-    font-size: 13px;
-    color: var(--ink-faint);
-    margin: -6px 0 6px;
-    overflow-wrap: anywhere;
-  }
 
-  .artist-section { margin-bottom: 32px; }
 
-  .artist-section .section-label {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 12px;
-  }
 
-  .disco-filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin: 10px 0 14px;
-  }
 
-  .disco-filter-count {opacity: 0.7;}
 
-  .release-grid {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
-    gap: 10px;
-  }
+
+
+
+
+
+
+
+  /* ---------- an artist's page (`fillArtistPage`) ---------- */
+
+
+
+
+
+
+
+
+
+
 
   .release-grid > li[hidden] { display: none; }
 
@@ -2608,22 +1706,9 @@
   .release-tile[data-kind="broadcast"] { --kind: var(--verdigris); }
   .release-tile[data-kind="playlist"] { --kind: var(--brass); }
 
-  .release-open {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    width: 100%;
-    border: none;
-    background: none;
-    color: var(--ink);
-    text-align: left;
-    padding: 0;
-    cursor: pointer;
-  }
 
-  @media (hover: hover) {
-    .release-open:hover .release-title { text-decoration: underline; }}
+
+
   @media (hover: hover) {
     .release-open:hover .release-cover img { filter: brightness(1.06); }}
 
@@ -2636,21 +1721,11 @@
     box-shadow: 0 1px 0 var(--rail), 0 6px 14px -10px rgb(0 0 0 / 0.5);
   }
 
-  .release-cover .art-initial {
-    font-size: 60px;
-    opacity: 0.5;
-  }
 
-  .release-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-  }
 
-  .release-kind {text-transform: uppercase;letter-spacing: 0.06em;}
+
+
+
 
   .release-title {
     font-family: var(--serif);
@@ -2663,23 +1738,9 @@
     overflow-wrap: anywhere;
   }
 
-  .release-meta {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 11px;
-    color: var(--ink-soft);
-  }
 
-  .release-also {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    padding: 2px 0 0;
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink-faint);
-  }
+
+
 
   .release-also button {
     border: none;
@@ -2699,7 +1760,7 @@
     margin: 10px auto 0;
   }
 
-  .release-grid { row-gap: 18px; }
+
 
   /* ---------- pictures (`artBox`) ---------- */.art {
     position: relative;
@@ -2724,7 +1785,7 @@
 
   .art.has-art img { opacity: 1; }
 
-  .art.has-art .art-initial { visibility: hidden; }
+
 
   .art-initial {
     font-family: var(--serif);
@@ -2737,18 +1798,11 @@
     border-radius: 3px;
   }
 
-  .track-thumb .art-initial { font-size: 15px; }
 
-  .entry-hero {
-    display: flex;
-    align-items: flex-end;
-    gap: 26px;
-  }
 
-  .entry-heading {
-    flex: 1;
-    min-width: 0;
-  }
+
+
+
 
   .hero-art {
     width: 168px;
@@ -2759,20 +1813,18 @@
 
   .entry-hero[data-type="artist"] .hero-art { border-radius: 50%; }
 
-  .hero-art .art-initial { font-size: 72px; }
+
 
   .artist-empty { margin-top: 8px; }
 
   @media (max-width: 560px) {
-    .release-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
-    .manifest-date { display: none; }
-    .entry-hero { align-items: center; gap: 16px; }
-    .hero-art { width: 92px; height: 92px; }
-    .hero-art .art-initial { font-size: 40px; }}
 
-  .manifest-row.is-playing .manifest-title {
-    font-weight: 500;
-  }
+
+
+    .hero-art { width: 92px; height: 92px; }
+    }
+
+
 
   /* ---------- persistent player: floating dock + bottom bar ---------- *//*
    * Deliberately kept OUTSIDE `.app` and never touched by an entry-view
@@ -2817,18 +1869,12 @@
     overflow: hidden;
   }
 
-  .player-dock-surface.video {
-    aspect-ratio: 16 / 9;
-  }
 
-  /* SoundCloud's widget is a short strip, not a video: don't give it 16:9. */.player-dock-surface.video.soundcloud {
-    aspect-ratio: auto;
-    height: 120px;
-  }
+
+  /* SoundCloud's widget is a short strip, not a video: don't give it 16:9. */
 
   .player-dock-surface.video iframe,
-  .player-dock-surface.video .yt-mount,
-  .player-dock-surface.video .yt-mount iframe {
+.player-dock-surface.video .yt-mount iframe {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -2837,15 +1883,7 @@
     display: block;
   }
 
-  .player-dock-surface.video .yt-mount {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    padding: 16px;
-    text-align: center;
-  }
+
 
   .player-dock-surface.video .yt-mount .note {
     color: var(--paper);
@@ -2855,27 +1893,12 @@
     font-size: 12px;
   }
 
-  .player-dock-surface.compact {
-    padding: 20px 16px;
-    background: var(--paper-deep);
-    color: var(--ink);
-  }
 
-  .player-dock-spotify {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-  }
+
+
 
   /* Positioned against the surface (not this card), so it fills the whole
-     dock area behind the padding. */.player-dock-spotify-backdrop {
-    position: absolute;
-    inset: -32px;
-    background: center / cover no-repeat;
-    filter: blur(32px) saturate(1.3);
-    opacity: 0.32;
-    pointer-events: none;
-  }
+     dock area behind the padding. */
 
   .player-dock-spotify-art {
     width: 72px;
@@ -2884,7 +1907,7 @@
     box-shadow: 0 8px 20px -12px rgb(0 0 0 / 0.7);
   }
 
-  .player-dock-spotify-art .art-initial { font-size: 30px; }
+
 
   .player-dock-spotify-text {
     position: relative;
@@ -2892,14 +1915,9 @@
     min-width: 0;
   }
 
-  .player-dock-spotify-artist {
-    font-size: 13px;
-    color: var(--ink-soft);
-    margin: 0 0 8px;
-    overflow-wrap: anywhere;
-  }
 
-  .player-dock-spotify-artist:empty { display: none; }
+
+
 
   .player-dock-spotify .player-dock-spotify-sub {
     display: flex;
@@ -2918,11 +1936,7 @@
 
   .player-dock-spotify .player-dock-spotify-sub.failed::before { display: none; }
 
-  .player-dock-spotify-title {
-    font-weight: 500;
-    overflow-wrap: anywhere;
-    margin: 0 0 4px;
-  }
+
 
   .player-dock-spotify-sub {
     font-family: var(--mono);
@@ -2931,14 +1945,7 @@
     margin: 0;
   }
 
-  .player-dock-switch {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 8px;
-    border-top: 1px solid var(--rail);
-    background: var(--paper-deep);
-  }
+
 
   .player-dock-switch button {
     border: 1px solid var(--rail);
@@ -2954,16 +1961,9 @@
   }
 
   /* Source finder (`Player.openFinder`): search YouTube Music and Spotify
-     for the playing track, or one of its editions, and attach the pick. */.player-dock-switch .find-btn {
-    margin-left: auto;
-    border-style: dashed;
-    background: transparent;
-    color: var(--ink-soft);
-    font-family: var(--mono);
-    font-size: 11px;
-  }
-  .player-dock-switch .find-btn[aria-expanded="true"] { border-style: solid; color: var(--ink); }
-  .player-dock-switch .find-btn + .prefer-toggle { margin-left: 0; }
+     for the playing track, or one of its editions, and attach the pick. */
+
+
 
   .player-dock-find {
     display: flex;
@@ -2978,9 +1978,9 @@
   .player-dock-find[hidden] { display: none; }
   .player-dock-find p { margin: 0; }
 
-  .find-head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; }
-  .find-head .find-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .find-head .find-skip { font-family: var(--mono); font-size: 11px; color: var(--brass-ink); }
+
+
+
   .find-head button,
   .find-form button {
     border: 1px solid var(--rail);
@@ -2995,38 +1995,24 @@
     .find-head button:hover,
     .find-form button:hover { color: var(--ink); border-color: var(--ink-soft); }}
 
-  .find-reason { font-size: 12px; color: var(--danger); }
-  .find-form { display: flex; gap: 6px; }
+
+
   .find-form input {
     flex: 1;min-width: 0;}
-  .find-note { font-size: 11px; color: var(--ink-faint); }
 
-  .find-results { display: flex; flex-direction: column; gap: 2px; }
-  .find-row {
-    display: grid;
-    grid-template-columns: 36px minmax(0, 1fr) auto;
-    gap: 8px;
-    align-items: center;
-    padding: 4px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--ink);
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
-  @media (hover: hover) {
-    .find-row:hover:not(:disabled) { border-color: var(--rail); background: var(--paper); }}
-  .find-row:disabled { cursor: default; opacity: 0.5; }
-  .find-row[aria-busy="true"] { opacity: 1; border-color: var(--brass); }
-  .find-thumb { width: 36px; height: 36px; object-fit: cover; background: var(--paper-deeper); }
-  .find-name,
-  .find-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .find-name { font-size: 12px; }
-  .find-sub { font-size: 11px; color: var(--ink-soft); }
-  .find-tag {text-transform: uppercase;margin-right: 6px;}
-  .find-len { font-family: var(--mono); font-size: 11px; color: var(--ink-soft); }
-  /* Far from the track's own length: likely another cut. */.find-len[data-off] { color: var(--brass-ink); }
+
+
+
+
+
+
+
+
+
+
+
+
+  /* Far from the track's own length: likely another cut. */
 
   /* Edition switcher for the playing track — same buttons as the entry
      page's `.editions`, laid out as a dock strip like the source switcher. */.player-dock-editions {
@@ -3037,40 +2023,15 @@
     background: var(--paper-deep);
   }
 
-  /* Preferred editions and sources on the dock strips (`preferPill`). */.prefer-star {
-    color: var(--brass);
-    margin-right: 6px;
-  }
+  /* Preferred editions and sources on the dock strips (`preferPill`). */
 
-  .player-dock-switch .prefer-toggle,
-  .player-dock-editions .prefer-toggle {
-    margin-left: auto;
-    border: 1px dashed var(--rail);
-    background: transparent;
-    color: var(--ink-soft);
-    font-family: var(--mono);
-    font-size: 11px;
-    padding: 4px 10px;
-    cursor: pointer;
-  }
 
-  .player-dock-switch .prefer-toggle[aria-pressed="true"],
-  .player-dock-editions .prefer-toggle[aria-pressed="true"] {
-    border-style: solid;
-    border-color: var(--brass);
-    color: var(--brass-ink);
-  }
 
-  .prefer-edit {
-    display: inline-flex;
-    align-items: stretch;
-    border: 1px solid var(--rail);
-    background: var(--paper);
-    font-family: var(--mono);
-    font-size: 11px;
-  }
 
-  .prefer-edit.is-preferred { border-color: var(--brass); }
+
+
+
+
 
   .player-dock-switch .prefer-edit button,
   .prefer-edit button {
@@ -3082,30 +2043,16 @@
     cursor: pointer;
   }
 
-  .prefer-edit.is-preferred .prefer-name { color: var(--brass-ink); }
 
-  .player-dock-switch .prefer-edit .prefer-step,
-  .prefer-edit .prefer-step {
-    padding: 4px 7px;
-    border-left: 1px solid var(--rail);
-  }
 
-  .prefer-edit .prefer-step:disabled { opacity: 0.35; cursor: default; }
 
-  .prefer-weight {
-    min-width: 2.2ch;
-    padding: 4px 2px;
-    text-align: center;
-    border-left: 1px solid var(--rail);
-    color: var(--ink);
-  }
+
+
+
+
 
   /* Another device is playing: the dock shows what and where instead of an
-     embed (see `Player.renderRemoteCard`). */.player-dock-remote {
-    display: flex;
-    gap: 14px;
-    align-items: center;
-  }
+     embed (see `Player.renderRemoteCard`). */
 
   .player-dock-remote img {
     flex: none;
@@ -3130,20 +2077,9 @@
     .player-dock-remote button:hover { border-color: var(--ink-soft); }}
 
   /* Under a remote's muted video mirror: where the audio is, and a way to
-     take it over (the card carries this when there's no mirror). */.player-dock-remote-strip {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 6px 8px 6px 12px;
-    border-top: 1px solid var(--rail);
-    background: var(--paper-deep);
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-soft);
-  }
+     take it over (the card carries this when there's no mirror). */
 
-  .player-dock-remote-strip[hidden] { display: none; }
+
 
   .player-dock-remote-strip span {
     min-width: 0;
@@ -3167,15 +2103,9 @@
   /* The bar's device button turns brass while another device is playing —
      the "you're a remote right now" cue. */#player-bar-devices.is-remote { color: var(--brass-ink); }
 
-  .player-devices {
-    position: fixed;
-    right: 16px;
-    bottom: calc(var(--player-bar-h) + 8px);
-    width: min(280px, calc(100vw - 32px));
-    z-index: 80;
-  }
 
-  .player-devices[hidden] { display: none; }
+
+
 
   /* ---------- dock "up next" queue list ---------- */.player-dock-queue {
     max-height: 240px;
@@ -3186,31 +2116,13 @@
 
   .player-dock-queue[hidden] { display: none; }
 
-  .player-dock-queue-label {
-    margin: 0;
-    padding: 8px 10px 4px;
-    font-family: var(--mono);
-    font-size: 10px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--ink-soft);
-  }
 
-  .player-dock-queue-empty {
-    margin: 0;
-    padding: 0 10px 10px;
-    font-size: 11px;
-    color: var(--ink-soft);
-  }
 
-  .player-dock-queue-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    border-bottom: 1px solid var(--rail);
-  }
 
-  .player-dock-queue-row:last-child { border-bottom: none; }
+
+
+
+
 
   .queue-thumb {
     width: 28px;
@@ -3219,7 +2131,7 @@
     border-radius: 3px;
   }
 
-  .queue-thumb .art-initial { font-size: 12px; }
+
 
   .player-dock-queue-jump {
     flex: 1;
@@ -3240,21 +2152,11 @@
   @media (hover: hover) {
     .player-dock-queue-jump:hover { text-decoration: underline; }}
 
-  /* Where a recommended track came from (`originTag`). */.queue-origin {
-    flex: none;max-width: 9em;overflow: hidden;text-overflow: ellipsis;white-space: nowrap;}
+  /* Where a recommended track came from (`originTag`). */
 
   /* Divider between the explicitly-queued layer and Post-queue (the
      background playlist — shuffle-all/tracklist continuation/auto-recommend
-     filler) in the "up next" panel — see `renderDockQueue`. */.player-dock-queue-divider {
-    margin: 0;
-    padding: 6px 10px 2px;
-    font-family: var(--mono);
-    font-size: 9px;
-    letter-spacing: 0.03em;
-    text-transform: uppercase;
-    color: var(--ink-faint);
-    border-top: 1px solid var(--rail);
-  }
+     filler) in the "up next" panel — see `renderDockQueue`. */
 
   .player-dock-queue-remove {
     flex: none;
@@ -3289,28 +2191,14 @@
 
   #view-player[hidden] { display: none; }
 
-  .player-stage-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    /* At least 80% of the screen, or as wide as a 16:9 video can be while
-       still fitting above the player bar, whichever is wider. */
-    max-width: max(80vw, calc((100dvh - var(--player-bar-h) - 64px) * 16 / 9));
-    width: 100%;
-    margin: 0 auto;
-  }
 
-  .player-stage-wrap[hidden] { display: none; }
 
-  /* Where the playing recommendation came from (`Recommend`). */.player-origin {
-    margin: 0 0 -10px;
-    font-size: 12px;
-    color: var(--ink-faint);
-    overflow-wrap: anywhere;
-  }
+
+
+  /* Where the playing recommendation came from (`Recommend`). */
 
   .player-origin b { font-weight: 500; color: var(--ink-soft); }
-  .player-origin[hidden] { display: none; }
+
 
   /* Still `position: fixed` in stage mode — see `syncStagePosition` in
      `Player` for why the dock is never actually reparented into
@@ -3318,31 +2206,23 @@
     box-shadow: none;
   }
 
-  #player-dock.stage .player-dock-spotify {
-    padding: 36px 24px;
-    gap: 28px;
-  }
+
 
   #player-dock.stage .player-dock-spotify-art {
     width: 168px;
     height: 168px;
   }
 
-  #player-dock.stage .player-dock-spotify-art .art-initial { font-size: 64px; }
 
-  #player-dock.stage .player-dock-spotify-artist {
-    font-size: 15px;
-    margin-bottom: 12px;
-  }
+
+
 
   @media (max-width: 560px) {
-    #player-dock.stage .player-dock-spotify { gap: 16px; padding: 24px 16px; }
-    #player-dock.stage .player-dock-spotify-art { width: 96px; height: 96px; }
-    #player-dock.stage .player-dock-spotify-art .art-initial { font-size: 40px; }}
 
-  #player-dock.stage .player-dock-spotify-title {
-    font-size: 22px;
-  }
+    #player-dock.stage .player-dock-spotify-art { width: 96px; height: 96px; }
+    }
+
+
 
   #player-dock.stage .player-dock-spotify-sub {
     font-size: 13px;
@@ -3359,13 +2239,7 @@
     pointer-events: none;
   }
 
-  .player-stage-empty {
-    max-width: 420px;
-    margin: 14vh auto 0;
-    padding: 0 24px;
-    text-align: left;
-    color: var(--ink-soft);
-  }
+
 
   .player-bar {
     position: fixed;
@@ -3393,30 +2267,11 @@
     padding-bottom: var(--player-bar-h);
   }
 
-  .player-bar-left {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
-  }
 
-  .player-bar-right {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 4px;
-  }
 
-  .player-bar-art {
-    flex: none;
-    width: 44px;
-    height: 44px;
-    border: 1px solid var(--rail);
-    padding: 0;
-    cursor: pointer;
-    background: var(--paper-deep);
-    overflow: hidden;
-  }
+
+
+
 
   .player-bar-art img {
     width: 100%;
@@ -3427,13 +2282,7 @@
 
   .player-bar-art img[hidden] { display: none; }
 
-  .player-bar-info {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
+
 
   .player-bar-title {
     background: none;
@@ -3454,14 +2303,11 @@
 
   /* Text too long for its box ellipsizes, or with `.is-scrolling`
      (`Marquee`) pans to its end and back, holding at each end. Hovering
-     holds it still so a link can be clicked. */.marquee .marquee-inner { white-space: nowrap; }
+     holds it still so a link can be clicked. */
 
   .marquee.is-scrolling { text-overflow: clip; }
 
-  .marquee.is-scrolling .marquee-inner {
-    display: inline-block;
-    animation: marquee var(--marquee-duration, 10s) ease-in-out infinite;
-  }
+
 
   .marquee.is-scrolling:focus-within .marquee-inner {
     animation-play-state: paused;
@@ -3487,36 +2333,14 @@
     text-overflow: ellipsis;
   }
 
-  /* A credited artist on the bar's sub line: opens its entry. */.player-bar-artist {
-    color: inherit;
-    text-decoration: none;
-    cursor: pointer;
-  }
+  /* A credited artist on the bar's sub line: opens its entry. */
 
-  .player-bar-artist:focus-visible {
-    color: var(--ink);
-    text-decoration: underline;
-  }
-  @media (hover: hover) {
-    .player-bar-artist:hover {
-    color: var(--ink);
-    text-decoration: underline;
-  }}
 
-  .player-bar-center {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-    min-width: 0;
-  }
 
-  .player-bar-transport {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
+
+
+
+
 
   /* The score button's dot (`NowPlaying.renderBadge`): filled when the
      playing track is unranked in NRS, a ring when it fails NRS checks. */#player-bar-np { position: relative; }
@@ -3556,14 +2380,7 @@
 
   .player-bar-progress[hidden] { display: none; }
 
-  .player-bar-time {
-    flex: none;
-    width: 32px;
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink-soft);
-    text-align: center;
-  }
+
 
   /* The bar's sliders: a native range restyled so its whole box — much
      taller than the thin track drawn in it — takes the drag. The filled
@@ -3639,21 +2456,11 @@
     min-width: 0;
   }
 
-  .player-bar-volume {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 0;
-    margin-right: 8px;
-  }
 
-  .player-bar-volume[hidden] { display: none; }
 
-  .player-bar-volume-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
+
+
+
 
   .player-bar-volume-icon {
     flex: none;
@@ -3682,37 +2489,17 @@
    * re-renders it.
    */
 
-  .np-drawer {
-    position: fixed;
-    left: 20px;
-    bottom: calc(var(--player-bar-h) + 20px);
-    width: min(380px, calc(100vw - 40px));
-    max-height: calc(100dvh - var(--player-bar-h) - 40px);
-    display: flex;
-    flex-direction: column;
-    z-index: 60;
-  }
 
-  .np-drawer[hidden] { display: none; }
 
-  .np-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 8px 8px 12px;
-    border-bottom: 1px solid var(--rail);
-    background: var(--paper-deep);
-  }
 
-  .np-head .mix-seg { flex: 1; min-width: 0; }
+
+
+
+
   .np-head .mix-seg button { flex: 1; }
   .np-head .mix-seg button[hidden] { display: none; }
 
-  .np-body {
-    overflow-y: auto;
-    padding: 12px 14px 14px;
-    font-size: 13px;
-  }
+
 
   .np-title {
     font-family: var(--serif);
@@ -3731,65 +2518,27 @@
 
   .np-sub a { color: var(--brass-ink); }
 
-  .np-fold {
-    font-size: 12px;
-    color: var(--verdigris);
-    margin: 0 0 6px;
-  }
 
-  .np-dupe {
-    display: block;
-    font-family: var(--mono);
-    font-size: 11px;
-    margin: 0 0 4px;
-    overflow-wrap: anywhere;
-  }
+
+
 
   .np-dupe a { color: var(--brass-ink); }
 
-  .np-dupe-bind {
-    display: block;
-    padding-left: 20px;
-    color: var(--ink-faint);
-  }
 
-  .nrs-dupes-warning {
-    border-left: 3px solid var(--danger);
-    background: var(--paper-deep);
-    padding: 10px 14px;
-    margin: 0 0 24px;
-  }
 
-  .nrs-dupes-title {
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--danger);
-    margin: 0 0 4px;
-  }
 
-  .np-section {
-    border-top: 1px solid var(--rail);
-    padding-top: 10px;
-    margin-top: 12px;
-  }
 
-  .np-section-label {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--verdigris);
-    margin: 0 0 6px;
-  }
+
+
+
+
+
 
   .np-body .mix-row { grid-template-columns: 74px minmax(0, 1fr) 44px; padding: 3px 0; }
 
   .np-body select {min-width: 0;}
 
-  .np-anchors {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 64px;
-    gap: 4px 8px;
-    margin: 4px 0 0;
-  }
+
 
   .np-anchors input { width: 100%; }
 
@@ -3808,11 +2557,7 @@
 
   .np-status.is-error { color: var(--danger); }
 
-  .np-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
+
 
   .np-list li {
     display: flex;
@@ -3840,23 +2585,11 @@
   .np-list li.is-done .t { color: var(--ink-faint); }
 
   /* An MV thumbnail: YouTube's `hqdefault` is 4:3 with the 16:9 frame
-     letterboxed inside, so cropping to 16:9 shows exactly the video. */.np-media {
-    display: block;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    object-fit: cover;
-    border: 1px solid var(--rail);
-    margin: 4px 0 6px;
-  }
+     letterboxed inside, so cropping to 16:9 shows exactly the video. */
 
-  .np-media[hidden] { display: none; }
 
-  /* Visual kind chips: the song kinds, then the rest behind "More". */.np-kinds {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    margin: 2px 0 6px;
-  }
+
+  /* Visual kind chips: the song kinds, then the rest behind "More". */
 
   .np-kinds button {
     display: inline-flex;
@@ -3885,10 +2618,7 @@
     background: var(--paper-deep);
   }
 
-  .np-kinds .np-kinds-more {
-    border-style: dashed;
-    color: var(--ink-soft);
-  }
+
 
   .np-visual-score { margin: 4px 0 0; }
 
@@ -3911,19 +2641,9 @@
     color: var(--danger);
   }
 
-  .np-ticks-row {
-    display: grid;
-    grid-template-columns: 74px minmax(0, 1fr) 44px;
-    gap: 0 12px;
-    margin: -2px 0 6px;
-  }
 
-  .np-ticks {
-    grid-column: 2;
-    position: relative;
-    height: 14px;
-    margin: 0 7px;
-  }
+
+
 
   .np-tick {
     position: absolute;
@@ -3985,27 +2705,9 @@
     margin: 2px 0 0;
   }
 
-  .np-ladder-row {
-    display: grid;
-    grid-template-columns: 12px 32px minmax(0, 1fr);
-    align-items: baseline;
-    gap: 6px;
-    width: 100%;
-    padding: 2px 5px;
-    border: 0;
-    background: transparent;
-    color: var(--ink-soft);
-    font: inherit;
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
-  }
 
-  @media (hover: hover) {
-    .np-ladder-row:hover {
-    background: var(--paper-deep);
-    color: var(--ink);
-  }}
+
+
 
   .np-ladder-row .mark,
   .np-ladder-row .val {
@@ -4020,10 +2722,7 @@
     white-space: nowrap;
   }
 
-  .np-ladder-row.is-exact {
-    background: var(--paper-deep);
-    color: var(--verdigris);
-  }
+
 
   .np-ladder-row.is-exact .mark,
   .np-ladder-row.is-exact .val {
@@ -4042,80 +2741,23 @@
     margin: 0;
   }
 
-  .np-ladder-bar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 6px;
-  }
 
-  .np-ladder-ver {
-    margin-left: auto;
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink-faint);
-  }
 
-  .np-ladder-all {
-    margin-top: 6px;
-    max-height: 210px;
-    overflow-y: auto;
-    border: 1px solid var(--rail);
-    padding: 2px 0;
-  }
 
-  .np-ladder-cur {
-    border-top: 1px dashed var(--brass);
-    margin: 1px 5px;
-    padding-top: 1px;
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--brass-ink);
-  }
 
-  /* Context-aware graded neighbors under the Music ladder. */.np-nb {
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px dashed var(--rail);
-  }
 
-  .np-nb-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 0 0 4px;
-  }
 
-  .np-nb-label {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink-faint);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    margin-right: auto;
-  }
 
-  .np-nb-row {
-    display: grid;
-    grid-template-columns: 12px 32px minmax(0, 1fr) auto;
-    align-items: baseline;
-    gap: 6px;
-    width: 100%;
-    padding: 2px 5px;
-    border: 0;
-    background: transparent;
-    color: var(--ink-soft);
-    font: inherit;
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
-  }
 
-  @media (hover: hover) {
-    .np-nb-row:hover {
-    background: var(--paper-deep);
-    color: var(--ink);
-  }}
+  /* Context-aware graded neighbors under the Music ladder. */
+
+
+
+
+
+
+
+
 
   .np-nb-row .mark,
   .np-nb-row .val {
@@ -4130,31 +2772,16 @@
     white-space: nowrap;
   }
 
-  .np-nb-row .reason {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--brass-ink);
-    background: var(--paper-deep);
-    padding: 0 5px;
-    max-width: 110px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 
-  .np-nb-row.is-exact {
-    background: var(--paper-deep);
-    color: var(--verdigris);
-  }
+
+
 
   .np-nb-row.is-exact .mark,
   .np-nb-row.is-exact .val {
     color: var(--verdigris);
   }
 
-  .np-nb-row.is-exact .reason {
-    background: var(--paper-deeper);
-  }
+
 
   .np-nb-all {
     max-height: 190px;
@@ -4164,20 +2791,11 @@
   }
 
   /* Album art is graded as it is: full width at its own aspect ratio,
-     uncropped; unusually tall art is capped and centered instead. */.np-media.np-art {
-    height: auto;
-    max-height: 420px;
-    aspect-ratio: auto;
-    object-fit: contain;
-    background: var(--paper-deep);
-  }
+     uncropped; unusually tall art is capped and centered instead. */
 
-  .np-album {
-    padding: 8px 0;
-    border-bottom: 1px solid var(--rail);
-  }
 
-  .np-album:last-child { border-bottom: 0; }
+
+
 
   .np-link {
     background: none;
@@ -4192,26 +2810,15 @@
   @media (hover: hover) {
     .np-link:hover { text-decoration: underline; }}
 
-  .np-album-head {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-  }
+
 
   .np-album-head .t { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 
-  .np-hint {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink-faint);
-    margin: 12px 0 0;
-  }
 
-  @media (max-width: 760px) {
-    .np-drawer { left: 10px; right: 10px; width: auto; }}
 
-  @media (max-width: 900px) {
-    .player-bar-volume { display: none; }}
+
+
+
 
   @media (max-width: 760px) {
     .app {
@@ -4222,11 +2829,11 @@
     .app.rail-collapsed { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
     .app.rail-collapsed .rail-head { padding: 8px 10px; }
     .app.rail-collapsed .rail-head-row { justify-content: flex-start; }
-    .invite { margin-top: 8vh; }
+
     :root { --player-bar-h: 76px; }
     .player-bar { gap: 10px; padding: 0 10px; grid-template-columns: minmax(0, 1fr) auto auto; }
-    .player-bar-left { gap: 10px; }
-    .player-bar-right { gap: 0; }
-    .player-bar-transport { gap: 0; }
-    .player-bar-time { display: none; }
+
+
+
+
     #player-dock { right: 10px; left: 10px; width: auto; }}

@@ -123,25 +123,25 @@ export const Playlists = (() => {
       return;
     }
     closePicker();
-    const listEl = el("div", { className: "playlist-picker-list" }, [
-      el("p", { className: "playlist-picker-note", text: "Loading…" }),
+    const listEl = el("div", { className: "playlist-picker-list max-h-[240px] overflow-y-auto" }, [
+      el("p", { className: "playlist-picker-note my-1 mx-3 text-[12px] text-base-content/68 [&:empty]:hidden", text: "Loading…" }),
     ]);
     const input = el("input", {
       type: "text",
-      className: "rename-input",
+      className: "rename-input [.playlist-new_&]:flex-[1_1_220px] [.playlist-picker-new_&]:flex-1 [.playlist-picker-new_&]:min-w-0",
       placeholder: "New playlist",
       "aria-label": "New playlist name",
       autocomplete: "off",
       spellcheck: "false",
     });
-    const status = el("p", { className: "playlist-picker-note", role: "status" });
-    const form = el("form", { className: "playlist-picker-new" }, [
+    const status = el("p", { className: "playlist-picker-note my-1 mx-3 text-[12px] text-base-content/68 [&:empty]:hidden", role: "status" });
+    const form = el("form", { className: "playlist-picker-new flex gap-1.5 mt-1.5 mr-3 mb-0 ml-3 pt-2 border-t border-t-base-300" }, [
       input,
       el("button", { type: "submit", className: "btn btn-sm", text: "Create" }),
     ]);
-    const menu = el("div", { className: "playlist-picker", role: "dialog", "aria-label": "Add to playlist" }, [
+    const menu = el("div", { className: "playlist-picker fixed z-90 w-[min(260px,_calc(100vw_-_16px))] border border-base-300 bg-base-100 [box-shadow:0_12px_28px_rgba(0,_0,_0,_0.25)] pt-1.5 pr-0 pb-2 pl-0", role: "dialog", "aria-label": "Add to playlist" }, [
       el("p", {
-        className: "playlist-picker-label",
+        className: "playlist-picker-label mt-1 mr-3 mb-1.5 ml-3 font-sans text-[10px] tracking-[0] normal-case text-base-content/68",
         text: entryIds.length === 1 ? "Add to playlist" : `Add ${plural(entryIds.length, "track")} to`,
       }),
       listEl,
@@ -187,12 +187,12 @@ export const Playlists = (() => {
     listEl.replaceChildren(
       ...(playlists.length
         ? playlists.map((pl) =>
-            el("button", { type: "button", className: "playlist-picker-item", onclick: () => choose(pl) }, [
-              el("span", { className: "playlist-picker-name", text: pl.name }),
-              el("span", { className: "playlist-picker-count", text: String(pl.item_count) }),
+            el("button", { type: "button", className: "playlist-picker-item flex w-full items-baseline justify-between gap-3 py-[7px] px-3 bg-transparent border-0 text-left cursor-pointer focus-visible:bg-base-200 hover:bg-base-200", onclick: () => choose(pl) }, [
+              el("span", { className: "playlist-picker-name [overflow-wrap:anywhere]", text: pl.name }),
+              el("span", { className: "playlist-picker-count flex-none font-sans text-[11px] text-base-content/48", text: String(pl.item_count) }),
             ])
           )
-        : [el("p", { className: "playlist-picker-note", text: "No playlists yet." })])
+        : [el("p", { className: "playlist-picker-note my-1 mx-3 text-[12px] text-base-content/68 [&:empty]:hidden", text: "No playlists yet." })])
     );
     place(menu, opener);
     (listEl.querySelector("button") || input).focus();
@@ -235,14 +235,14 @@ export const Playlists = (() => {
 
     const input = el("input", {
       type: "text",
-      className: "rename-input",
+      className: "rename-input [.playlist-new_&]:flex-[1_1_220px] [.playlist-picker-new_&]:flex-1 [.playlist-picker-new_&]:min-w-0",
       placeholder: "New playlist name",
       "aria-label": "New playlist name",
       autocomplete: "off",
       spellcheck: "false",
     });
-    const status = el("span", { className: "rename-status", role: "status" });
-    const form = el("form", { className: "playlist-new" }, [
+    const status = el("span", { className: "rename-status font-sans text-[11px] text-base-content/68", role: "status" });
+    const form = el("form", { className: "playlist-new flex flex-wrap items-center gap-2 mt-1 mr-0 mb-6 ml-0" }, [
       input,
       el("button", { type: "submit", className: "btn btn-sm", text: "Create playlist" }),
       status,
@@ -284,13 +284,13 @@ export const Playlists = (() => {
     page.appendChild(
       el(
         "ul",
-        { className: "playlist-index" },
+        { className: "playlist-index list-none m-0 p-0 border-t border-t-base-300" },
         playlists.map((pl) =>
           el("li", {}, [
             el(
               "a",
               {
-                className: "playlist-index-row",
+                className: "playlist-index-row flex items-baseline justify-between gap-4 py-3 px-1 border-b border-b-base-300 text-inherit no-underline active:bg-base-content/9",
                 href: `/playlists/${pl.id}`,
                 onclick: (e) => {
                   if (!plainClick(e)) return;
@@ -299,9 +299,9 @@ export const Playlists = (() => {
                 },
               },
               [
-                el("span", { className: "playlist-index-name", text: pl.name }),
+                el("span", { className: "playlist-index-name [.playlist-index-row:hover_&]:underline", text: pl.name }),
                 el("span", {
-                  className: "playlist-index-meta",
+                  className: "playlist-index-meta flex-none font-sans text-[11px] text-base-content/68",
                   text: `${plural(pl.item_count, "track")} · changed ${changedText(pl.updated_at)}`,
                 }),
               ]
@@ -350,7 +350,7 @@ export const Playlists = (() => {
 
   function indexLink() {
     return el("a", {
-      className: "playlist-back",
+      className: "playlist-back text-inherit no-underline hover:text-base-content hover:underline",
       href: "/playlists",
       text: "← All playlists",
       onclick: (e) => {
@@ -379,13 +379,13 @@ export const Playlists = (() => {
     const scroller = viewEl.closest("main");
     const scrollTop = scroller?.scrollTop ?? 0;
     const page = el("div", { className: "detail playlist-page" + (enter ? " enter" : "") });
-    page.appendChild(el("div", { className: "card-kicker" }, [indexLink(), el("span", { text: "Playlist" })]));
+    page.appendChild(el("div", { className: "card-kicker flex items-baseline justify-between font-sans text-[12px] text-base-content/68 mb-4.5 [.add-grid_&]:hidden" }, [indexLink(), el("span", { text: "Playlist" })]));
     const titleEl = el("h1", { className: "card-title", text: pl.name });
     page.appendChild(titleEl);
     page.appendChild(
       nameEditor({
         label: "rename",
-        className: "card-rename",
+        className: "card-rename -mt-1 mr-0 mb-3.5 ml-0",
         value: pl.name,
         aliases: [],
         renamed: false,
@@ -399,10 +399,10 @@ export const Playlists = (() => {
         },
       })
     );
-    const metaEl = el("p", { className: "card-meta" });
+    const metaEl = el("p", { className: "card-meta text-base-content/68 mt-0 mr-0 mb-5 ml-0 text-[13.5px] leading-[1.5]" });
     page.appendChild(metaEl);
 
-    const playIcon = el("span", { className: "play-cta-icon" });
+    const playIcon = el("span", { className: "play-cta-icon text-[13px]" });
     playIcon.innerHTML = svgIcon("play", 13);
     const playBtn = el("button", { className: "btn btn-primary play-cta", type: "button", onclick: () => play(pl) }, [
       playIcon,
@@ -415,7 +415,7 @@ export const Playlists = (() => {
       { className: "btn btn-sm queue-cta", type: "button", onclick: () => play(pl, { shuffle: true }) },
       [shuffleIcon, el("span", { text: "Shuffle" })]
     );
-    const deleteBtn = el("button", { className: "btn btn-sm playlist-delete", type: "button", text: "Delete" });
+    const deleteBtn = el("button", { className: "btn btn-sm playlist-delete ml-auto [&.is-armed]:border-error [&.is-armed]:text-error", type: "button", text: "Delete" });
     let armed = null;
     deleteBtn.onclick = async () => {
       if (!armed) {
@@ -439,9 +439,9 @@ export const Playlists = (() => {
         deleteBtn.disabled = false;
       }
     };
-    page.appendChild(el("div", { className: "play-cta-row" }, [playBtn, shuffleBtn, deleteBtn]));
+    page.appendChild(el("div", { className: "play-cta-row flex items-center gap-3 mt-1 mr-0 mb-7 ml-0 [.find-cta_&]:m-0 [.entry-actions_&]:m-0 [.entry-actions_&]:flex-wrap [.entry-actions_&]:gap-2.5" }, [playBtn, shuffleBtn, deleteBtn]));
 
-    const ul = el("ul", { className: "manifest playlist-items" });
+    const ul = el("ul", { className: "manifest playlist-items list-none m-0 p-0" });
     function update() {
       const unplayable = pl.items.filter((i) => !i.playable).length;
       metaEl.textContent = [
@@ -505,7 +505,7 @@ export const Playlists = (() => {
           },
           [
             grip,
-            el("span", { className: "manifest-no" }),
+            el("span", { className: "manifest-no font-sans text-[12px] text-base-content/48 flex-none w-[2em] text-right [.manifest-row.is-playing_&]:text-secondary max-[760px]:[.playlist-row_&]:hidden" }),
             el(
               "button",
               {
@@ -523,17 +523,17 @@ export const Playlists = (() => {
               [playIcon]
             ),
             artBox(item.entry_id, "track-thumb", item.title),
-            el("div", { className: "playlist-row-text" }, [
+            el("div", { className: "playlist-row-text flex-1 min-w-0 flex flex-col items-start" }, [
               item.entry_id == null
-                ? el("span", { className: "manifest-title", text: title })
+                ? el("span", { className: "manifest-title flex-1 text-left bg-transparent border-0 p-1 -m-1 [font:inherit] text-inherit cursor-pointer [overflow-wrap:anywhere] hover:underline [.manifest-row.is-playing_&]:text-secondary [.manifest-row[data-dim]_&]:text-base-content/48 [.playlist-row-text_&]:flex-none [.playlist-row-text_&]:max-w-full [.manifest-row.is-playing_&]:font-medium max-[760px]:[.playlist-row_&]:text-[17px] max-[760px]:[.playlist-row_&]:leading-[1.25] max-[760px]:[.playlist-row_&]:font-[550] max-[760px]:[.playlist-row_&]:p-0.5 max-[760px]:[.playlist-row_&]:-m-0.5", text: title })
                 : el("button", {
-                    className: "manifest-title",
+                    className: "manifest-title flex-1 text-left bg-transparent border-0 p-1 -m-1 [font:inherit] text-inherit cursor-pointer [overflow-wrap:anywhere] hover:underline [.manifest-row.is-playing_&]:text-secondary [.manifest-row[data-dim]_&]:text-base-content/48 [.playlist-row-text_&]:flex-none [.playlist-row-text_&]:max-w-full [.manifest-row.is-playing_&]:font-medium max-[760px]:[.playlist-row_&]:text-[17px] max-[760px]:[.playlist-row_&]:leading-[1.25] max-[760px]:[.playlist-row_&]:font-[550] max-[760px]:[.playlist-row_&]:p-0.5 max-[760px]:[.playlist-row_&]:-m-0.5",
                     type: "button",
                     text: title,
                     onclick: () => viewEntry(item.entry_id),
                   }),
               el("span", {
-                className: "playlist-row-sub",
+                className: "playlist-row-sub text-[12px] text-base-content/68 whitespace-nowrap overflow-hidden text-ellipsis max-w-full max-[760px]:[.playlist-row_&]:text-[14px] max-[760px]:[.playlist-row_&]:mt-0.5",
                 text: item.entry_id == null ? "No longer in the library" : item.artists.join(", "),
               }),
             ]),

@@ -30,13 +30,13 @@ window.addEventListener("backendstate", renderNote);
 /** The two-field form: name + address per server, in preference order. */
 function form(onSaved) {
   const rows = (Backend.servers.length ? Backend.servers : [{ name: "PC", url: "" }, { name: "Edge", url: "" }]).map((b) => ({ ...b }));
-  const list = el("div", { className: "servers-form" });
+  const list = el("div", { className: "servers-form grid gap-3.5" });
   const draw = () => {
     list.replaceChildren(
       ...rows.map((row, i) =>
-        el("div", { className: "servers-row" }, [
+        el("div", { className: "servers-row grid grid-cols-[120px_1fr_auto] gap-2 items-center max-[560px]:grid-cols-[1fr_auto]" }, [
           el("input", { type: "text", className: "servers-input servers-name", placeholder: "Name", value: row.name, "aria-label": "Server name", oninput: (e) => (row.name = e.target.value) }),
-          el("input", { type: "url", className: "servers-input servers-url", placeholder: "https://pc.example.ts.net", value: row.url, "aria-label": "Server address", autocomplete: "off", spellcheck: "false", oninput: (e) => (row.url = e.target.value) }),
+          el("input", { type: "url", className: "servers-input servers-url max-[560px]:[.servers-row_&]:col-span-full max-[560px]:[.servers-row_&]:[grid-row:2]", placeholder: "https://pc.example.ts.net", value: row.url, "aria-label": "Server address", autocomplete: "off", spellcheck: "false", oninput: (e) => (row.url = e.target.value) }),
           el("button", { type: "button", className: "btn btn-sm servers-remove", text: "Remove", onclick: () => { rows.splice(i, 1); draw(); } }),
         ])
       ),
@@ -48,13 +48,13 @@ function form(onSaved) {
     type: "button", className: "btn btn-primary", text: "Save",
     onclick: () => { Backend.save(rows.filter((r) => r.url.trim())); onSaved?.(); },
   });
-  return el("div", {}, [list, el("div", { className: "servers-actions" }, [save])]);
+  return el("div", {}, [list, el("div", { className: "servers-actions mt-4.5" }, [save])]);
 }
 
 /** Settings → App → Servers (hosted app only). */
 export function serversSection() {
   if (!Backend.hosted) return null;
-  const status = el("ul", { className: "servers-status" });
+  const status = el("ul", { className: "servers-status list-none mt-0 mr-0 mb-3 ml-0 p-0 grid gap-1.5" });
   const draw = () => {
     status.replaceChildren(
       ...Backend.servers.map((b) => {
@@ -64,7 +64,7 @@ export function serversSection() {
         return el("li", {}, [
           el("span", {}, [
             document.createTextNode(`${ok === undefined ? "…" : ok ? "●" : "○"} ${b.name}${here ? " (in use)" : ""}`),
-            why ? el("small", { className: "servers-why", text: ` — ${why}` }) : null,
+            why ? el("small", { className: "servers-why text-error", text: ` — ${why}` }) : null,
           ].filter(Boolean)),
           here ? null : el("button", { type: "button", className: "btn btn-sm", text: "Use", onclick: () => Backend.use(b.url) }),
         ].filter(Boolean));
@@ -83,10 +83,10 @@ export function serversSection() {
 
 // First run: nothing to talk to yet.
 if (Backend.needsSetup()) {
-  const overlay = el("div", { className: "servers-setup" }, [
-    el("div", { className: "servers-card" }, [
+  const overlay = el("div", { className: "servers-setup fixed inset-0 z-200 overflow-auto flex justify-center items-start pt-[calc(40px_+_var(--safe-t))] pr-5 pb-10 pl-5 bg-base-100" }, [
+    el("div", { className: "servers-card w-full max-w-[560px]" }, [
       el("h1", { className: "page-title", text: "Connect to your servers" }),
-      el("p", { className: "servers-lede", text: "Enter the addresses of your PC server and, optionally, the always-on edge. The first one is used when it answers; the next takes over when it doesn't." }),
+      el("p", { className: "servers-lede mt-0 mr-0 mb-6 ml-0 text-base-content/68 leading-[1.5]", text: "Enter the addresses of your PC server and, optionally, the always-on edge. The first one is used when it answers; the next takes over when it doesn't." }),
       form(() => location.reload()),
     ]),
   ]);

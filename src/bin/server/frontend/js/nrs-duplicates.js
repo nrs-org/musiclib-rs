@@ -17,7 +17,7 @@ export function nrsDuplicatesPanel(dupes, onMerged) {
   const previewBtn = el("button", { className: "btn btn-sm", type: "button", text: "Preview merge" });
   const mergeBtn = el("button", { className: "btn btn-sm", type: "button", text: "Merge", hidden: true });
   const picks = dupes.map((e) =>
-    el("label", { className: "np-dupe" }, [
+    el("label", { className: "np-dupe block font-sans text-[11px] mt-0 mr-0 mb-1 ml-0 [overflow-wrap:anywhere]" }, [
       el("input", {
         type: "radio",
         name,
@@ -33,7 +33,7 @@ export function nrsDuplicatesPanel(dupes, onMerged) {
       }),
       el("span", { text: ` keep ${e.title || e.id} · ${e.impacts} impact${e.impacts === 1 ? "" : "s"} · ${e.relations} relation${e.relations === 1 ? "" : "s"} · ` }),
       el("a", { href: e.link, target: "_blank", rel: "noopener", text: "Open in NRS ↗" }),
-      el("span", { className: "np-dupe-bind", text: e.store_id || e.id }),
+      el("span", { className: "np-dupe-bind block pl-5 text-base-content/48", text: e.store_id || e.id }),
     ])
   );
   const others = () => dupes.filter((e) => e.id !== keep);
@@ -91,7 +91,7 @@ export async function loadNrsDuplicates(entryId, box) {
   box.hidden = dupes.length < 2;
   if (box.hidden) return;
   box.replaceChildren(
-    el("p", { className: "nrs-dupes-title", text: `${dupes.length} NRS entries for this ${box.dataset.kind || "entry"}` }),
+    el("p", { className: "nrs-dupes-title font-sans text-[12px] text-error mt-0 mr-0 mb-1 ml-0", text: `${dupes.length} NRS entries for this ${box.dataset.kind || "entry"}` }),
     el("p", { className: "np-sub", text: "Each was added to NRS before the library linked them, so scores and listening time are split between them. Merge them into one:" }),
     nrsDuplicatesPanel(dupes, () => loadNrsDuplicates(entryId, box))
   );

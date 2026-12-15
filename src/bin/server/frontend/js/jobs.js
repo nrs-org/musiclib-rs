@@ -98,11 +98,11 @@ export const Jobs = (() => {
     const label =
       `${detail.entries_failed} failed request${detail.entries_failed === 1 ? "" : "s"}` +
       (truncated ? ` (first ${failures.length} shown)` : "");
-    return el("details", { className: "ingest-job-failures" }, [
+    return el("details", { className: "ingest-job-failures mt-0 mr-0 mb-1 ml-0 font-sans text-[10.5px]" }, [
       el("summary", { text: label }),
       el(
         "ul",
-        { className: "ingest-job-failures-list" },
+        { className: "ingest-job-failures-list list-none mt-1 mr-0 mb-0 ml-0 p-0 max-h-[160px] overflow-y-auto leading-[1.5] text-base-content/68" },
         failures.map((line) => el("li", { text: line }))
       ),
     ]);
@@ -111,10 +111,10 @@ export const Jobs = (() => {
   function renderActivity(detail, { compact = false } = {}) {
     if (!detail) return null;
 
-    const counters = el("p", { className: "ingest-job-counters" }, [
+    const counters = el("p", { className: "ingest-job-counters mt-0 mr-0 mb-1 ml-0 flex gap-2.5 font-sans text-[11px] text-base-content/68" }, [
       el("span", { text: `${detail.entries_fetched ?? 0} fetched` }),
       detail.entries_failed
-        ? el("span", { className: "ingest-job-counter-failed", text: `${detail.entries_failed} failed` })
+        ? el("span", { className: "ingest-job-counter-failed text-error", text: `${detail.entries_failed} failed` })
         : null,
       detail.youtube_quota_units
         ? el("span", {
@@ -132,13 +132,13 @@ export const Jobs = (() => {
     // list itself is worth keeping in every case, compact included — it's
     // the one thing here that isn't just a snapshot of transient activity.
     if (compact) {
-      return el("div", { className: "ingest-job-activity" }, [counters, failures]);
+      return el("div", { className: "ingest-job-activity mt-1 py-1.5 px-2 bg-base-200 border border-base-300" }, [counters, failures]);
     }
 
     const recent = Array.isArray(detail.recent) && detail.recent.length
       ? el(
           "ul",
-          { className: "ingest-job-log" },
+          { className: "ingest-job-log list-none mt-0 mr-0 mb-1 ml-0 p-0 max-h-24 overflow-y-auto font-sans text-[10.5px] leading-[1.5] text-base-content/48" },
           detail.recent.slice(-6).map((line) => el("li", { text: line }))
         )
       : null;
@@ -146,10 +146,10 @@ export const Jobs = (() => {
     const domains = Array.isArray(detail.http) && detail.http.length
       ? el(
           "ul",
-          { className: "ingest-job-domains" },
+          { className: "ingest-job-domains list-none m-0 p-0 flex flex-wrap gap-y-1 gap-x-2.5 font-sans text-[10.5px]" },
           detail.http.slice(0, 6).map((d) =>
             el("li", { className: d.in_flight ? "active" : "" }, [
-              el("span", { className: "ingest-job-domain-host", text: d.host }),
+              el("span", { className: "ingest-job-domain-host [overflow-wrap:anywhere]", text: d.host }),
               el("span", {
                 className: "ingest-job-domain-count",
                 text: d.in_flight ? `${d.in_flight} in flight · ${d.done} done` : `${d.done} done`,
@@ -159,37 +159,37 @@ export const Jobs = (() => {
         )
       : null;
 
-    return el("div", { className: "ingest-job-activity" }, [counters, failures, recent, domains]);
+    return el("div", { className: "ingest-job-activity mt-1 py-1.5 px-2 bg-base-200 border border-base-300" }, [counters, failures, recent, domains]);
   }
 
   function renderJob(job, { onDismiss } = {}) {
     let statusEl;
     if (job.status === "succeeded" && job.kind === "update" && (job.result?.roots || []).some((r) => r.error)) {
-      statusEl = el("span", { className: "ingest-job-status error", text: "!", title: "Some roots failed" });
+      statusEl = el("span", { className: "ingest-job-status error flex-none w-3.5 h-3.5 mt-px flex items-center justify-center [&.done]:text-secondary [&.error]:text-error", text: "!", title: "Some roots failed" });
     } else if (job.status === "succeeded") {
-      statusEl = el("span", { className: "ingest-job-status done", text: "✓" });
+      statusEl = el("span", { className: "ingest-job-status done flex-none w-3.5 h-3.5 mt-px flex items-center justify-center [&.done]:text-secondary [&.error]:text-error", text: "✓" });
     } else if (FAILED(job)) {
-      statusEl = el("span", { className: "ingest-job-status error", text: "✕" });
+      statusEl = el("span", { className: "ingest-job-status error flex-none w-3.5 h-3.5 mt-px flex items-center justify-center [&.done]:text-secondary [&.error]:text-error", text: "✕" });
     } else {
-      statusEl = el("span", { className: "ingest-job-status" }, [
+      statusEl = el("span", { className: "ingest-job-status flex-none w-3.5 h-3.5 mt-px flex items-center justify-center [&.done]:text-secondary [&.error]:text-error" }, [
         el("span", { className: "ingest-job-spinner" }),
       ]);
     }
 
-    const body = el("div", { className: "ingest-job-body" }, [
-      el("p", { className: "ingest-job-query", text: job.query }),
+    const body = el("div", { className: "ingest-job-body flex-1 min-w-0" }, [
+      el("p", { className: "ingest-job-query [overflow-wrap:anywhere] text-base-content/68 text-[12px] [.import-jobs_&]:text-[13px]", text: job.query }),
     ]);
 
     if (job.status === "succeeded" && job.kind === "update") {
-      body.appendChild(el("p", { className: "ingest-job-detail", text: updateSummary(job.result) }));
+      body.appendChild(el("p", { className: "ingest-job-detail mt-0.5 mr-0 mb-0 ml-0 font-sans text-[11px] text-base-content/68 [&.error]:text-error [.import-jobs_&]:text-[12px]", text: updateSummary(job.result) }));
       const failed = (job.result?.roots || []).filter((r) => r.error);
       if (failed.length) {
         body.appendChild(
-          el("details", { className: "ingest-job-failures" }, [
+          el("details", { className: "ingest-job-failures mt-0 mr-0 mb-1 ml-0 font-sans text-[10.5px]" }, [
             el("summary", { text: `${failed.length} root${failed.length === 1 ? "" : "s"} failed` }),
             el(
               "ul",
-              { className: "ingest-job-failures-list" },
+              { className: "ingest-job-failures-list list-none mt-1 mr-0 mb-0 ml-0 p-0 max-h-[160px] overflow-y-auto leading-[1.5] text-base-content/68" },
               failed.map((r) => el("li", { text: `${r.url}: ${r.error}` }))
             ),
           ])
@@ -198,7 +198,7 @@ export const Jobs = (() => {
     } else if (job.status === "succeeded") {
       body.appendChild(
         el("button", {
-          className: "ingest-job-link",
+          className: "ingest-job-link inline-block mt-0.5 border-0 bg-none p-0 [font:inherit] text-[12px] text-secondary no-underline cursor-pointer hover:underline [.import-jobs_&]:text-[12px]",
           type: "button",
           text: "Open →",
           onclick: () => viewEntry(job.entryId),
@@ -209,7 +209,7 @@ export const Jobs = (() => {
     } else if (FAILED(job)) {
       body.appendChild(
         el("p", {
-          className: "ingest-job-detail error",
+          className: "ingest-job-detail error mt-0.5 mr-0 mb-0 ml-0 font-sans text-[11px] text-base-content/68 [&.error]:text-error [.import-jobs_&]:text-[12px]",
           text: job.errorMessage || (job.status === "interrupted" ? "cut off by a server restart" : job.status),
         })
       );
@@ -220,7 +220,7 @@ export const Jobs = (() => {
       if (activity) body.appendChild(activity);
     } else {
       body.appendChild(
-        el("p", { className: "ingest-job-detail", text: job.message || job.stage || "queued…" })
+        el("p", { className: "ingest-job-detail mt-0.5 mr-0 mb-0 ml-0 font-sans text-[11px] text-base-content/68 [&.error]:text-error [.import-jobs_&]:text-[12px]", text: job.message || job.stage || "queued…" })
       );
       const activity = renderActivity(job.detail);
       if (activity) body.appendChild(activity);
@@ -230,7 +230,7 @@ export const Jobs = (() => {
     if (RUNNING(job)) {
       actions.push(
         el("button", {
-          className: "ingest-job-cancel",
+          className: "ingest-job-cancel flex-none border border-base-300 bg-none text-base-content/68 cursor-pointer text-[11px] py-[3px] px-2 leading-[1] self-start [&:hover:not(:disabled)]:border-error [&:hover:not(:disabled)]:text-error disabled:opacity-60 disabled:cursor-default",
           type: "button",
           text: job.canceling ? "Canceling…" : "Cancel",
           disabled: job.canceling,
@@ -241,7 +241,7 @@ export const Jobs = (() => {
     if (job.detail) {
       actions.push(
         el("button", {
-          className: "ingest-job-download",
+          className: "ingest-job-download flex-none border border-base-300 bg-none text-base-content/68 cursor-pointer text-[11px] py-[3px] px-2 leading-[1] self-start hover:border-primary hover:text-primary",
           type: "button",
           title: "Download this job's log as a text file",
           text: "Log",
@@ -252,7 +252,7 @@ export const Jobs = (() => {
     if (onDismiss) {
       actions.push(
         el("button", {
-          className: "ingest-job-dismiss",
+          className: "ingest-job-dismiss flex-none border-0 bg-none text-base-content/48 cursor-pointer text-[13px] py-0 px-0.5 leading-[1] hover:text-base-content",
           type: "button",
           "aria-label": "Dismiss",
           text: "×",
@@ -261,7 +261,7 @@ export const Jobs = (() => {
       );
     }
 
-    return el("li", { className: "ingest-job" }, [statusEl, body, ...actions]);
+    return el("li", { className: "ingest-job flex items-start gap-2 py-[7px] px-0 border-t border-t-base-300 [.import-jobs_&]:py-2.5 [.import-jobs_&]:px-0" }, [statusEl, body, ...actions]);
   }
 
   // Plain-text rendering of everything a job's card knows, for people who'd
@@ -498,12 +498,12 @@ export const Jobs = (() => {
     if (v.status === "succeeded") {
       const partial = v.op === "update" && (v.result?.roots || []).some((r) => r.error);
       return el("span", {
-        className: `job-mark ${partial ? "error" : "done"}`,
+        className: `job-mark ${partial ? "error" : "done"} flex-none w-[1.2em] font-sans text-[13px] [&.done]:text-secondary [&.error]:text-error`,
         text: partial ? "!" : "✓",
         title: partial ? "Some roots failed" : "Succeeded",
       });
     }
-    return el("span", { className: "job-mark error", text: "✕", title: v.status });
+    return el("span", { className: "job-mark error flex-none w-[1.2em] font-sans text-[13px] [&.done]:text-secondary [&.error]:text-error", text: "✕", title: v.status });
   }
 
   function renderHistoryRow(v) {
@@ -513,7 +513,7 @@ export const Jobs = (() => {
     const row = el(
       "button",
       {
-        className: "job-row",
+        className: "job-row flex gap-2.5 items-baseline w-full py-2 px-0 border-0 bg-none text-inherit text-left cursor-pointer",
         type: "button",
         "aria-expanded": open,
         onclick: () => {
@@ -524,16 +524,16 @@ export const Jobs = (() => {
       },
       [
         statusMark(v),
-        el("span", { className: "job-row-main" }, [
-          el("span", { className: "job-row-label", text: v.label || v.op }),
-          el("span", { className: "job-row-meta", text: `${tags} · ${when} · ${duration(v)}` }),
-          el("span", { className: "job-row-summary", text: summary(v) }),
+        el("span", { className: "job-row-main flex-1 min-w-0 flex flex-col gap-px" }, [
+          el("span", { className: "job-row-label [.job-row:hover_&]:text-primary text-[14px] [overflow-wrap:anywhere] [display:-webkit-box] [-webkit-line-clamp:1] [-webkit-box-orient:vertical] overflow-hidden", text: v.label || v.op }),
+          el("span", { className: "job-row-meta font-sans text-[11px] text-base-content/68 [overflow-wrap:anywhere]", text: `${tags} · ${when} · ${duration(v)}` }),
+          el("span", { className: "job-row-summary font-sans text-[11px] text-base-content/68 [overflow-wrap:anywhere] [display:-webkit-box] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] overflow-hidden", text: summary(v) }),
         ]),
       ]
     );
-    return el("li", { className: "job-history-item" }, [
+    return el("li", { className: "job-history-item border-t border-t-base-300 first:border-t-0" }, [
       row,
-      open ? el("ul", { className: "ingest-jobs" }, [renderCard(v)]) : null,
+      open ? el("ul", { className: "ingest-jobs list-none mt-2.5 mr-0 mb-0 ml-0 p-0 [.job-history-item_&]:mt-1.5" }, [renderCard(v)]) : null,
     ]);
   }
 
@@ -549,15 +549,15 @@ export const Jobs = (() => {
     const live = [...running.values()];
     viewEl.appendChild(
       el("div", { className: "import-view jobs-view" }, [
-        el("h2", { className: "section-title", text: "Activity" }),
+        el("h2", { className: "section-title font-(family-name:--font-display) text-[22px] font-bold tracking-[-.02em] leading-[1.15] mt-0 mr-0 mb-2 ml-0", text: "Activity" }),
         el("p", {
-          className: "card-meta",
+          className: "card-meta text-base-content/68 mt-0 mr-0 mb-5 ml-0 text-[13.5px] leading-[1.5]",
           text: connected
             ? "Imports, library updates and source attaches, started from any tab, by NRS or by the scheduler. Updated live."
             : "Connecting to the server…",
         }),
         el("p", { className: "manifest-label", text: live.length ? `Running · ${live.length}` : "Nothing running" }),
-        live.length ? el("ul", { className: "ingest-jobs" }, live.map((v) => renderCard(v))) : null,
+        live.length ? el("ul", { className: "ingest-jobs list-none mt-2.5 mr-0 mb-0 ml-0 p-0 [.job-history-item_&]:mt-1.5" }, live.map((v) => renderCard(v))) : null,
         el("p", { className: "manifest-label", text: "Scheduled" }),
         el("p", { className: "preview-note", text: "No scheduled jobs yet." }),
         el("p", {
@@ -574,7 +574,7 @@ export const Jobs = (() => {
           oninput: (e) => searchHistory(e.target.value),
         }),
         historyError ? el("p", { className: "rail-foot-error", text: historyError }) : null,
-        finished.length ? el("ul", { className: "job-history" }, finished.map(renderHistoryRow)) : null,
+        finished.length ? el("ul", { className: "job-history list-none mt-0 mr-0 mb-3 ml-0 p-0" }, finished.map(renderHistoryRow)) : null,
         historyLoaded && moreHistory
           ? el("button", {
               className: "btn btn-sm",

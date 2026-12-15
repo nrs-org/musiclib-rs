@@ -50,17 +50,17 @@ export async function viewEntry(entryId, opts = {}) {
   const detail = el("div", { className: "detail enter", id: "card" });
 
   detail.appendChild(
-    el("div", { className: "card-kicker" }, [
+    el("div", { className: "card-kicker flex items-baseline justify-between font-sans text-[12px] text-base-content/68 mb-4.5 [.add-grid_&]:hidden" }, [
       el("span", { text: catalogNo(entry.entry_id) }),
       el("span", { text: friendlyType(entry.entry_type) }),
     ])
   );
   const titleEl = el("h1", { className: "card-title", text: entry.title || "(untitled)" });
-  const headingEl = el("div", { className: "entry-heading" }, [titleEl]);
+  const headingEl = el("div", { className: "entry-heading flex-1 min-w-0" }, [titleEl]);
   headingEl.appendChild(
     nameEditor({
       label: "rename",
-      className: "card-rename",
+      className: "card-rename -mt-1 mr-0 mb-3.5 ml-0",
       value: entry.title || "",
       aliases: entry.aliases || [],
       renamed: entry.renamed,
@@ -90,31 +90,31 @@ export async function viewEntry(entryId, opts = {}) {
     className: "card-date",
     text: entry.entry_type === "artist" && !entry.release_date ? "" : releasedText(entry.release_date),
   });
-  headingEl.appendChild(el("p", { className: "card-meta" }, [bylineEl, fromEl, dateEl]));
+  headingEl.appendChild(el("p", { className: "card-meta text-base-content/68 mt-0 mr-0 mb-5 ml-0 text-[13.5px] leading-[1.5]" }, [bylineEl, fromEl, dateEl]));
   // One button bar under the hero: listening actions on the left, library
   // maintenance (reimport, add as root) on the right.
-  const actionsEl = el("div", { className: "entry-actions" });
+  const actionsEl = el("div", { className: "entry-actions flex items-center flex-wrap gap-2.5 min-w-0 [&:empty]:hidden" });
   const importActions = entryImportActions(entry.root_sources);
   const barEl = el("div", { className: "entry-bar" }, [actionsEl, importActions]);
   // Every entry shows its picture beside the heading (see `cover.rs` for
   // where it comes from — a track's is usually its release's).
   detail.appendChild(
-    el("div", { className: "entry-hero", "data-type": entry.entry_type }, [
+    el("div", { className: "entry-hero flex items-end gap-6.5 max-[560px]:items-center max-[560px]:gap-4 max-[760px]:flex-col max-[760px]:items-stretch max-[760px]:gap-3.5", "data-type": entry.entry_type }, [
       artBox(entry.entry_id, "hero-art", entry.title),
       headingEl,
     ])
   );
   detail.appendChild(barEl);
 
-  const dupesEl = el("section", { className: "nrs-dupes-warning", hidden: true, "data-kind": friendlyType(entry.entry_type).toLowerCase() });
+  const dupesEl = el("section", { className: "nrs-dupes-warning border-l-[3px] border-l-error bg-base-200 py-2.5 px-3.5 mt-0 mr-0 mb-6 ml-0", hidden: true, "data-kind": friendlyType(entry.entry_type).toLowerCase() });
   detail.appendChild(dupesEl);
   loadNrsDuplicates(entryId, dupesEl);
 
   let roleCreditsEl = null;
   if (entry.entry_type !== "artist") {
-    const creditsEl = el("div", { className: "credits", hidden: true });
+    const creditsEl = el("div", { className: "credits mb-5 [&[hidden]]:hidden", hidden: true });
     detail.appendChild(creditsEl);
-    roleCreditsEl = el("section", { className: "role-credits", hidden: true });
+    roleCreditsEl = el("section", { className: "role-credits mb-6 [&[hidden]]:hidden", hidden: true });
     loadCredits(entryId, creditsEl, bylineEl, roleCreditsEl);
   }
 
@@ -126,7 +126,7 @@ export async function viewEntry(entryId, opts = {}) {
   // sources are always mounted (just hidden when empty) so
   // `refreshAfterEdit` has stable elements to refill in place when a
   // relate or dedup edit changes them.
-  const editionsEl = el("section", { className: "edition-list" });
+  const editionsEl = el("section", { className: "edition-list mb-7 [&[hidden]]:hidden" });
   fillEditionList(editionsEl, entry.editions);
   const sourcesEl = el("section", { className: "sources" });
   fillSources(sourcesEl, entry);
@@ -135,7 +135,7 @@ export async function viewEntry(entryId, opts = {}) {
   if (entry.entry_type === "artist") {
     const others = (entry.aliases || []).filter((a) => a !== entry.title);
     if (others.length) {
-      titleEl.after(el("p", { className: "artist-aliases", text: others.join(" · ") }));
+      titleEl.after(el("p", { className: "artist-aliases text-[13px] text-base-content/48 -mt-1.5 mr-0 mb-1.5 ml-0 [overflow-wrap:anywhere]", text: others.join(" · ") }));
     }
     // The discography is the slow request: mount the page without it and
     // fill it in when it arrives, unless the page has moved on by then.
@@ -170,7 +170,7 @@ export async function viewEntry(entryId, opts = {}) {
   detail.appendChild(editionsEl);
   if (roleCreditsEl) detail.appendChild(roleCreditsEl);
   detail.appendChild(sourcesEl);
-  const unmergeEl = el("section", { className: "unmerge" });
+  const unmergeEl = el("section", { className: "unmerge mb-5" });
   mountUnmerge(unmergeEl, entry);
   detail.appendChild(unmergeEl);
 
@@ -178,7 +178,7 @@ export async function viewEntry(entryId, opts = {}) {
   // (see `viewGraph`) rather than embedded here — just a way in.
   detail.appendChild(
     el("button", {
-      className: "btn btn-sm relations-link",
+      className: "btn btn-sm relations-link inline-block mb-7",
       type: "button",
       text: "View relations →",
       onclick: () => viewGraph(entryId),
@@ -206,14 +206,14 @@ export async function viewEntry(entryId, opts = {}) {
         .map(({ t, i }) => ({ entry_id: t.entry_id, title: t.title, release_id: entryId, release_pos: i }));
 
       detail.appendChild(
-        el("p", { className: "manifest-label has-action" }, [
+        el("p", { className: "manifest-label has-action [&.manifest-label]:flex [&.manifest-label]:items-center [&.manifest-label]:justify-between" }, [
           el("span", { text: "Tracklist" }),
           Playlists.addButton("manifest-label-action", "Add the tracklist to a playlist", () =>
             tracks.tracks.map((t) => t.entry_id)
           ),
         ])
       );
-      const list = el("ul", { className: "manifest" });
+      const list = el("ul", { className: "manifest list-none m-0 p-0" });
       // Track numbers restart on each disc, so a multi-disc release gets
       // a heading per disc.
       const multiDisc = tracks.tracks.some((t) => t.disc_no > 1);
@@ -221,7 +221,7 @@ export async function viewEntry(entryId, opts = {}) {
       for (const t of tracks.tracks) {
         if (multiDisc && t.disc_no !== disc) {
           disc = t.disc_no;
-          list.appendChild(el("li", { className: "manifest-disc", text: disc != null ? `Disc ${disc}` : "No disc" }));
+          list.appendChild(el("li", { className: "manifest-disc font-sans text-[11px] text-base-content/68 pt-3 pr-1 pb-1 pl-1 border-b border-b-base-300 first:pt-0", text: disc != null ? `Disc ${disc}` : "No disc" }));
         }
         const queuePos = playableTracks.findIndex((pt) => pt.entry_id === t.entry_id);
         const playIcon = el("span", { className: "manifest-play-icon" });
@@ -237,7 +237,7 @@ export async function viewEntry(entryId, opts = {}) {
                 "data-entry-id": String(t.entry_id),
               },
               [
-                el("span", { className: "manifest-no", text: t.track_no != null ? String(t.track_no) : "—" }),
+                el("span", { className: "manifest-no font-sans text-[12px] text-base-content/48 flex-none w-[2em] text-right [.manifest-row.is-playing_&]:text-secondary max-[760px]:[.playlist-row_&]:hidden", text: t.track_no != null ? String(t.track_no) : "—" }),
                 el("button", {
                   className: "manifest-play",
                   type: "button",
@@ -255,7 +255,7 @@ export async function viewEntry(entryId, opts = {}) {
                     : null,
                 }, [playIcon]),
                 el("button", {
-                  className: "manifest-title",
+                  className: "manifest-title flex-1 text-left bg-transparent border-0 p-1 -m-1 [font:inherit] text-inherit cursor-pointer [overflow-wrap:anywhere] hover:underline [.manifest-row.is-playing_&]:text-secondary [.manifest-row[data-dim]_&]:text-base-content/48 [.playlist-row-text_&]:flex-none [.playlist-row-text_&]:max-w-full [.manifest-row.is-playing_&]:font-medium max-[760px]:[.playlist-row_&]:text-[17px] max-[760px]:[.playlist-row_&]:leading-[1.25] max-[760px]:[.playlist-row_&]:font-[550] max-[760px]:[.playlist-row_&]:p-0.5 max-[760px]:[.playlist-row_&]:-m-0.5",
                   type: "button",
                   text: t.title || "(untitled)",
                   onclick: () => viewEntry(t.entry_id),
@@ -296,7 +296,7 @@ export function renderError(message) {
   S.cardEls = null;
   mainEl.innerHTML = "";
   mainEl.appendChild(
-    el("div", { className: "invite error" }, [
+    el("div", { className: "invite error max-w-[520px] mt-[12vh] mr-auto mb-0 ml-auto py-0 px-4 text-center max-[760px]:mt-[8vh] [#view-search_.results:not(:empty)~&]:hidden" }, [
       el("p", { className: "lede", text: "Something went wrong." }),
       el("p", { className: "sub", text: message }),
     ])
