@@ -372,7 +372,10 @@ class PlaybackDevice(
         }
         val picked = s.optString("source")
         val title = current.optString("title")
-        val artist = s.optString("artist")
+        // JSON null must not become the text "null".
+        val artist = if (s.isNull("artist")) "" else s.optString("artist")
+        // Fetched alongside the stream resolve; the lock screen shows it with the title.
+        val coverFetch = io.submit<ByteArray?> { Http.bytes("$server/api/entries/$entryId/cover") }
         val autoplay = s.optBoolean("playing")
         io.execute {
             var failure = "no playable source"
@@ -393,12 +396,12 @@ class PlaybackDevice(
                             if (!started) throw SpotifyException("Spotify did not start $id (unavailable?)")
                         }
                         Log.i(TAG, "entry $entryId: spotify started")
-                        main.post { if (gen == generation) playSpotify(s, src, id, startAt, autoplay, title, artist) }
+                        main.post { if (gen == generation) playSpotify(s, src, id, startAt, autoplay, title, artist, coverOf(coverFetch)) }
                         return@execute
                     }
                     val stream = Resolvers.resolve(src.optString("provider"), src.optString("identifier"), src.optString("embed_url"))
                     Log.i(TAG, "entry $entryId: ${src.optString("provider")} resolved")
-                    main.post { if (gen == generation) play(s, src, stream, startAt, autoplay, title, artist) }
+                    main.post { if (gen == generation) play(s, src, stream, startAt, autoplay, title, artist, coverOf(coverFetch)) }
                     return@execute
                 } catch (e: Exception) {
                     failure = e.message ?: failure
@@ -424,7 +427,16 @@ class PlaybackDevice(
         }
     }
 
-    private fun play(s: JSONObject, src: JSONObject, stream: Stream, startAt: Long, autoplay: Boolean, title: String, artist: String) {
+    /** The cover if it arrived by now (it is small, so it nearly always has). */
+    private fun coverOf(f: java.util.concurrent.Future<ByteArray?>): ByteArray? =
+        runCatching { f.get(if (f.isDone) 0 else 2, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
+
+    @Volatile var cover: ByteArray? = null
+        private set
+
+    private fun play(s: JSONObject, src: JSONObject, stream: Stream, startAt: Long, autoplay: Boolean, title: String, artist: String, art: ByteArray?) {
+        cover = art
+        val who = artist.ifEmpty { stream.author.orEmpty() }
         provider = src.optString("provider")
         playLog.sourceChanged()
         // The factory reads these when the player opens the stream.
@@ -432,7 +444,11 @@ class PlaybackDevice(
         val item = MediaItem.Builder()
             .setUri(stream.url)
             .apply { if (stream.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).build())
+            .setMediaMetadata(
+                MediaMetadata.Builder().setTitle(title).setArtist(who.ifEmpty { null })
+                    .apply { if (art != null) setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+                    .build(),
+            )
             .build()
         // Play, pause and seek that arrived while the stream resolved (a few
         // seconds on a slow link) are newer than what the mount captured.
@@ -456,7 +472,8 @@ class PlaybackDevice(
 
     // ---- Spotify: played by the Spotify app, started and watched from here ----
 
-    private fun playSpotify(s: JSONObject, src: JSONObject, id: String, startAt: Long, autoplay: Boolean, title: String, artist: String) {
+    private fun playSpotify(s: JSONObject, src: JSONObject, id: String, startAt: Long, autoplay: Boolean, title: String, artist: String, art: ByteArray?) {
+        cover = art
         provider = "spotify"
         playLog.sourceChanged()
         player.pause()

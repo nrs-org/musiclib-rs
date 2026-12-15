@@ -8,6 +8,21 @@ data class HttpResult(val status: Int, val headers: Map<String, List<String>>, v
 
 /** Blocking HTTP for background threads: the resolvers and the server calls. */
 object Http {
+    /** A small binary body (cover art); null on any failure or past [maxBytes]. */
+    fun bytes(url: String, timeoutMs: Int = 8_000, maxBytes: Int = 4_000_000): ByteArray? {
+        val c = URL(url).openConnection() as HttpURLConnection
+        return try {
+            c.connectTimeout = timeoutMs
+            c.readTimeout = timeoutMs
+            if (c.responseCode != 200) null
+            else c.inputStream.use { it.readNBytes(maxBytes + 1) }.takeIf { it.size <= maxBytes }
+        } catch (_: Exception) {
+            null
+        } finally {
+            c.disconnect()
+        }
+    }
+
     fun request(
         url: String,
         method: String = "GET",

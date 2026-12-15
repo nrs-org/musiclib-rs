@@ -119,6 +119,9 @@ class PlaybackService : MediaSessionService() {
             .setContentTitle(now.first.ifEmpty { "Playing in Spotify" })
             .setContentText(now.second.ifEmpty { "Spotify" })
             .setSubText("Playing in the Spotify app")
+            .apply {
+                device?.cover?.let { b -> android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.let { setLargeIcon(it) } }
+            }
             .setOngoing(true)
             .build()
         try {
