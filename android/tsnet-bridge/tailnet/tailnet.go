@@ -15,6 +15,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -69,6 +70,15 @@ func Start(stateDir, hostname string) (err error) {
 			err = fmt.Errorf("tailnet panic: %v", r)
 		}
 	}()
+	// An app process has no HOME or cache dir, and tailscale's log setup
+	// panics without one ("no safe place found to store log state"). Point it
+	// at our state dir, and do not upload logs to Tailscale at all.
+	os.Setenv("TS_NO_LOGS_NO_SUPPORT", "true")
+	for _, k := range []string{"HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "STATE_DIRECTORY", "CACHE_DIRECTORY"} {
+		if os.Getenv(k) == "" {
+			os.Setenv(k, stateDir)
+		}
+	}
 	mu.Lock()
 	if srv != nil {
 		mu.Unlock()
