@@ -87,8 +87,7 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
 
 /* The mini-player's "more" button is phone-only. */.player-bar-more { display: none; }
 @media (max-width: 760px) {
-  .player-bar-more { display: flex; }
-}
+  .player-bar-more { display: flex; }}
 
 /* ============ Playing page header (phone) ============ */.player-stage-info { display: none; }
 @media (max-width: 760px) {
@@ -112,8 +111,8 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
   .playlist-row .manifest-title { font-size: 17px; line-height: 1.25; font-weight: 550; padding: 2px; margin: -2px; }
   .playlist-row .playlist-row-sub { font-size: 14px; margin-top: 2px; }}
 
-/* Settings: the per-device "Allow" tick on each playback source. */.provider-pref-allow { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 10px; font-size: 13px; color: var(--ink-soft); cursor: pointer; }
-.provider-pref-allow input { width: 18px; height: 18px; accent-color: var(--color-primary); }
+/* Settings: the per-device "Allow" tick on each playback source. */.provider-pref-allow { display: inline-flex;align-items: center;gap: 6px;margin-left: auto;margin-right: 10px;}
+.provider-pref-allow input { width: 18px;height: 18px;accent-color: var(--color-primary);}
 
 /* Hosted app: first-run setup and the servers list. */.servers-setup { position: fixed; inset: 0; z-index: 200; overflow: auto; display: flex; justify-content: center; align-items: flex-start; padding: calc(40px + var(--safe-t)) 20px 40px; background: var(--color-base-100); }
 .servers-card { width: 100%; max-width: 560px; }

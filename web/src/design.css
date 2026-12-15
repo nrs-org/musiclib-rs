@@ -3,14 +3,10 @@
    so the album art does the colouring. */body { font-family: var(--font-sans); font-size: 14px; }
 .wordmark { font-family: var(--font-display); font-weight: 700; font-size: 22px; letter-spacing: -.03em; }
 .lede { font-family: var(--font-display); font-weight: 650; letter-spacing: -.02em; }
-kbd { border-radius: 4px; }
 
 /* Labels: sentence case, weight does the work instead of capitals */.mix-group h3, .section-label, .source-section-label, .playlist-picker-label, .release-kind,
 .find-tag, .player-devices-label, .player-dock-queue-label, .player-dock-queue-divider {
-  text-transform: none;
-  letter-spacing: 0;
-  font-weight: 600;
-}
+  text-transform: none;letter-spacing: 0;}
 
 /* Fields and buttons */.search-slot,
 .btn { border-radius: var(--radius-field); }
@@ -212,20 +208,15 @@ html[data-server="edge"] [data-mode="add"], html[data-server="edge"] .youtube-se
 .entry-import { margin: 0 0 0 auto; }
 .entry-import .root-actions { gap: 6px; }
 @media (max-width: 760px) { .entry-import { margin-left: 0; }}
-/* Entry tabs stick under the top bar on phones; Save fills the row */
-@media (max-width: 760px) {
+/* Entry tabs stick under the top bar on phones; Save fills the row */@media (max-width: 760px) {
   #view-entry > .tabs { display: flex; position: sticky; top: var(--topbar-h); z-index: 20; width: 100%; }
-  #view-entry > .tabs .tab { flex: 1; }
-}
+  #view-entry > .tabs .tab { flex: 1; }}
 @media (max-width: 560px) {
-  .servers-actions .btn { width: 100%; }
-}
+  .servers-actions .btn { width: 100%; }}
 
-/* The wrapper draws the field and its focus ring; the bare input inside draws none */
-.input > input:focus-visible { outline: none; }
+/* The wrapper draws the field and its focus ring; the bare input inside draws none */.input > input:focus-visible { outline: none; }
 
-/* One ring on focus: a primary border plus a soft halo, no offset outline */
-.input:focus, .input:focus-within, .select:focus, .textarea:focus {
+/* One ring on focus: a primary border plus a soft halo, no offset outline */.input:focus, .input:focus-within, .select:focus, .textarea:focus {
   outline: none;
   border-color: var(--color-primary);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-primary) 25%, transparent);

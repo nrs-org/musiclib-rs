@@ -1959,7 +1959,7 @@ export const Player = (() => {
           el("div", {}, [
             el("div", { className: "find-name", text: c.title || c.identifier }),
             el("div", { className: "find-sub" }, [
-              el("span", { className: "find-tag", text: tags.join(" · ") }),
+              el("span", { className: "badge badge-sm badge-ghost find-tag", text: tags.join(" · ") }),
               el("span", { text: [c.artists.join(", "), c.album].filter(Boolean).join(" · ") }),
             ]),
           ]),
@@ -2112,7 +2112,7 @@ export const Player = (() => {
     const text = originText(origin);
     if (!text) return null;
     const leaf = origin.path.filter(Boolean).at(-1);
-    return el("span", { className: "queue-origin", text: leaf, title: text, "aria-label": text });
+    return el("span", { className: "badge badge-sm badge-ghost queue-origin", text: leaf, title: text, "aria-label": text });
   }
   let originKey = null;
   function showOrigin(origin) {

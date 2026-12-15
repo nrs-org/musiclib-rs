@@ -535,7 +535,7 @@ export const Recommend = (() => {
     const box = el("input", { type: "checkbox" });
     box.checked = value;
     box.onchange = () => onChange(box.checked);
-    return el("label", { className: "mix-check" }, [box, el("span", { text: label })]);
+    return el("label", { className: "flex cursor-pointer items-center gap-2 mix-check" }, [box, el("span", { text: label })]);
   }
 
   function radioEditor(p) {

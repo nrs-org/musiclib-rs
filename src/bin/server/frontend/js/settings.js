@@ -386,11 +386,11 @@ export const Settings = (() => {
       setAllowedProviders(box.checked ? [...new Set([...cur, provider])] : cur.filter((p) => p !== provider));
       window.dispatchEvent(new CustomEvent("allowedchange"));
     };
-    return el("label", { className: "provider-pref-allow", title: "Allow on this device" }, [box, el("span", { text: "Allow" })]);
+    return el("label", { className: "flex cursor-pointer items-center gap-2 provider-pref-allow", title: "Allow on this device" }, [box, el("span", { text: "Allow" })]);
   }
 
   function moveButton(label, disabled, iconName, onclick) {
-    const btn = el("button", { type: "button", "aria-label": label, disabled, onclick });
+    const btn = el("button", { type: "button", className: "btn btn-xs btn-square btn-ghost", "aria-label": label, disabled, onclick });
     btn.innerHTML = svgIcon(iconName, 13);
     return btn;
   }
@@ -472,7 +472,7 @@ export const Settings = (() => {
     const box = el("input", { type: "checkbox" });
     box.checked = getSmartTransitions();
     box.onchange = () => setSmartTransitions(box.checked);
-    return el("label", { className: "mix-check" }, [box, el("span", { text: "Smart transitions" })]);
+    return el("label", { className: "flex cursor-pointer items-center gap-2 mix-check" }, [box, el("span", { text: "Smart transitions" })]);
   }
 
   return { render };

@@ -568,7 +568,7 @@ export function sourceStamp(s, tag, via) {
   const children = [
     dot,
     name ? el("span", { text: name }) : null,
-    tag ? el("span", { className: "stamp-tag", text: tag }) : null,
+    tag ? el("span", { className: "badge badge-sm badge-ghost stamp-tag", text: tag }) : null,
   ];
   const gone = s.gone_at != null ? `\ndeleted upstream (seen ${new Date(s.gone_at * 1000).toLocaleDateString()})` : "";
   const title = s.identifier + (via != null ? `\nvia ${catalogNo(via)}` : "") + gone;

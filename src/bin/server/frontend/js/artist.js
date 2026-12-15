@@ -68,7 +68,7 @@ export function filterChips(filters, onPick, initial) {
         "aria-pressed": "false",
         onclick: () => pick(f.key, btn),
       },
-      [el("span", { text: f.label }), el("span", { className: "disco-filter-count", text: String(f.count) })]
+      [el("span", { text: f.label }), el("span", { className: "badge badge-sm badge-ghost disco-filter-count", text: String(f.count) })]
     );
     buttons.push([f.key, btn]);
     host.appendChild(btn);
@@ -148,7 +148,7 @@ export function releaseTile(r, { position } = {}) {
       [
         artBox(r.entry_id, "release-cover", r.title),
         el("span", { className: "release-top" }, [
-          el("span", { className: "release-kind", text: RELEASE_KIND_LABEL[r.kind] || r.kind }),
+          el("span", { className: "badge badge-sm badge-ghost release-kind", text: RELEASE_KIND_LABEL[r.kind] || r.kind }),
           el("span", { text: releaseYear(r.release_date) }),
         ]),
         el("span", { className: "release-title", text: r.title || "(untitled)" }),

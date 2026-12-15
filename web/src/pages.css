@@ -746,26 +746,9 @@
     flex: none;
   }
 
-  .provider-pref-moves button {
-    border: 1px solid var(--rail);
-    background: transparent;
-    color: inherit;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-  }
 
-  @media (hover: hover) {
-    .provider-pref-moves button:hover:not([disabled]) { border-color: var(--brass); color: var(--brass-ink); }}
+  @media (hover: hover) {}
 
-  .provider-pref-moves button[disabled] {
-    opacity: 0.3;
-    cursor: default;
-  }
 
   /* ---------- settings mode: shuffle mix ---------- */.settings-view.has-mix { max-width: 720px; }
 
@@ -874,9 +857,7 @@
 
   .mix-row input[type="checkbox"],
   .mix-check input {
-    accent-color: var(--brass);
-    margin: 0;
-  }
+    accent-color: var(--brass);margin: 0;}
 
   .mix-row output {
     font-family: var(--mono);
@@ -897,12 +878,7 @@
   }
 
   .mix-check {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--ink-soft);
-  }
+    display: inline-flex;align-items: center;gap: 6px;}
 
   .mix-row.is-off > label { color: var(--ink-faint); }
 
@@ -921,7 +897,7 @@
     color: var(--ink-soft);
   }
 
-  .profile-uses input { width: 5em;}
+  .profile-uses input { width: 6.5em; }
 
   .profile-list {
     list-style: none;
@@ -1070,7 +1046,7 @@
   .split-chip { display: inline-flex; align-items: center; gap: 5px; }
 
   .split-chip input {
-    width: 3.6em;
+    width: 5em;
     font-family: var(--mono);
     font-size: 12px;
     text-align: right;
@@ -1607,8 +1583,6 @@
   }
 
   .source-section .stamps { margin-bottom: 0; }
-
-  .stamp-tag { color: var(--ink-faint); }
 
   .stamp.is-via { border-style: dashed; }
 
@@ -2653,11 +2627,7 @@
     margin: 10px 0 14px;
   }
 
-  .disco-filter-count {
-    font-family: var(--mono);
-    font-size: 10px;
-    opacity: 0.7;
-  }
+  .disco-filter-count {opacity: 0.7;}
 
   .release-grid {
     list-style: none;
@@ -2726,12 +2696,7 @@
     color: var(--ink-faint);
   }
 
-  .release-kind {
-    color: var(--kind);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    font-weight: 500;
-  }
+  .release-kind {text-transform: uppercase;letter-spacing: 0.06em;}
 
   .release-title {
     font-family: var(--serif);
@@ -3105,13 +3070,7 @@
   .find-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .find-name { font-size: 12px; }
   .find-sub { font-size: 11px; color: var(--ink-soft); }
-  .find-tag {
-    font-family: var(--mono);
-    font-size: 10px;
-    text-transform: uppercase;
-    color: var(--ink-faint);
-    margin-right: 6px;
-  }
+  .find-tag {text-transform: uppercase;margin-right: 6px;}
   .find-len { font-family: var(--mono); font-size: 11px; color: var(--ink-soft); }
   /* Far from the track's own length: likely another cut. */.find-len[data-off] { color: var(--brass-ink); }
 
@@ -3366,19 +3325,7 @@
     .player-dock-queue-jump:hover { text-decoration: underline; }}
 
   /* Where a recommended track came from (`originTag`). */.queue-origin {
-    flex: none;
-    max-width: 9em;
-    padding: 1px 5px;
-    border: 1px solid var(--rail);
-    border-radius: 3px;
-    font-family: var(--mono);
-    font-size: 9px;
-    color: var(--ink-faint);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    cursor: default;
-  }
+    flex: none;max-width: 9em;overflow: hidden;text-overflow: ellipsis;white-space: nowrap;}
 
   /* Divider between the explicitly-queued layer and Post-queue (the
      background playlist — shuffle-all/tracklist continuation/auto-recommend
