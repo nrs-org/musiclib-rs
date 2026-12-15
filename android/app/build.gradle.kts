@@ -7,6 +7,17 @@ plugins {
 // .aar. Without it (local builds) the app compiles a stub of TailnetBridge.
 val tailnetAar = file("libs/tailnet.aar")
 
+// Version comes from the release tag: CI passes -PappVersion=0.2.0 or
+// 0.2.0-beta.3 (tag v0.2.0 / v0.2.0-beta.3). versionCode orders them:
+// major*1e6 + minor*1e4 + patch*100 + (stable 99, or the pre-release number 1..98),
+// so 0.2.0-beta.3 < 0.2.0 < 0.2.1-beta.1 < 0.2.1.
+val appVersion = (findProperty("appVersion") as String?) ?: "0.1.0"
+val appVersionCode = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z]+\.(\d+))?$""").matchEntire(appVersion)
+    ?.destructured?.let { (major, minor, patch, pre) ->
+        require(major.toInt() < 2000 && minor.toInt() < 100 && patch.toInt() < 100 && (pre.isEmpty() || pre.toInt() in 1..98)) { "version out of range: $appVersion" }
+        major.toInt() * 1_000_000 + minor.toInt() * 10_000 + patch.toInt() * 100 + (if (pre.isEmpty()) 99 else pre.toInt())
+    } ?: error("appVersion must look like 1.2.3 or 1.2.3-beta.4, got: $appVersion")
+
 android {
     namespace = "app.musiclib"
     compileSdk = 35
@@ -16,8 +27,8 @@ android {
         applicationId = "app.musiclib"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = appVersionCode
+        versionName = appVersion
         // The Go library is shipped for 64-bit ARM only (size).
         if (tailnetAar.exists()) ndk { abiFilters += "arm64-v8a" }
     }
