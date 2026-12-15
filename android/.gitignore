@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+*.apk
+
+# Spotify App Remote SDK: link, do not redistribute (see docs/native-app.md)
+app/libs/

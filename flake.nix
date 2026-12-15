@@ -103,6 +103,37 @@
           inherit build;
           default = build.overrideAttrs { inherit shellHook; };
         }
+        # `nix develop .#android`: toolchain for ./android (docs/native-app.md).
+        # Separate from `build`, so the NRS stack and the Rust cache never
+        # evaluate or download the (multi-GB, unfree) Android SDK.
+        // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          android =
+            let
+              apkgs = import nixpkgs {
+                inherit system;
+                config = {
+                  allowUnfree = true;
+                  android_sdk.accept_license = true;
+                };
+              };
+              sdk = apkgs.androidenv.composeAndroidPackages {
+                platformVersions = [ "35" ];
+                buildToolsVersions = [ "35.0.0" ];
+                includeEmulator = false;
+                includeSystemImages = false;
+              };
+            in
+            apkgs.mkShell {
+              packages = [
+                apkgs.jdk17
+                apkgs.gradle
+                sdk.platform-tools
+              ];
+              ANDROID_HOME = "${sdk.androidsdk}/libexec/android-sdk";
+              ANDROID_SDK_ROOT = "${sdk.androidsdk}/libexec/android-sdk";
+              JAVA_HOME = "${apkgs.jdk17}";
+            };
+        }
       );
     };
 }
