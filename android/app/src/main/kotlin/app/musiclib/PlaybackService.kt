@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import androidx.core.app.ServiceCompat
+import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -57,6 +58,14 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            prefs().edit().remove(KEY_DEVICE).apply()
+            device?.stop()
+            device = null
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_CONFIGURE) {
             val server = intent.getStringExtra(EXTRA_SERVER)
             val id = intent.getStringExtra(EXTRA_DEVICE)
@@ -65,6 +74,10 @@ class PlaybackService : MediaSessionService() {
                 prefs().edit().putString(KEY_SERVER, server).putString(KEY_DEVICE, id)
                     .apply { if (providers != null) putString(KEY_PROVIDERS, providers) }.apply()
                 startDevice(server, id)
+                // The app is on screen right now, the only moment Android 12+
+                // lets this service become a foreground one. Keep it so for as
+                // long as the device runs: from the background it is refused.
+                holdForeground()
             }
         }
         return super.onStartCommand(intent, flags, startId)
@@ -116,9 +129,45 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** Playback is over on this device: leave the foreground. */
+    /**
+     * Media3 leaves the foreground whenever the player is not playing, which it
+     * is for a moment at every track change (the old stream stops, the next is
+     * still being resolved). Android 12+ will not let a background service come
+     * back, so it ended up stopped as "app idle". While this device holds a
+     * track the notification stays the foreground one.
+     */
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        super.onUpdateNotification(session, startInForegroundRequired || device != null)
+    }
+
+    /**
+     * The notification that keeps this service a foreground one while the
+     * device is connected, playing or not. Media3 takes the same id over (and
+     * shows the player) whenever it has something to show.
+     */
+    private fun holdForeground() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(HOLD_CHANNEL, "Playback service", NotificationManager.IMPORTANCE_LOW))
+        val stop = PendingIntent.getService(
+            this, 0, Intent(this, PlaybackService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = Notification.Builder(this, HOLD_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("Musiclib")
+            .setContentText("Connected, ready to play")
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .build()
+        try {
+            ServiceCompat.startForeground(this, MEDIA3_NOTIFICATION, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } catch (e: Exception) {
+            android.util.Log.w("musiclib", "foreground refused: ${e.message}")
+        }
+    }
+
+    /** Playback is over on this device: back to the idle notification (never out of the foreground). */
     private fun releaseForeground() {
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        holdForeground()
         getSystemService(NotificationManager::class.java).cancel(SPOTIFY_NOTIFICATION)
     }
 
@@ -141,6 +190,9 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         private const val CHANNEL = "spotify"
+        private const val HOLD_CHANNEL = "hold"
+        private const val MEDIA3_NOTIFICATION = 1001
+        const val ACTION_STOP = "app.musiclib.STOP"
         private const val SPOTIFY_NOTIFICATION = 7301
         const val ACTION_CONFIGURE = "app.musiclib.CONFIGURE"
         const val EXTRA_SERVER = "server"

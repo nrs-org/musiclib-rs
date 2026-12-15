@@ -3,7 +3,9 @@ package app.musiclib
 import android.content.Context
 import android.os.Handler
 import android.util.Log
+import android.net.wifi.WifiManager
 import android.os.Looper
+import android.os.PowerManager
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
@@ -76,10 +78,15 @@ class PlaybackDevice(
 
     // Main thread only.
     private var mountedKey: String? = null
+
+    /** This device is the one playing and has a track: the service must stay foreground. */
+    val holdsTrack: Boolean get() = mountedKey != null
     private var trackSeq = 0L
     private var generation = 0
     private var lastSeekSeq = -1L
     private var lastSnapPlaying = false
+    /** A seek that arrived while the stream was still resolving (nothing to seek yet). */
+    private var pendingSeek: Long? = null
     private var ready = false          // the current track is loaded and may be reported on
     private var endedReported = false
     private var provider = ""
@@ -93,7 +100,11 @@ class PlaybackDevice(
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (!isPlaying) playLog.pause()
-            if (ready) report(JSONObject().put("playing", isPlaying).put("position_ms", player.currentPosition))
+            // Buffering (after a seek, or a slow link) also reads as "not
+            // playing". The server echoes that back as a pause, so only a
+            // real stop is reported: the player wants to stop, or it ended.
+            val stalled = !isPlaying && player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
+            if (ready && !stalled) report(JSONObject().put("playing", isPlaying).put("position_ms", player.currentPosition))
         }
 
         override fun onPlaybackStateChanged(state: Int) {
@@ -142,6 +153,7 @@ class PlaybackDevice(
         playLog.finish()
         if (spotifyMode) spotifyIo.execute { runCatching { sp.pause() } }
         releaseForeground()
+        holdAwake(false)
         io.shutdownNow()
         spotifyIo.execute { runCatching { sp.disconnect() } }
         spotifyIo.shutdown()
@@ -160,7 +172,7 @@ class PlaybackDevice(
                 val c = URL(url).openConnection() as HttpURLConnection
                 c.setRequestProperty("Accept", "text/event-stream")
                 c.connectTimeout = 10_000
-                c.readTimeout = 120_000
+                c.readTimeout = 40_000 // the server pings every 15 s
                 val data = StringBuilder()
                 c.inputStream.bufferedReader().useLines { lines ->
                     backoff = 1000L
@@ -194,7 +206,48 @@ class PlaybackDevice(
 
     private fun report(fields: JSONObject) {
         fields.put("device_id", deviceId).put("track_seq", trackSeq)
-        post("/api/playback/report", fields)
+        if (fields.optBoolean("ended")) postReliably("/api/playback/report", fields) else post("/api/playback/report", fields)
+    }
+
+    /**
+     * `ended` is what advances the queue, and it is sent once, often with the
+     * phone's network just waking up. A lost one leaves the session stuck at
+     * the end of a track, so it retries (the server drops a stale `track_seq`).
+     */
+    private fun postReliably(path: String, body: JSONObject) {
+        if (io.isShutdown) return
+        io.execute {
+            var wait = 500L
+            repeat(8) {
+                val ok = runCatching {
+                    Http.request("$server$path", "POST", mapOf("Content-Type" to "application/json"), body.toString()).status in 200..299
+                }.getOrDefault(false)
+                if (ok || !running) return@execute
+                try { Thread.sleep(wait) } catch (_: InterruptedException) { return@execute }
+                wait = (wait * 2).coerceAtMost(8_000)
+            }
+        }
+    }
+
+    // ---- keeping the phone awake between tracks ----
+
+    private val wake = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "musiclib:playback").apply { setReferenceCounted(false) }
+    @Suppress("DEPRECATION")
+    private val wifi = (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+        .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "musiclib:playback").apply { setReferenceCounted(false) }
+
+    /** ExoPlayer holds these only while playing; the gap while the next track resolves needs them too. */
+    private fun holdAwake(on: Boolean) {
+        runCatching {
+            if (on) {
+                wake.acquire(30 * 60_000L) // renewed on every snapshot, so a dead service can't hold it
+                if (!wifi.isHeld) wifi.acquire()
+            } else {
+                if (wake.isHeld) wake.release()
+                if (wifi.isHeld) wifi.release()
+            }
+        }
     }
 
     // ---- following the session (main thread) ----
@@ -211,12 +264,13 @@ class PlaybackDevice(
                 playLog.finish()
                 loggedSeq = -1
                 leaveSpotify(pause = true)
-                player.stop()
-                player.clearMediaItems()
+                player.pause()
                 releaseForeground()
             }
+            holdAwake(false)
             return
         }
+        holdAwake(true)
         val key = "${s.optLong("track_seq")}|${s.optString("source")}"
         if (key != mountedKey) {
             retries = 0
@@ -247,7 +301,8 @@ class PlaybackDevice(
         if (seek != lastSeekSeq) {
             lastSeekSeq = seek
             val target = s.optLong("position_ms")
-            if (abs(player.currentPosition - target) > 1500) player.seekTo(target)
+            if (!ready) pendingSeek = target
+            else if (abs(player.currentPosition - target) > 1500) player.seekTo(target)
         }
         val want = s.optBoolean("playing")
         if (want != lastSnapPlaying) {
@@ -293,6 +348,7 @@ class PlaybackDevice(
         trackSeq = s.optLong("track_seq")
         lastSeekSeq = s.optLong("seek_seq")
         lastSnapPlaying = s.optBoolean("playing")
+        pendingSeek = null
         ready = false
         endedReported = false
         val gen = ++generation
@@ -302,8 +358,10 @@ class PlaybackDevice(
         // Silence the old track now: resolving the next stream takes a second or
         // two of network, and the old one must not play on through it. `ready` is
         // false, so this reports nothing (the old play is closed first).
-        player.stop()
-        player.clearMediaItems()
+        // Not `stop()`: IDLE makes Media3 drop its notification and the service
+        // out of the foreground, which Android 12+ won't let a background
+        // service re-enter. Pausing and clearing leaves the player ENDED.
+        player.pause() // keep the old item: an empty playlist or IDLE makes Media3 drop the foreground
         val current = s.getJSONObject("current")
         val entryId = current.optLong("entry_id")
         // One play per track the device starts; a re-resolve of the same
@@ -376,15 +434,19 @@ class PlaybackDevice(
             .apply { if (stream.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }
             .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).build())
             .build()
-        player.setMediaItem(item, startAt)
+        // Play, pause and seek that arrived while the stream resolved (a few
+        // seconds on a slow link) are newer than what the mount captured.
+        val from = pendingSeek ?: startAt
+        pendingSeek = null
+        player.setMediaItem(item, from)
         player.prepare()
-        applyVolume(s)
-        player.playWhenReady = autoplay
+        applyVolume(lastSnapshot ?: s)
+        player.playWhenReady = lastSnapPlaying
         ready = true
         failStreak = 0
         // What this device actually plays: the source switcher marks it.
         report(
-            JSONObject().put("playing", autoplay).put("position_ms", startAt).put(
+            JSONObject().put("playing", lastSnapPlaying).put("position_ms", from).put(
                 "mounted",
                 JSONObject().put("provider", provider).put("identifier", src.optString("identifier"))
                     .put("controllable", true).put("artist", stream.author ?: JSONObject.NULL),
@@ -397,8 +459,7 @@ class PlaybackDevice(
     private fun playSpotify(s: JSONObject, src: JSONObject, id: String, startAt: Long, autoplay: Boolean, title: String, artist: String) {
         provider = "spotify"
         playLog.sourceChanged()
-        player.stop()
-        player.clearMediaItems()
+        player.pause()
         spotifyMode = true
         spotifyTrack = id
         spotifyPending = if (autoplay) null else id to startAt
