@@ -13,8 +13,8 @@ export function coverUrl(entryId) {
 // defers covers far down a long list.
 export function artBox(entryId, className, title) {
   const initial = [...(title || "").trim()][0] || "♪";
-  const box = el("span", { className: `art ${className}`, "aria-hidden": "true" }, [
-    el("span", { className: "art-initial [.result-thumb_&]:text-[14px] [.release-cover_&]:text-[60px] [.release-cover_&]:opacity-50 [.art.has-art_&]:invisible [.track-thumb_&]:text-[15px] [.hero-art_&]:text-[72px] max-[560px]:[.hero-art_&]:text-[40px] [.player-dock-spotify-art_&]:text-[30px] [.queue-thumb_&]:text-[12px] [#player-dock.stage_.player-dock-spotify-art_&]:text-[64px] max-[560px]:[#player-dock.stage_.player-dock-spotify-art_&]:text-[40px] max-[760px]:[.playlist-row_.track-thumb_&]:text-[20px]", text: initial }),
+  const box = el("span", { className: `art ${className} relative flex-none flex items-center justify-center overflow-hidden bg-(--paper-deeper) text-base-content/48 [&_img]:opacity-100`, "aria-hidden": "true" }, [
+    el("span", { className: "art-initial [.result-thumb_&]:text-[14px] [.release-cover_&]:text-[60px] [.release-cover_&]:opacity-50 [.art.has-art_&]:invisible [.track-thumb_&]:text-[15px] [.hero-art_&]:text-[72px] max-[560px]:[.hero-art_&]:text-[40px] [.player-dock-spotify-art_&]:text-[30px] [.queue-thumb_&]:text-[12px] [#player-dock.stage_.player-dock-spotify-art_&]:text-[64px] max-[560px]:[#player-dock.stage_.player-dock-spotify-art_&]:text-[40px] max-[760px]:[.playlist-row_.track-thumb_&]:text-[20px] [font-family:var(--serif)] leading-[1]", text: initial }),
   ]);
   if (entryId == null) return box;
   const img = el("img", { alt: "", loading: "lazy", decoding: "async" });

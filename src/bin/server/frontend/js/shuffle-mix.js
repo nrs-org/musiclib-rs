@@ -463,7 +463,7 @@ export const ShuffleMix = (() => {
     const row = el("div", { className: "mix-row grid grid-cols-[190px_minmax(0,_1fr)_64px] items-center gap-y-0.5 gap-x-3 py-[5px] px-0 [&>label]:flex [&>label]:items-center [&>label]:gap-[7px] [&>label]:min-w-0 [&_output]:font-sans [&_output]:text-[12px] [&_output]:text-right [&>label]:text-base-content/48 max-[560px]:grid-cols-[minmax(0,_1fr)_56px] max-[560px]:[&>label]:col-span-full [.np-body_&]:grid-cols-[74px_minmax(0,_1fr)_44px] [.np-body_&]:py-[3px] [.np-body_&]:px-0" }, [
       el("label", {}, [
         box,
-        el("span", { className: "mix-tag", style: `background:${TIER_COLOR[tier]}` }),
+        el("span", { className: "mix-tag inline-block w-[7px] h-[7px] mr-1.5 [vertical-align:1px]", style: `background:${TIER_COLOR[tier]}` }),
         el("span", { text: label }),
         count,
       ]),
@@ -773,7 +773,7 @@ export const ShuffleMix = (() => {
   }
 
   function stat(value, label) {
-    return el("div", { className: "mix-stat border border-base-300 bg-base-200 py-[7px] px-[9px] [&_span]:text-[11px] [&_span]:text-base-content/68" }, [el("b", { text: value }), el("span", { text: label })]);
+    return el("div", { className: "mix-stat border border-base-300 bg-base-200 py-[7px] px-[9px] [&_span]:text-[11px] [&_span]:text-base-content/68 [&_b]:block [&_b]:[font-family:var(--serif)] [&_b]:text-[19px] [&_b]:font-medium [&_b]:leading-[1.2]" }, [el("b", { text: value }), el("span", { text: label })]);
   }
 
   function renderDerived() {
@@ -813,7 +813,7 @@ export const ShuffleMix = (() => {
     for (const t of TIERS) {
       refs.legend.append(
         el("span", {}, [
-          el("span", { className: "mix-swatch", style: `background:${TIER_COLOR[t]}` }),
+          el("span", { className: "mix-swatch inline-block w-[9px] h-[9px] mr-[5px] [vertical-align:0]", style: `background:${TIER_COLOR[t]}` }),
           document.createTextNode(`${TIER_LABEL[t]} `),
           el("b", { text: per[t].toFixed(per[t] < 10 ? 1 : 0) }),
         ])
@@ -821,7 +821,7 @@ export const ShuffleMix = (() => {
     }
     refs.legend.append(
       el("span", {}, [
-        el("span", { className: "mix-swatch mix-new [background:repeating-linear-gradient(135deg,_var(--ink-faint)_0_1.5px,_transparent_1.5px_5px)]" }),
+        el("span", { className: "mix-swatch mix-new [background:repeating-linear-gradient(135deg,_var(--ink-faint)_0_1.5px,_transparent_1.5px_5px)] inline-block w-[9px] h-[9px] mr-[5px] [vertical-align:0]" }),
         document.createTextNode("New "),
         el("b", { text: newCount.toFixed(newCount < 10 ? 1 : 0) }),
       ]),
@@ -871,10 +871,10 @@ export const ShuffleMix = (() => {
         el("li", {}, [
           el("span", { className: "n", text: String(i + 1) }),
           el("span", { className: "t" }, [
-            el("span", { className: "mix-tag", style: `background:${TIER_COLOR[r.tier]}` }),
+            el("span", { className: "mix-tag inline-block w-[7px] h-[7px] mr-1.5 [vertical-align:1px]", style: `background:${TIER_COLOR[r.tier]}` }),
             document.createTextNode(r.track.title || `#${r.track.entry_id}`),
           ]),
-          el("span", { className: "why", text: whyText(r) }),
+          el("span", { className: "why [.mix-list_&]:text-[11px] [.mix-list_&]:text-base-content/68 [.mix-list_&]:max-w-[240px] [.mix-list_&]:overflow-hidden [.mix-list_&]:text-ellipsis [.mix-list_&]:whitespace-nowrap max-[560px]:[.mix-list_&]:hidden", text: whyText(r) }),
           el("span", { className: "p", text: fmtPct(p) }),
           el("span", { className: "meter [.mix-list_&]:absolute [.mix-list_&]:left-0 [.mix-list_&]:bottom-0 [.mix-list_&]:h-0.5 [.mix-list_&]:bg-primary [.mix-list_&]:opacity-60", style: `width:${(p * 100).toFixed(1)}%` }),
         ])
@@ -892,10 +892,10 @@ export const ShuffleMix = (() => {
         el("li", {}, [
           el("span", { className: "n", text: String(i + 1) }),
           el("span", { className: "t" }, [
-            el("span", { className: `mix-tag${item.mix === "new" ? " mix-new" : ""}`, style: item.mix === "new" ? "" : `background:${TIER_COLOR[item.mix]}` }),
+            el("span", { className: `mix-tag${item.mix === "new" ? " mix-new" : ""} inline-block w-[7px] h-[7px] mr-1.5 [vertical-align:1px]`, style: item.mix === "new" ? "" : `background:${TIER_COLOR[item.mix]}` }),
             document.createTextNode(item.title || `#${item.entry_id}`),
           ]),
-          el("span", { className: "why", text: TIER_LABEL[item.mix] }),
+          el("span", { className: "why [.mix-list_&]:text-[11px] [.mix-list_&]:text-base-content/68 [.mix-list_&]:max-w-[240px] [.mix-list_&]:overflow-hidden [.mix-list_&]:text-ellipsis [.mix-list_&]:whitespace-nowrap max-[560px]:[.mix-list_&]:hidden", text: TIER_LABEL[item.mix] }),
           el("span"),
         ])
       );

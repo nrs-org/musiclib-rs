@@ -1,7 +1,7 @@
 /* The player's look, layered over pages.css. Night = dark, sleeve = light.
    The one loud element is the now-playing bar; everything else stays quiet
    so the album art does the colouring. */body { font-family: var(--font-sans); font-size: 14px; }
-.wordmark { font-family: var(--font-display); font-weight: 700; font-size: 22px; letter-spacing: -.03em; }
+
 .lede { font-family: var(--font-display); font-weight: 650; letter-spacing: -.02em; }
 
 /* Labels: sentence case, weight does the work instead of capitals */
@@ -30,7 +30,7 @@
 
 /* ============ Shell: top bar (desktop), tab bar (mobile), pages ============ */:root { --topbar-full: 60px; --topbar-h: var(--topbar-full); --tabbar-h: 0px; --bar-h: 0px; }
 body.topbar-hidden { --topbar-h: 0px; }
-.app { display: block; height: auto; min-height: 100dvh; }
+
 main#main { overflow: visible; }
 body:has(.player-bar:not([hidden])) { --bar-h: var(--player-bar-h); }
 
@@ -57,15 +57,15 @@ html[data-server="edge"] [data-mode="add"] { display: none !important; }
 
 .invite p.lede { font-size: clamp(26px, 4vw, 38px); }
 #view-entry { max-width: 1100px; }
-#view-library .detail { max-width: 820px; margin: 0; padding: 8px 0 0; }
+
 #view-graph { height: calc(100dvh - var(--topbar-h) - var(--bar-h) - 150px); min-height: 460px; padding: 0; }
 
 /* Player page */#view-player { height: auto; overflow: visible; padding-top: 24px; }
 
-/* Add: import and activity side by side */.add-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+/* Add: import and activity side by side */
 #view-import, #view-jobs { min-width: 0; padding: 0; height: auto; overflow: visible; }
 
-/* Settings */.settings-view, .settings-view.has-mix { max-width: 760px; margin: 0; }
+/* Settings */
 
 
 
@@ -75,7 +75,7 @@ html[data-server="edge"] [data-mode="add"] { display: none !important; }
 
 
 
-  .wordmark { font-size: 20px; }
+
 
 
 
@@ -88,7 +88,7 @@ html[data-server="edge"] [data-mode="add"] { display: none !important; }
 
   #view-search .results { grid-template-columns: 1fr; }
     #view-search #search { font-size: 16px; }
-  .add-grid { grid-template-columns: 1fr; gap: 28px; }
+
   #view-graph { height: calc(100dvh - var(--topbar-h) - var(--tabbar-h) - var(--bar-h) - 90px); min-height: 360px; }
 
   /* Mini player: sits on the tab bar; tap it for the full Now playing page. */.player-bar {
@@ -114,16 +114,16 @@ html[data-server="edge"] [data-mode="add"] { display: none !important; }
 
   #view-player { padding-top: 12px; }
   }
-.settings-view, .settings-view.has-mix { padding: 0; }
+
 
 .add-grid h1.card-title { font-family: var(--font-display); font-size: 26px; font-weight: 700; letter-spacing: -.02em; margin: 0 0 6px; }
 .add-grid > div + div { border-left: 1px solid var(--color-base-300); padding-left: 40px; }
 @media (max-width: 760px) { .add-grid > div + div { border-left: 0; padding-left: 0; border-top: 1px solid var(--color-base-300); padding-top: 24px; }}
 @media (max-width: 760px) {
 
-  .hero-art { width: min(100%, 260px); height: auto; aspect-ratio: 1; margin: 0 auto; border-radius: 10px; }
+
   .card-title { font-size: 26px; }
-  .detail { padding: 4px 0 0; }}
+  }
 
 /* ---- fixes: dock under the bar, autohide, shuffle control, widths ---- */
 #player-dock:not(.stage) { max-height: calc(100dvh - var(--player-bar-h) - var(--topbar-full) - 36px); }
@@ -132,14 +132,15 @@ html[data-server="edge"] [data-mode="add"] { display: none !important; }
 
 
 /* One page width and alignment for every page */.page { width: 100%; }
-.page .detail, .page .import-view, .page .jobs-view, .page .settings-view, .page .settings-view.has-mix { max-width: none; margin: 0; padding: 0; }
-#view-library .detail { max-width: none; }
+.page .import-view,
+.page .jobs-view { max-width: none; margin: 0; padding: 0; }
+
 .page .card-title { margin-top: 0; }
-.settings-view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 56px; align-items: start; }
 
 
 
-@media (max-width: 900px) { .settings-view { display: block; } }
+
+
 
 /* Graph: add entries */
 
@@ -166,7 +167,7 @@ html[data-server="edge"] [data-mode="add"] { display: none !important; }
 
 .invite p.lede, .player-stage-empty .lede, .graph-empty .lede { margin-left: auto; margin-right: auto; }
 
-/* Entry hero: one button bar under the hero */.entry-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 24px; margin: 0 0 24px; padding: 14px 0; border-block: 1px solid var(--color-base-300); }
+/* Entry hero: one button bar under the hero */
 
 
 

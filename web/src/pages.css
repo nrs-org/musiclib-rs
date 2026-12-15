@@ -42,11 +42,7 @@
   @media (prefers-reduced-motion: reduce) {
     * { animation: none !important; transition: none !important; }}
 
-  .app {
-    display: grid;
-    grid-template-columns: 320px 1fr;
-    height: 100dvh;
-  }
+
 
   /* ---------- rail: the drawer ---------- */
 
@@ -64,13 +60,7 @@
 
 
 
-  .wordmark {
-    font-family: var(--serif);
-    font-size: 20px;
-    font-weight: 500;
-    margin: 0;
-    letter-spacing: 0.01em;
-  }
+
 
   /* ---------- mode switcher: Library / Graph / Player ---------- *//* Two rows of three: six labels don't fit the rail's width in one. */
   .mode-switcher {
@@ -108,11 +98,6 @@
 
   /* The edition that matched, when it isn't the row's default one. */
 
-  .result-thumb {
-    width: 32px;
-    height: 32px;
-    border-radius: 3px;
-  }
 
 
 
@@ -122,15 +107,10 @@
 
 
 
-  .rail-foot-label .dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--ink-faint);
-    flex: none;
-  }
 
-  .rail-foot-label .dot.on { background: var(--verdigris); }
+
+
+
 
   .rail-foot p.hint {
     margin: 0 0 8px;
@@ -166,17 +146,9 @@
 
 
 
-  .ingest-job-spinner {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    border: 2px solid var(--rail);
-    border-top-color: var(--brass);
-    animation: ingest-spin 800ms linear infinite;
-  }
 
-  @media (prefers-reduced-motion: reduce) {
-    .ingest-job-spinner { animation: none; }}
+
+
 
   @keyframes ingest-spin {
     to { transform: rotate(360deg); }
@@ -308,16 +280,6 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .preview {
-    margin: 10px 0 4px;
-    padding: 12px 14px;
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-  }
-
-
-
-  .preview details { margin-top: 8px; }
 
 
 
@@ -327,20 +289,16 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  /* ---------- settings mode ---------- */.settings-view {
-    max-width: 640px;
-    margin: 0 auto;
-    padding: 44px 28px 40px;
-  }
 
 
 
-  .settings-section h2 {
-    font-family: var(--serif);
-    font-size: 20px;
-    font-weight: 500;
-    margin: 0 0 4px;
-  }
+
+
+  /* ---------- settings mode ---------- */
+
+
+
+
 
   .settings-section p.sub {
     color: var(--ink-soft);
@@ -379,7 +337,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  /* ---------- settings mode: shuffle mix ---------- */.settings-view.has-mix { max-width: 720px; }
+  /* ---------- settings mode: shuffle mix ---------- */
 
 
 
@@ -403,13 +361,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .mix-swatch {
-    display: inline-block;
-    width: 9px;
-    height: 9px;
-    margin-right: 5px;
-    vertical-align: 0;
-  }
+
 
 
 
@@ -472,9 +424,9 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
   }
   .profile-list button:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }
 
-  .profile-list .swatch { width: 10px; height: 10px; border-radius: 2px; align-self: center; }
-  .profile-list .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .profile-list .type { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); }
+
+
+
   .profile-list .summary {
     grid-column: 2 / -1;
     font-size: 12px;
@@ -511,33 +463,12 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .split-handle {
-    position: absolute;
-    top: -4px;
-    bottom: -4px;
-    width: 16px;
-    margin-left: -8px;
-    cursor: ew-resize;
-    touch-action: none;
-    z-index: 1;
-  }
 
-  .split-handle::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 0;
-    bottom: 0;
-    width: 3px;
-    margin-left: -1.5px;
-    border-radius: 2px;
-    background: var(--paper);
-    box-shadow: 0 0 0 1px var(--ink);
-  }
 
-  .split-handle:focus-visible::after { background: var(--brass-ink); }
-  @media (hover: hover) {
-    .split-handle:hover::after { background: var(--brass-ink); }}
+
+
+
+
 
 
 
@@ -561,13 +492,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .mix-stat b {
-    display: block;
-    font-family: var(--serif);
-    font-size: 19px;
-    font-weight: 500;
-    line-height: 1.2;
-  }
+
 
 
 
@@ -589,14 +514,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
     white-space: nowrap;
   }
 
-  .mix-list .why {
-    font-size: 11px;
-    color: var(--ink-soft);
-    max-width: 240px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+
 
   .mix-list .p {
     font-family: var(--mono);
@@ -606,22 +524,11 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .mix-tag {
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    margin-right: 6px;
-    vertical-align: 1px;
-  }
 
 
 
-  @media (max-width: 560px) {
 
 
-
-    .mix-list .why { display: none; }
-    }
 
   /* ---------- main: browsing / entry detail ---------- */main {
     overflow-y: auto;
@@ -649,15 +556,9 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .detail {
-    max-width: 760px;
-    margin: 0 auto;
-    padding: 44px 28px 40px;
-  }
 
-  .detail.enter {
-    animation: rise 260ms ease-out;
-  }
+
+
 
   @keyframes rise {
     from { opacity: 0; transform: translateY(6px); }
@@ -750,12 +651,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .stamps {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 28px;
-  }
+
 
   .stamp {
     display: inline-flex;
@@ -773,13 +669,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
   @media (hover: hover) {
     a.stamp:hover { border-color: var(--ink-soft); color: var(--ink); }}
 
-  .stamp .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--ink-faint);
-    flex: none;
-  }
+
 
   .note {
     color: var(--ink-soft);
@@ -838,11 +728,6 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .edition-dots .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-  }
 
 
 
@@ -851,15 +736,16 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  /* ---------- an entry's sources (`fillSources`) ---------- */.sources { margin-bottom: 20px; }
 
-  .sources[hidden] { display: none; }
-
+  /* ---------- an entry's sources (`fillSources`) ---------- */
 
 
 
 
-  .source-section .stamps { margin-bottom: 0; }
+
+
+
+
 
   .stamp.is-via { border-style: dashed; }
 
@@ -1338,43 +1224,19 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .manifest-play,
-  .manifest-queue {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    background: transparent;
-    border: none;
-    border-radius: 50%;
-    color: var(--ink-soft);
-    cursor: pointer;
-  }
-
-  @media (hover: hover) {
-    .manifest-play:hover,
-    .manifest-queue:hover { background: var(--paper-deeper); color: var(--ink); }}
-
-  .manifest-play[disabled],
-  .manifest-queue[disabled] {
-    color: var(--ink-faint);
-    cursor: default;
-  }
-
-  @media (hover: hover) {
-    .manifest-play[disabled]:hover,
-    .manifest-queue[disabled]:hover { background: transparent; }}
 
 
 
 
 
-  .manifest-row.is-playing .manifest-play {
-    color: var(--verdigris);
-  }
+
+
+
+
+
+
+
+
 
   /* An artist's track rows: date, role and play count after the title. */
 
@@ -1394,11 +1256,6 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .playlist-index-name {
-    font-family: var(--serif);
-    font-size: 17px;
-    overflow-wrap: anywhere;
-  }
 
 
 
@@ -1415,44 +1272,22 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .playlist-grip {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    height: 24px;
-    margin-right: -8px;
-    padding: 0;
-    background: transparent;
-    border: none;
-    color: var(--ink-faint);
-    cursor: grab;
-    touch-action: none;
-  }
 
-  .playlist-grip:focus-visible { color: var(--ink); }
-  @media (hover: hover) {
-    .playlist-grip:hover { color: var(--ink); }}
+
+
+
+
 
   .playlist-items li.is-dragging { opacity: 0.4; }
 
   /* The tracklist label with its add-to-playlist button at the far end. */
 
-  .manifest-label-action {
-    display: flex;
-    padding: 2px 4px;
-    background: transparent;
-    border: none;
-    color: var(--ink-soft);
-    cursor: pointer;
-  }
 
-  .manifest-label-action[aria-expanded="true"] { color: var(--brass-ink); }
-  @media (hover: hover) {
-    .manifest-label-action:hover { color: var(--brass-ink); }}
 
-  .manifest-queue[aria-expanded="true"] { background: var(--paper-deeper); color: var(--ink); }
+
+
+
+
 
 
 
@@ -1491,19 +1326,13 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .release-tile {
-    --kind: var(--ink-faint);
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-  }
 
-  .release-tile[data-kind="album"],
-  .release-tile[data-kind="compilation"] { --kind: var(--type-release-group); }
-  .release-tile[data-kind="ep"] { --kind: var(--type-release); }
-  .release-tile[data-kind="single"] { --kind: var(--type-track); }
-  .release-tile[data-kind="broadcast"] { --kind: var(--verdigris); }
-  .release-tile[data-kind="playlist"] { --kind: var(--brass); }
+
+
+
+
+
+
 
 
 
@@ -1526,16 +1355,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .release-title {
-    font-family: var(--serif);
-    font-size: 15px;
-    line-height: 1.3;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    overflow-wrap: anywhere;
-  }
+
 
 
 
@@ -1560,16 +1380,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  /* ---------- pictures (`artBox`) ---------- */.art {
-    position: relative;
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    background: var(--paper-deeper);
-    color: var(--ink-faint);
-  }
+  /* ---------- pictures (`artBox`) ---------- */
 
   .art img {
     position: absolute;
@@ -1581,20 +1392,6 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
     transition: opacity 220ms ease-out;
   }
 
-  .art.has-art img { opacity: 1; }
-
-
-
-  .art-initial {
-    font-family: var(--serif);
-    line-height: 1;
-  }
-
-  .track-thumb {
-    width: 34px;
-    height: 34px;
-    border-radius: 3px;
-  }
 
 
 
@@ -1602,25 +1399,22 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .hero-art {
-    width: 168px;
-    height: 168px;
-    margin-bottom: 20px;
-    box-shadow: 0 10px 24px -14px rgb(0 0 0 / 0.6);
-  }
 
-  .entry-hero[data-type="artist"] .hero-art { border-radius: 50%; }
+
+
+
+
+
+
+
+
+
 
 
 
   .artist-empty { margin-top: 8px; }
 
-  @media (max-width: 560px) {
 
-
-
-    .hero-art { width: 92px; height: 92px; }
-    }
 
 
 
@@ -1872,12 +1666,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .queue-thumb {
-    width: 28px;
-    height: 28px;
-    margin-left: 6px;
-    border-radius: 3px;
-  }
+
 
 
 
@@ -2223,7 +2012,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
   .player-bar-volume-mute:disabled { opacity: 0.35; cursor: default; }
   .player-bar-volume-mute[aria-pressed="true"] { color: var(--brass-ink); }
 
-  .player-bar-volume-slider { width: 96px; }
+
 
   /* ---------- now-playing drawer: score, NRS relations, library fixes ---------- *//*
    * Floats over the left of the page above the bar (the video dock owns the
@@ -2243,13 +2032,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .np-title {
-    font-family: var(--serif);
-    font-size: 17px;
-    line-height: 1.25;
-    margin: 0 0 4px;
-    overflow-wrap: anywhere;
-  }
+
 
   .np-sub {
     font-family: var(--mono);
@@ -2302,12 +2085,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
     overflow-wrap: anywhere;
   }
 
-  .np-list .k {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-    white-space: nowrap;
-  }
+
 
   .np-list li.is-done .t { color: var(--ink-faint); }
 
@@ -2338,24 +2116,9 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
   .np-visual-score { margin: 4px 0 0; }
 
-  /* Music score-anchor ladder and self-anchor badge. */.np-anchor-badge {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px 8px;
-    padding: 5px 8px;
-    margin: 0 0 6px;
-    border-left: 2px solid var(--verdigris);
-    background: var(--paper-deep);
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--verdigris);
-  }
+  /* Music score-anchor ladder and self-anchor badge. */
 
-  .np-anchor-badge.is-drift {
-    border-left-color: var(--danger);
-    color: var(--danger);
-  }
+
 
 
 
@@ -2425,29 +2188,15 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .np-ladder-row .mark,
-  .np-ladder-row .val {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-  }
-
-  .np-ladder-row .name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 
 
 
-  .np-ladder-row.is-exact .mark,
-  .np-ladder-row.is-exact .val {
-    color: var(--verdigris);
-  }
 
-  .np-ladder-row.is-self .name {
-    font-weight: 500;
-  }
+
+
+
+
+
 
 
 
@@ -2469,27 +2218,15 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
 
-  .np-nb-row .mark,
-  .np-nb-row .val {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-  }
-
-  .np-nb-row .name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 
 
 
 
 
-  .np-nb-row.is-exact .mark,
-  .np-nb-row.is-exact .val {
-    color: var(--verdigris);
-  }
+
+
+
+
 
 
 
@@ -2517,8 +2254,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
     color: inherit;
   }
 
-  @media (hover: hover) {
-    .np-link:hover { text-decoration: underline; }}
+
 
 
 
@@ -2531,10 +2267,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
   @media (max-width: 760px) {
-    .app {
-      grid-template-columns: 1fr;
-      grid-template-rows: 46vh 1fr;
-    }
+
 
 
 

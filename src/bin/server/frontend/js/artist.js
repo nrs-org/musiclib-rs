@@ -44,7 +44,7 @@ export function sourceDots(kinds) {
   const dots = el("span", { className: "edition-dots flex gap-1 flex-none" });
   for (const kind of kinds || []) {
     if (!PLATFORM_COLOR[kind]) continue;
-    const dot = el("span", { className: "dot", title: providerLabel(kind) });
+    const dot = el("span", { className: "dot [.rail-foot-label_&]:w-1.5 [.rail-foot-label_&]:h-1.5 [.rail-foot-label_&]:rounded-[50%] [.rail-foot-label_&]:bg-base-content/48 [.rail-foot-label_&]:flex-none [.rail-foot-label_&.on]:bg-secondary [.stamp_&]:w-[7px] [.stamp_&]:h-[7px] [.stamp_&]:rounded-[50%] [.stamp_&]:bg-base-content/48 [.stamp_&]:flex-none [.edition-dots_&]:w-[7px] [.edition-dots_&]:h-[7px] [.edition-dots_&]:rounded-[50%]", title: providerLabel(kind) });
     dot.style.background = PLATFORM_COLOR[kind];
     dots.appendChild(dot);
   }
@@ -136,7 +136,7 @@ export function releaseTile(r, { position } = {}) {
     if (position) meta.push(position);
     if (r.track_count) meta.push(plural(r.track_count, "track"));
   }
-  const tile = el("li", { className: "release-tile", "data-kind": r.kind }, [
+  const tile = el("li", { className: "release-tile [--kind:var(--ink-faint)] flex flex-col h-full [&[data-kind=album]]:[--kind:var(--type-release-group)] [&[data-kind=compilation]]:[--kind:var(--type-release-group)] [&[data-kind=ep]]:[--kind:var(--type-release)] [&[data-kind=single]]:[--kind:var(--type-track)] [&[data-kind=broadcast]]:[--kind:var(--verdigris)] [&[data-kind=playlist]]:[--kind:var(--brass)]", "data-kind": r.kind }, [
     el(
       "button",
       {
@@ -151,7 +151,7 @@ export function releaseTile(r, { position } = {}) {
           el("span", { className: "badge badge-sm badge-ghost release-kind normal-case tracking-[0]", text: RELEASE_KIND_LABEL[r.kind] || r.kind }),
           el("span", { text: releaseYear(r.release_date) }),
         ]),
-        el("span", { className: "release-title [.release-open:hover_&]:underline", text: r.title || "(untitled)" }),
+        el("span", { className: "release-title [.release-open:hover_&]:underline [font-family:var(--serif)] text-[15px] leading-[1.3] [display:-webkit-box] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] overflow-hidden [overflow-wrap:anywhere]", text: r.title || "(untitled)" }),
         el("span", { className: "release-meta flex justify-between items-center text-[11px] text-base-content/68" }, [el("span", { text: meta.join(" · ") }), sourceDots(r.source_kinds)]),
       ]
     ),
@@ -160,7 +160,7 @@ export function releaseTile(r, { position } = {}) {
   // reachable here so they can be opened (and merged) by hand.
   if (r.also?.length) {
     tile.appendChild(
-      el("div", { className: "release-also flex flex-wrap gap-1 pt-0.5 pr-0 pb-0 pl-0 font-sans text-[10px] text-base-content/48 [&_button:hover]:text-(color:--brass-ink)", title: "Same title, not linked in the library" }, [
+      el("div", { className: "release-also flex flex-wrap gap-1 pt-0.5 pr-0 pb-0 pl-0 font-sans text-[10px] text-base-content/48 [&_button:hover]:text-(color:--brass-ink) pointer-coarse:[&_button]:min-h-11", title: "Same title, not linked in the library" }, [
         el("span", { text: "also" }),
         ...r.also.map((id) => el("button", { type: "button", text: catalogNo(id), onclick: () => viewEntry(id) })),
       ])
@@ -186,7 +186,7 @@ export function artistTrackRow(t, queue, { showDate = true } = {}) {
       },
       [
         el("button", {
-          className: "manifest-play",
+          className: "manifest-play flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent [.manifest-row.is-playing_&]:text-secondary active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:hidden",
           type: "button",
           disabled: !t.playable,
           "aria-label": playing ? "Pause" : "Play",
@@ -197,7 +197,7 @@ export function artistTrackRow(t, queue, { showDate = true } = {}) {
               }
             : null,
         }, [playIcon]),
-        artBox(t.entry_id, "track-thumb", t.title),
+        artBox(t.entry_id, "track-thumb w-8.5 h-8.5 rounded-[3px] max-[760px]:[.playlist-row_&]:cursor-pointer max-[760px]:[.playlist-row_&]:w-13 max-[760px]:[.playlist-row_&]:h-13 max-[760px]:[.playlist-row_&]:rounded-[6px] max-[760px]:[.playlist-row_&]:flex-none", t.title),
         el("button", {
           className: "manifest-title flex-1 text-left bg-transparent border-0 p-1 -m-1 [font:inherit] text-inherit cursor-pointer [overflow-wrap:anywhere] hover:underline [.manifest-row.is-playing_&]:text-secondary [.manifest-row[data-dim]_&]:text-base-content/48 [.playlist-row-text_&]:flex-none [.playlist-row-text_&]:max-w-full [.manifest-row.is-playing_&]:font-medium max-[760px]:[.playlist-row_&]:text-[17px] max-[760px]:[.playlist-row_&]:leading-[1.25] max-[760px]:[.playlist-row_&]:font-[550] max-[760px]:[.playlist-row_&]:p-0.5 max-[760px]:[.playlist-row_&]:-m-0.5",
           type: "button",
@@ -208,13 +208,13 @@ export function artistTrackRow(t, queue, { showDate = true } = {}) {
         showDate ? el("span", { className: "manifest-date flex-none font-sans text-[11px] text-base-content/48 text-right min-w-[10ch] max-[560px]:hidden", text: friendlyDate(t.release_date) || "—" }) : null,
         el("span", { className: "manifest-plays flex-none font-sans text-[11px] text-base-content/48 text-right min-w-[7ch]", text: t.plays ? plural(t.plays, "play") : "" }),
         el("button", {
-          className: "manifest-queue",
+          className: "manifest-queue flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent aria-expanded:bg-(--paper-deeper) aria-expanded:text-base-content active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-9 max-[760px]:[.playlist-row_&]:min-w-9 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:min-h-11 max-[760px]:[.playlist-row_&]:-mr-1.5",
           type: "button",
           disabled: !t.playable,
           "aria-label": "Add to queue",
           onclick: t.playable ? () => queueTrack(t.entry_id, t.title) : null,
         }, [queueIcon]),
-        Playlists.addButton("manifest-queue", `Add ${t.title || "track"} to a playlist`, () => [t.entry_id]),
+        Playlists.addButton("manifest-queue flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent aria-expanded:bg-(--paper-deeper) aria-expanded:text-base-content active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-9 max-[760px]:[.playlist-row_&]:min-w-9 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:min-h-11 max-[760px]:[.playlist-row_&]:-mr-1.5", `Add ${t.title || "track"} to a playlist`, () => [t.entry_id]),
       ]
     ),
   ]);

@@ -748,7 +748,7 @@ export function createGraphEditor() {
     if (role) detailPanel.appendChild(el("p", { className: "graph-detail-role text-[13px] mt-0 mr-0 mb-2 ml-0", text: role }));
     const sources = data.sources || [];
     if (sources.length) {
-      const stamps = el("div", { className: "stamps" });
+      const stamps = el("div", { className: "stamps flex flex-wrap gap-2 mb-7 [.source-section_&]:mb-0" });
       for (const s of sources) stamps.appendChild(stamp(s.source, s.identifier, s.source in PLATFORM_COLOR));
       detailPanel.appendChild(stamps);
     } else {

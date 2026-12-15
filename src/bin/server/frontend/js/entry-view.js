@@ -47,7 +47,7 @@ export async function viewEntry(entryId, opts = {}) {
     history.replaceState({ entryId }, "", url);
   }
 
-  const detail = el("div", { className: "detail enter", id: "card" });
+  const detail = el("div", { className: "detail enter max-w-[760px] my-0 mx-auto pt-11 pr-7 pb-10 pl-7 [&.enter]:[animation:rise_260ms_ease-out] [#view-library_&]:max-w-none [#view-library_&]:m-0 [#view-library_&]:pt-2 [#view-library_&]:pr-0 [#view-library_&]:pb-0 [#view-library_&]:pl-0 max-[760px]:pt-1 max-[760px]:pr-0 max-[760px]:pb-0 max-[760px]:pl-0 [.page_&]:max-w-none [.page_&]:m-0 [.page_&]:p-0", id: "card" });
 
   detail.appendChild(
     el("div", { className: "card-kicker flex items-baseline justify-between font-sans text-[12px] text-base-content/68 mb-4.5 [.add-grid_&]:hidden" }, [
@@ -95,12 +95,12 @@ export async function viewEntry(entryId, opts = {}) {
   // maintenance (reimport, add as root) on the right.
   const actionsEl = el("div", { className: "entry-actions flex items-center flex-wrap gap-2.5 min-w-0 [&:empty]:hidden" });
   const importActions = entryImportActions(entry.root_sources);
-  const barEl = el("div", { className: "entry-bar" }, [actionsEl, importActions]);
+  const barEl = el("div", { className: "entry-bar flex items-center justify-between flex-wrap gap-y-2.5 gap-x-6 mt-0 mr-0 mb-6 ml-0 py-3.5 px-0 [border-block:1px_solid_var(--color-base-300)]" }, [actionsEl, importActions]);
   // Every entry shows its picture beside the heading (see `cover.rs` for
   // where it comes from — a track's is usually its release's).
   detail.appendChild(
     el("div", { className: "entry-hero flex items-end gap-6.5 max-[560px]:items-center max-[560px]:gap-4 max-[760px]:flex-col max-[760px]:items-stretch max-[760px]:gap-3.5", "data-type": entry.entry_type }, [
-      artBox(entry.entry_id, "hero-art", entry.title),
+      artBox(entry.entry_id, "hero-art w-[168px] h-[168px] mb-5 [box-shadow:0_10px_24px_-14px_rgb(0_0_0_/_0.6)] [.entry-hero[data-type=artist]_&]:rounded-[50%] max-[560px]:w-23 max-[560px]:h-23 max-[760px]:w-[min(100%,_260px)] max-[760px]:h-auto max-[760px]:aspect-square max-[760px]:my-0 max-[760px]:mx-auto max-[760px]:rounded-[10px]", entry.title),
       headingEl,
     ])
   );
@@ -128,7 +128,7 @@ export async function viewEntry(entryId, opts = {}) {
   // relate or dedup edit changes them.
   const editionsEl = el("section", { className: "edition-list mb-7 [&[hidden]]:hidden" });
   fillEditionList(editionsEl, entry.editions);
-  const sourcesEl = el("section", { className: "sources" });
+  const sourcesEl = el("section", { className: "sources mb-5 [&[hidden]]:hidden" });
   fillSources(sourcesEl, entry);
   S.cardEls = { title: titleEl, date: dateEl, sources: sourcesEl, editions: editionsEl };
 
@@ -208,7 +208,7 @@ export async function viewEntry(entryId, opts = {}) {
       detail.appendChild(
         el("p", { className: "manifest-label has-action [&.manifest-label]:flex [&.manifest-label]:items-center [&.manifest-label]:justify-between [.roots-head_&]:flex-1 font-sans text-[13px] text-base-content mt-4.5 mr-0 mb-1.5 ml-0 pt-2.5 border-t border-t-base-300 font-semibold" }, [
           el("span", { text: "Tracklist" }),
-          Playlists.addButton("manifest-label-action", "Add the tracklist to a playlist", () =>
+          Playlists.addButton("manifest-label-action flex py-0.5 px-1 bg-transparent border-0 text-base-content/68 cursor-pointer aria-expanded:text-(color:--brass-ink) hover:text-(color:--brass-ink)", "Add the tracklist to a playlist", () =>
             tracks.tracks.map((t) => t.entry_id)
           ),
         ])
@@ -239,7 +239,7 @@ export async function viewEntry(entryId, opts = {}) {
               [
                 el("span", { className: "manifest-no font-sans text-[12px] text-base-content/48 flex-none w-[2em] text-right [.manifest-row.is-playing_&]:text-secondary max-[760px]:[.playlist-row_&]:hidden", text: t.track_no != null ? String(t.track_no) : "—" }),
                 el("button", {
-                  className: "manifest-play",
+                  className: "manifest-play flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent [.manifest-row.is-playing_&]:text-secondary active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:hidden",
                   type: "button",
                   disabled: !t.playable,
                   "aria-label": Player.isPlayingEntry(t.entry_id) ? "Pause" : "Play",
@@ -261,7 +261,7 @@ export async function viewEntry(entryId, opts = {}) {
                   onclick: () => viewEntry(t.entry_id),
                 }),
                 el("button", {
-                  className: "manifest-queue",
+                  className: "manifest-queue flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent aria-expanded:bg-(--paper-deeper) aria-expanded:text-base-content active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-9 max-[760px]:[.playlist-row_&]:min-w-9 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:min-h-11 max-[760px]:[.playlist-row_&]:-mr-1.5",
                   type: "button",
                   disabled: !t.playable,
                   "aria-label": "Add to queue",
@@ -272,7 +272,7 @@ export async function viewEntry(entryId, opts = {}) {
                       }
                     : null,
                 }, [queueIcon]),
-                Playlists.addButton("manifest-queue", `Add ${t.title || "track"} to a playlist`, () => [t.entry_id]),
+                Playlists.addButton("manifest-queue flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent aria-expanded:bg-(--paper-deeper) aria-expanded:text-base-content active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-9 max-[760px]:[.playlist-row_&]:min-w-9 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:min-h-11 max-[760px]:[.playlist-row_&]:-mr-1.5", `Add ${t.title || "track"} to a playlist`, () => [t.entry_id]),
               ]
             ),
           ])

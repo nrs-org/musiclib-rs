@@ -101,7 +101,7 @@ export function renderSearchResults(data, list, onPick) {
                 onclick: () => onPick(targetId),
               },
               [
-                artBox(targetId, "result-thumb", r.title),
+                artBox(targetId, "result-thumb w-8 h-8 rounded-[3px]", r.title),
                 el("span", { className: "result-text flex flex-col flex-1 min-w-0" }, [
                   el("span", { className: "result-title block [overflow-wrap:anywhere]", text: r.title || "(untitled)" }),
                   matched ? el("span", { className: "result-edition text-[12px] text-base-content/48 [overflow-wrap:anywhere]", text: matchedEditionLabel(matched, r.title) }) : null,

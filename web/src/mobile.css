@@ -16,7 +16,6 @@ html {
 /* Tapping a control should not start a text selection or a callout. */button,
 .nav-item,
 .bar-btn,
-.tabbar,
 .player-bar { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
 /* Notches: the viewport covers the whole screen (`viewport-fit=cover`). */
@@ -33,9 +32,7 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
 .manifest-queue {
   transition: transform .12s ease, background-color .12s ease, filter .12s ease, color .12s ease, border-color .12s ease;
 }
-.edition-btn:active,
-.manifest-play:active,
-.manifest-queue:active {
+.edition-btn:active {
   transform: scale(.94);
 }
 .edition-row:active { background: color-mix(in oklab, var(--color-base-content) 9%, transparent); }
@@ -48,20 +45,15 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
   .edition-btn,
 .player-dock-remote button,
 .player-dock-remote-strip button,
-.player-devices button,
-.np-kinds button,
-.release-also button,
-.manifest-play,
-.manifest-queue {
+.player-devices button {
     min-height: 44px;
   }
-  .manifest-play,
-.manifest-queue,
-.playlist-grip { min-width: 44px; }
+
   .player-dock-queue-jump { min-height: 44px; display: flex; align-items: center; }
   .player-dock-queue-remove { min-width: 44px; min-height: 44px; }
   .player-devices button { padding-top: 10px; padding-bottom: 10px; }
-  .results .result, .edition-row, .playlist-index-row { min-height: 48px; }
+  .results .result,
+.edition-row { min-height: 48px; }
 
   /* Sliders: a tall hit box around a thin track, a thumb a thumb can find. */.bar-range { min-height: 28px; }
   .bar-range::-webkit-slider-thumb { width: 18px; height: 18px; }
@@ -95,11 +87,11 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
   .playlist-row { gap: 10px; padding: 10px 0; min-height: 68px; }
 
   .playlist-row { gap: 8px; }
-  .playlist-row .playlist-grip { width: 24px; min-width: 24px; height: 44px; margin-right: -4px; }
-  /* The cover is the play button (touch.js); the row keeps its width for the title. */.playlist-row .manifest-play { display: none; }
-  .playlist-row .track-thumb { cursor: pointer; }
-  .playlist-row .manifest-queue { width: 36px; min-width: 36px; height: 44px; min-height: 44px; margin-right: -6px; }
-  .playlist-row .track-thumb { width: 52px; height: 52px; border-radius: 6px; flex: none; }
+
+  /* The cover is the play button (touch.js); the row keeps its width for the title. */
+
+
+
 
 
   }

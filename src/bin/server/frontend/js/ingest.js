@@ -456,10 +456,10 @@ export const Ingest = (() => {
       },
     });
     if (preview.loading) {
-      return el("div", { className: "preview" }, [el("p", { className: "preview-note text-[13.5px] text-base-content/68 my-1 mx-0 leading-[1.5]", text: `Previewing ${preview.url}…` })]);
+      return el("div", { className: "preview mt-2.5 mr-0 mb-1 ml-0 py-3 px-3.5 border border-base-300 bg-base-200 [&_details]:mt-2" }, [el("p", { className: "preview-note text-[13.5px] text-base-content/68 my-1 mx-0 leading-[1.5]", text: `Previewing ${preview.url}…` })]);
     }
     if (preview.error) {
-      return el("div", { className: "preview" }, [
+      return el("div", { className: "preview mt-2.5 mr-0 mb-1 ml-0 py-3 px-3.5 border border-base-300 bg-base-200 [&_details]:mt-2" }, [
         el("div", { className: "preview-head flex gap-2 items-baseline justify-between" }, [el("p", { className: "rail-foot-error mt-2 mr-0 mb-0 ml-0 text-error text-[12px]", text: preview.error }), close]),
       ]);
     }
@@ -545,7 +545,7 @@ export const Ingest = (() => {
         ])
       );
     }
-    return el("div", { className: "preview" }, body);
+    return el("div", { className: "preview mt-2.5 mr-0 mb-1 ml-0 py-3 px-3.5 border border-base-300 bg-base-200 [&_details]:mt-2" }, body);
   }
 
   async function submit(action = "import") {

@@ -881,7 +881,7 @@ export const Player = (() => {
             wrapper.appendChild(el("p", { className: "note", text: message }));
             wrapper.appendChild(
               el("a", { className: "stamp", href: watchUrl, target: "_blank", rel: "noopener noreferrer" }, [
-                el("span", { className: "dot" }),
+                el("span", { className: "dot [.rail-foot-label_&]:w-1.5 [.rail-foot-label_&]:h-1.5 [.rail-foot-label_&]:rounded-[50%] [.rail-foot-label_&]:bg-base-content/48 [.rail-foot-label_&]:flex-none [.rail-foot-label_&.on]:bg-secondary [.stamp_&]:w-[7px] [.stamp_&]:h-[7px] [.stamp_&]:rounded-[50%] [.stamp_&]:bg-base-content/48 [.stamp_&]:flex-none [.edition-dots_&]:w-[7px] [.edition-dots_&]:h-[7px] [.edition-dots_&]:rounded-[50%]" }),
                 el("span", { text: "Watch on YouTube" }),
               ])
             );
@@ -2038,7 +2038,7 @@ export const Player = (() => {
       removeBtn.innerHTML = svgIcon("x", 12);
       dockQueueEl.appendChild(
         el("div", { className: "player-dock-queue-row flex items-center gap-1 border-b border-b-base-300 last:border-b-0" + (isCurrent ? " is-current" : "") }, [
-          artBox(item.entry_id, "queue-thumb", item.title),
+          artBox(item.entry_id, "queue-thumb w-7 h-7 ml-1.5 rounded-[3px]", item.title),
           el("button", {
             type: "button",
             className: "player-dock-queue-jump",

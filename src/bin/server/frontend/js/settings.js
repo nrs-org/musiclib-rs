@@ -20,7 +20,7 @@ import { el } from "./util.js";
 // is what "prefer Spotify over YouTube, but fall back to YouTube" means
 // once there are more than two choices to fall back through.
 export function discordSettings() {
-  const box = el("div", { className: "settings-section discord-settings [.settings-section+&]:mt-9 [&_code]:[overflow-wrap:anywhere] [&_label]:mb-3", hidden: true });
+  const box = el("div", { className: "settings-section discord-settings [.settings-section+&]:mt-9 [&_code]:[overflow-wrap:anywhere] [&_label]:mb-3 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0", hidden: true });
   const content = el("div");
   const message = el("p", { className: "sub", role: "status", "aria-live": "polite" });
   box.append(
@@ -97,7 +97,7 @@ export const LastFmSettings = (() => {
   }
 
   function section() {
-    const box = el("div", { className: "settings-section lastfm-settings [.settings-section+&]:mt-9" }, [
+    const box = el("div", { className: "settings-section lastfm-settings [.settings-section+&]:mt-9 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0" }, [
       el("h2", { text: "Last.fm" }),
       el("p", { className: "sub", text: "Scrobble after half a track or four minutes of listening. Spotify metadata is preferred, with MusicBrainz as a fallback." }),
     ]);
@@ -259,7 +259,7 @@ export const YouTubeAccountSettings = (() => {
   }
 
   function section() {
-    const box = el("div", { className: "settings-section youtube-settings [html[data-server=edge]_&]:hidden! [.settings-section+&]:mt-9 [&_details]:mb-4 [&_form]:mt-4 [&_select]:w-full [&_select]:max-w-[420px] [&_textarea]:w-full [&_textarea]:max-w-[420px] [&_select]:mt-0 [&_select]:mr-0 [&_select]:mb-2.5 [&_select]:ml-0 [&_textarea]:block [&_textarea]:min-h-[6em] [&_textarea]:mb-2.5" }, [
+    const box = el("div", { className: "settings-section youtube-settings [html[data-server=edge]_&]:hidden! [.settings-section+&]:mt-9 [&_details]:mb-4 [&_form]:mt-4 [&_select]:w-full [&_select]:max-w-[420px] [&_textarea]:w-full [&_textarea]:max-w-[420px] [&_select]:mt-0 [&_select]:mr-0 [&_select]:mb-2.5 [&_select]:ml-0 [&_textarea]:block [&_textarea]:min-h-[6em] [&_textarea]:mb-2.5 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0" }, [
       el("h2", { text: "YouTube account" }),
       el("p", { className: "sub", text: "Signed in, YouTube personalizes the YouTube Music radio and the YouTube mix in auto-recommend. The player copies your YouTube login from a browser on the server's computer, keeping only youtube.com's cookies." }),
     ]);
@@ -425,12 +425,12 @@ export const Settings = (() => {
     );
 
     viewEl.appendChild(
-      el("div", { className: "settings-view has-mix" }, [
+      el("div", { className: "settings-view has-mix max-w-[760px] m-0 p-0 [&.has-mix]:max-w-[760px] [&.has-mix]:m-0 [&.has-mix]:p-0 [.page_&]:max-w-none [.page_&]:m-0 [.page_&]:p-0 [.page_&.has-mix]:max-w-none [.page_&.has-mix]:m-0 [.page_&.has-mix]:p-0 grid grid-cols-[minmax(0,_1fr)_minmax(0,_1fr)] gap-x-14 [align-items:start] max-[900px]:block" }, [
         el("h1", { className: "page-title font-(family-name:--font-display) text-[clamp(26px,_4vw,_36px)] font-bold tracking-[-.03em] leading-[1.05] m-0 max-[760px]:text-[28px] mt-0 [.settings-view>&]:col-span-full [.page>&]:mb-4.5 [.page_.playlists-index>&]:mb-4.5 [.servers-card_&]:mb-2", text: "Settings" }),
         el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "App" }), installSection(), serversSection()].filter(Boolean)),
         el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [
           el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "Playback" }),
-        el("div", { className: "settings-section [.settings-section+&]:mt-9" }, [
+        el("div", { className: "settings-section [.settings-section+&]:mt-9 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0" }, [
             el("h2", { text: "Playback source" }),
             el("p", {
               className: "sub",
@@ -439,7 +439,7 @@ export const Settings = (() => {
             }),
             list,
           ]),
-          el("div", { className: "settings-section [.settings-section+&]:mt-9" }, [
+          el("div", { className: "settings-section [.settings-section+&]:mt-9 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0" }, [
             el("h2", { text: "Transitions" }),
             el("p", {
               className: "sub",
@@ -455,7 +455,7 @@ export const Settings = (() => {
         ]),
         el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [
           el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "Accounts" }),
-          el("div", { className: "settings-section [.settings-section+&]:mt-9", id: "settings-spotify" }, [
+          el("div", { className: "settings-section [.settings-section+&]:mt-9 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0", id: "settings-spotify" }, [
             el("h2", { text: "Spotify" }),
             el("p", { className: "sub", text: "Connect to play tracks through Spotify and mix them into recommendations." }),
             spotifyPanel,

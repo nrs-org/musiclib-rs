@@ -370,7 +370,7 @@ export const Recommend = (() => {
   }
 
   function section() {
-    root ??= el("div", { className: "settings-section recommend-settings [.settings-section+&]:mt-9", id: "recommend-settings" });
+    root ??= el("div", { className: "settings-section recommend-settings [.settings-section+&]:mt-9 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0", id: "recommend-settings" });
     render();
     load(true).catch((err) => setStatus(`Couldn't load the recommendation profiles: ${err.message}`));
     api("/api/youtube/account")
@@ -423,7 +423,7 @@ export const Recommend = (() => {
         "ul",
         { className: "profile-list list-none mt-0 mr-0 mb-2.5 ml-0 p-0 border border-base-300 [&_button:hover]:bg-(--paper-deeper)" },
         d.profiles.map((p, i) => {
-          const swatch = el("span", { className: "swatch" });
+          const swatch = el("span", { className: "swatch [.profile-list_&]:w-2.5 [.profile-list_&]:h-2.5 [.profile-list_&]:rounded-[2px] [.profile-list_&]:self-center" });
           swatch.style.background = PALETTE[i % PALETTE.length];
           const tags = [d.auto === p.id ? "auto" : null, d.shuffle === p.id ? "shuffle" : null].filter(Boolean);
           return el("li", {}, [
@@ -436,8 +436,8 @@ export const Recommend = (() => {
               },
             }, [
               swatch,
-              el("span", { className: "name", text: p.name }),
-              el("span", { className: "type", text: [TYPES[p.type], ...tags].join(" · ") }),
+              el("span", { className: "name [.profile-list_&]:font-medium [.profile-list_&]:overflow-hidden [.profile-list_&]:text-ellipsis [.profile-list_&]:whitespace-nowrap [.np-ladder-row_&]:overflow-hidden [.np-ladder-row_&]:text-ellipsis [.np-ladder-row_&]:whitespace-nowrap [.np-ladder-row.is-self_&]:font-medium [.np-nb-row_&]:overflow-hidden [.np-nb-row_&]:text-ellipsis [.np-nb-row_&]:whitespace-nowrap", text: p.name }),
+              el("span", { className: "type [.profile-list_&]:font-sans [.profile-list_&]:text-[11px] [.profile-list_&]:text-base-content/48", text: [TYPES[p.type], ...tags].join(" · ") }),
               el("span", { className: "summary", text: summary(d, p) }),
             ]),
           ]);
@@ -662,7 +662,7 @@ export const Recommend = (() => {
       return seg;
     });
     const handles = names.slice(0, -1).map((_, i) => {
-      const handle = el("span", { className: "split-handle focus-visible:outline-none", role: "slider", tabindex: "0", "aria-label": `${names[i]} | ${names[i + 1]}` });
+      const handle = el("span", { className: "split-handle focus-visible:outline-none absolute -top-1 -bottom-1 w-4 -ml-2 [cursor:ew-resize] [touch-action:none] z-1 [&::after]:content-[''] [&::after]:absolute [&::after]:left-[50%] [&::after]:top-0 [&::after]:bottom-0 [&::after]:w-[3px] [&::after]:-ml-[1.5px] [&::after]:rounded-[2px] [&::after]:bg-base-100 [&::after]:[box-shadow:0_0_0_1px_var(--ink)] [&:focus-visible::after]:bg-(--brass-ink) [&:hover::after]:bg-(--brass-ink)", role: "slider", tabindex: "0", "aria-label": `${names[i]} | ${names[i + 1]}` });
       const bounds = (v) => {
         const lower = v.slice(0, i).reduce((a, b) => a + b, 0);
         return [lower, lower + v[i] + v[i + 1]];

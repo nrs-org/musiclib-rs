@@ -10,7 +10,7 @@ import { el } from "./util.js";
 
 export function stamp(source, identifier, isPlatform) {
   const href = identifier && identifier.startsWith("http") ? identifier : null;
-  const dot = el("span", { className: "dot" });
+  const dot = el("span", { className: "dot [.rail-foot-label_&]:w-1.5 [.rail-foot-label_&]:h-1.5 [.rail-foot-label_&]:rounded-[50%] [.rail-foot-label_&]:bg-base-content/48 [.rail-foot-label_&]:flex-none [.rail-foot-label_&.on]:bg-secondary [.stamp_&]:w-[7px] [.stamp_&]:h-[7px] [.stamp_&]:rounded-[50%] [.stamp_&]:bg-base-content/48 [.stamp_&]:flex-none [.edition-dots_&]:w-[7px] [.edition-dots_&]:h-[7px] [.edition-dots_&]:rounded-[50%]" });
   dot.style.background = isPlatform && PLATFORM_COLOR[source] ? PLATFORM_COLOR[source] : "var(--verdigris)";
   const label = el("span", { text: source });
   if (href) {
@@ -185,7 +185,7 @@ export function fillSources(host, entry) {
   for (const [section, label] of SOURCE_SECTIONS) {
     const inSection = rows.filter((r) => sourceSection(r.s.source) === section);
     if (!inSection.length) continue;
-    const stamps = el("div", { className: "stamps" });
+    const stamps = el("div", { className: "stamps flex flex-wrap gap-2 mb-7 [.source-section_&]:mb-0" });
     for (const { s, tag, via } of inSection) {
       const stamp = sourceStamp(s, tag, via);
       if (s.source !== "youtube") {

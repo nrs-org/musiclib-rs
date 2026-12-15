@@ -227,7 +227,7 @@ export const Playlists = (() => {
     setPath("/playlists", push);
     setMode("playlists");
     const prev = viewEl.firstChild;
-    const page = el("div", { className: "detail playlists-index" + (quiet ? "" : " enter") });
+    const page = el("div", { className: "detail playlists-index max-w-[760px] my-0 mx-auto pt-11 pr-7 pb-10 pl-7 [&.enter]:[animation:rise_260ms_ease-out] [#view-library_&]:max-w-none [#view-library_&]:m-0 [#view-library_&]:pt-2 [#view-library_&]:pr-0 [#view-library_&]:pb-0 [#view-library_&]:pl-0 max-[760px]:pt-1 max-[760px]:pr-0 max-[760px]:pb-0 max-[760px]:pl-0 [.page_&]:max-w-none [.page_&]:m-0 [.page_&]:p-0" + (quiet ? "" : " enter") });
     if (!quiet) viewEl.replaceChildren(page);
     const mounted = () => viewEl.firstChild === (quiet ? prev : page);
     const finish = () => { if (quiet && mounted()) viewEl.replaceChildren(page); };
@@ -290,7 +290,7 @@ export const Playlists = (() => {
             el(
               "a",
               {
-                className: "playlist-index-row flex items-baseline justify-between gap-4 py-3 px-1 border-b border-b-base-300 text-inherit no-underline active:bg-base-content/9",
+                className: "playlist-index-row flex items-baseline justify-between gap-4 py-3 px-1 border-b border-b-base-300 text-inherit no-underline active:bg-base-content/9 pointer-coarse:min-h-12",
                 href: `/playlists/${pl.id}`,
                 onclick: (e) => {
                   if (!plainClick(e)) return;
@@ -299,7 +299,7 @@ export const Playlists = (() => {
                 },
               },
               [
-                el("span", { className: "playlist-index-name [.playlist-index-row:hover_&]:underline", text: pl.name }),
+                el("span", { className: "playlist-index-name [.playlist-index-row:hover_&]:underline [font-family:var(--serif)] text-[17px] [overflow-wrap:anywhere]", text: pl.name }),
                 el("span", {
                   className: "playlist-index-meta flex-none font-sans text-[11px] text-base-content/68",
                   text: `${plural(pl.item_count, "track")} · changed ${changedText(pl.updated_at)}`,
@@ -337,7 +337,7 @@ export const Playlists = (() => {
       if (shownId !== id) return;
       const gone = err.message === "no such resource";
       viewEl.replaceChildren(
-        el("div", { className: "detail" }, [
+        el("div", { className: "detail max-w-[760px] my-0 mx-auto pt-11 pr-7 pb-10 pl-7 [&.enter]:[animation:rise_260ms_ease-out] [#view-library_&]:max-w-none [#view-library_&]:m-0 [#view-library_&]:pt-2 [#view-library_&]:pr-0 [#view-library_&]:pb-0 [#view-library_&]:pl-0 max-[760px]:pt-1 max-[760px]:pr-0 max-[760px]:pb-0 max-[760px]:pl-0 [.page_&]:max-w-none [.page_&]:m-0 [.page_&]:p-0" }, [
           el("p", { className: "note", text: gone ? "This playlist doesn't exist anymore." : err.message }),
           indexLink(),
         ])
@@ -378,7 +378,7 @@ export const Playlists = (() => {
   function render(pl, enter) {
     const scroller = viewEl.closest("main");
     const scrollTop = scroller?.scrollTop ?? 0;
-    const page = el("div", { className: "detail playlist-page" + (enter ? " enter" : "") });
+    const page = el("div", { className: "detail playlist-page max-w-[760px] my-0 mx-auto pt-11 pr-7 pb-10 pl-7 [&.enter]:[animation:rise_260ms_ease-out] [#view-library_&]:max-w-none [#view-library_&]:m-0 [#view-library_&]:pt-2 [#view-library_&]:pr-0 [#view-library_&]:pb-0 [#view-library_&]:pl-0 max-[760px]:pt-1 max-[760px]:pr-0 max-[760px]:pb-0 max-[760px]:pl-0 [.page_&]:max-w-none [.page_&]:m-0 [.page_&]:p-0" + (enter ? " enter" : "") });
     page.appendChild(el("div", { className: "card-kicker flex items-baseline justify-between font-sans text-[12px] text-base-content/68 mb-4.5 [.add-grid_&]:hidden" }, [indexLink(), el("span", { text: "Playlist" })]));
     const titleEl = el("h1", { className: "card-title", text: pl.name });
     page.appendChild(titleEl);
@@ -489,7 +489,7 @@ export const Playlists = (() => {
       const removeIcon = el("span", { className: "playlist-remove-icon" });
       removeIcon.innerHTML = svgIcon("x", 12);
       const grip = el("button", {
-        className: "playlist-grip",
+        className: "playlist-grip flex-none flex items-center justify-center w-4.5 h-6 -mr-2 p-0 bg-transparent border-0 text-base-content/48 cursor-grab [touch-action:none] focus-visible:text-base-content hover:text-base-content pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-6 max-[760px]:[.playlist-row_&]:min-w-6 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:-mr-1",
         type: "button",
         "aria-label": `Move ${title} (arrow keys)`,
         title: "Drag, or use the arrow keys, to move",
@@ -509,7 +509,7 @@ export const Playlists = (() => {
             el(
               "button",
               {
-                className: "manifest-play",
+                className: "manifest-play flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent [.manifest-row.is-playing_&]:text-secondary active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:hidden",
                 type: "button",
                 disabled: !item.playable,
                 "aria-label": playing ? "Pause" : "Play",
@@ -522,7 +522,7 @@ export const Playlists = (() => {
               },
               [playIcon]
             ),
-            artBox(item.entry_id, "track-thumb", item.title),
+            artBox(item.entry_id, "track-thumb w-8.5 h-8.5 rounded-[3px] max-[760px]:[.playlist-row_&]:cursor-pointer max-[760px]:[.playlist-row_&]:w-13 max-[760px]:[.playlist-row_&]:h-13 max-[760px]:[.playlist-row_&]:rounded-[6px] max-[760px]:[.playlist-row_&]:flex-none", item.title),
             el("div", { className: "playlist-row-text flex-1 min-w-0 flex flex-col items-start" }, [
               item.entry_id == null
                 ? el("span", { className: "manifest-title flex-1 text-left bg-transparent border-0 p-1 -m-1 [font:inherit] text-inherit cursor-pointer [overflow-wrap:anywhere] hover:underline [.manifest-row.is-playing_&]:text-secondary [.manifest-row[data-dim]_&]:text-base-content/48 [.playlist-row-text_&]:flex-none [.playlist-row-text_&]:max-w-full [.manifest-row.is-playing_&]:font-medium max-[760px]:[.playlist-row_&]:text-[17px] max-[760px]:[.playlist-row_&]:leading-[1.25] max-[760px]:[.playlist-row_&]:font-[550] max-[760px]:[.playlist-row_&]:p-0.5 max-[760px]:[.playlist-row_&]:-m-0.5", text: title })
@@ -540,7 +540,7 @@ export const Playlists = (() => {
             el(
               "button",
               {
-                className: "manifest-queue",
+                className: "manifest-queue flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent aria-expanded:bg-(--paper-deeper) aria-expanded:text-base-content active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-9 max-[760px]:[.playlist-row_&]:min-w-9 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:min-h-11 max-[760px]:[.playlist-row_&]:-mr-1.5",
                 type: "button",
                 "aria-label": `Remove ${title} from the playlist`,
                 title: "Remove from the playlist",

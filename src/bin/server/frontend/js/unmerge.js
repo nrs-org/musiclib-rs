@@ -562,7 +562,7 @@ export function privacyChip(row) {
 
 export function sourceStamp(s, tag, via) {
   const href = s.identifier.startsWith("http") ? s.identifier : null;
-  const dot = el("span", { className: "dot" });
+  const dot = el("span", { className: "dot [.rail-foot-label_&]:w-1.5 [.rail-foot-label_&]:h-1.5 [.rail-foot-label_&]:rounded-[50%] [.rail-foot-label_&]:bg-base-content/48 [.rail-foot-label_&]:flex-none [.rail-foot-label_&.on]:bg-secondary [.stamp_&]:w-[7px] [.stamp_&]:h-[7px] [.stamp_&]:rounded-[50%] [.stamp_&]:bg-base-content/48 [.stamp_&]:flex-none [.edition-dots_&]:w-[7px] [.edition-dots_&]:h-[7px] [.edition-dots_&]:rounded-[50%]" });
   dot.style.background = PLATFORM_COLOR[s.source] || "var(--verdigris)";
   const name = LINK_SOURCES.includes(s.source) ? null : SOURCE_LABEL[s.source] || friendlyType(s.source);
   const children = [

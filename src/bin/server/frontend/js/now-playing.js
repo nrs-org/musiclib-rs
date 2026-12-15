@@ -438,7 +438,7 @@ export const NowPlaying = (() => {
     const d = draft;
     const target = data.target;
     const entry = data.nrs.entry;
-    const nodes = [el("p", { className: "np-title", text: target.title || "(untitled)" })];
+    const nodes = [el("p", { className: "np-title [font-family:var(--serif)] text-[17px] leading-[1.25] mt-0 mr-0 mb-1 ml-0 [overflow-wrap:anywhere]", text: target.title || "(untitled)" })];
     if (target.folded) {
       const playing = data.playing.title || "another edition";
       const how = (target.transformation || "").replaceAll("_", " ");
@@ -480,7 +480,7 @@ export const NowPlaying = (() => {
     if (selfAnchor && entry) {
       const liveVal = musicImpact ? numParam(musicImpact, "music_base", NaN) : NaN;
       const liveMatches = Number.isFinite(liveVal) && Math.abs(liveVal - selfAnchor.value) < 0.005;
-      const badge = el("div", { className: "np-anchor-badge" + (liveMatches ? "" : " is-drift") });
+      const badge = el("div", { className: "np-anchor-badge flex items-center flex-wrap gap-y-1.5 gap-x-2 py-[5px] px-2 mt-0 mr-0 mb-1.5 ml-0 border-l-[2px] border-l-secondary bg-base-200 font-sans text-[11px] text-secondary [&.is-drift]:[border-left-color:var(--danger)] [&.is-drift]:text-error" + (liveMatches ? "" : " is-drift") });
       const targetStr = selfAnchor.value.toFixed(2);
       const noteSuffix = selfAnchor.note ? ` · ${selfAnchor.note}` : "";
       if (liveMatches) {
@@ -544,9 +544,9 @@ export const NowPlaying = (() => {
           onclick: () => setMusicValue(Math.round(anchor.value * 100)),
         },
         [
-          el("span", { className: "mark", text: mark }),
-          el("span", { className: "val", text: anchor.value.toFixed(2) }),
-          el("span", { className: "name", text: label }),
+          el("span", { className: "mark [.np-ladder-row_&]:font-sans [.np-ladder-row_&]:text-[11px] [.np-ladder-row_&]:text-base-content/48 [.np-ladder-row.is-exact_&]:text-secondary [.np-nb-row_&]:font-sans [.np-nb-row_&]:text-[11px] [.np-nb-row_&]:text-base-content/48 [.np-nb-row.is-exact_&]:text-secondary", text: mark }),
+          el("span", { className: "val [.np-ladder-row_&]:font-sans [.np-ladder-row_&]:text-[11px] [.np-ladder-row_&]:text-base-content/48 [.np-ladder-row.is-exact_&]:text-secondary [.np-nb-row_&]:font-sans [.np-nb-row_&]:text-[11px] [.np-nb-row_&]:text-base-content/48 [.np-nb-row.is-exact_&]:text-secondary", text: anchor.value.toFixed(2) }),
+          el("span", { className: "name [.profile-list_&]:font-medium [.profile-list_&]:overflow-hidden [.profile-list_&]:text-ellipsis [.profile-list_&]:whitespace-nowrap [.np-ladder-row_&]:overflow-hidden [.np-ladder-row_&]:text-ellipsis [.np-ladder-row_&]:whitespace-nowrap [.np-ladder-row.is-self_&]:font-medium [.np-nb-row_&]:overflow-hidden [.np-nb-row_&]:text-ellipsis [.np-nb-row_&]:whitespace-nowrap", text: label }),
         ]
       );
     };
@@ -672,9 +672,9 @@ export const NowPlaying = (() => {
           onclick: () => setMusicValue(Math.round(item.music_base * 100)),
         },
         [
-          el("span", { className: "mark", text: mark }),
-          el("span", { className: "val", text: item.music_base.toFixed(2) }),
-          el("span", { className: "name", text: item.title }),
+          el("span", { className: "mark [.np-ladder-row_&]:font-sans [.np-ladder-row_&]:text-[11px] [.np-ladder-row_&]:text-base-content/48 [.np-ladder-row.is-exact_&]:text-secondary [.np-nb-row_&]:font-sans [.np-nb-row_&]:text-[11px] [.np-nb-row_&]:text-base-content/48 [.np-nb-row.is-exact_&]:text-secondary", text: mark }),
+          el("span", { className: "val [.np-ladder-row_&]:font-sans [.np-ladder-row_&]:text-[11px] [.np-ladder-row_&]:text-base-content/48 [.np-ladder-row.is-exact_&]:text-secondary [.np-nb-row_&]:font-sans [.np-nb-row_&]:text-[11px] [.np-nb-row_&]:text-base-content/48 [.np-nb-row.is-exact_&]:text-secondary", text: item.music_base.toFixed(2) }),
+          el("span", { className: "name [.profile-list_&]:font-medium [.profile-list_&]:overflow-hidden [.profile-list_&]:text-ellipsis [.profile-list_&]:whitespace-nowrap [.np-ladder-row_&]:overflow-hidden [.np-ladder-row_&]:text-ellipsis [.np-ladder-row_&]:whitespace-nowrap [.np-ladder-row.is-self_&]:font-medium [.np-nb-row_&]:overflow-hidden [.np-nb-row_&]:text-ellipsis [.np-nb-row_&]:whitespace-nowrap", text: item.title }),
           item.reason ? el("span", { className: "reason [.np-nb-row_&]:font-sans [.np-nb-row_&]:text-[10px] [.np-nb-row_&]:text-(color:--brass-ink) [.np-nb-row_&]:bg-base-200 [.np-nb-row_&]:py-0 [.np-nb-row_&]:px-[5px] [.np-nb-row_&]:max-w-[110px] [.np-nb-row_&]:overflow-hidden [.np-nb-row_&]:text-ellipsis [.np-nb-row_&]:whitespace-nowrap [.np-nb-row.is-exact_&]:bg-(--paper-deeper)", text: item.reason }) : el("span"),
         ]
       );
@@ -846,7 +846,7 @@ export const NowPlaying = (() => {
         el(
           "ul",
           { className: "np-list list-none m-0 p-0 [&_li]:flex [&_li]:items-baseline [&_li]:gap-2 [&_li]:py-1 [&_li]:px-0 [&_li]:border-b [&_li]:border-dashed [&_li]:border-b-base-300 [&_li:last-child]:border-b-0" },
-          given.map((i) => el("li", {}, [el("span", { className: "t", text: i.title }), el("span", { className: "k", text: i.metric?.value || "" })]))
+          given.map((i) => el("li", {}, [el("span", { className: "t", text: i.title }), el("span", { className: "k [.np-list_&]:font-sans [.np-list_&]:text-[11px] [.np-list_&]:text-base-content/48 [.np-list_&]:whitespace-nowrap", text: i.metric?.value || "" })]))
         )
       );
     }
@@ -900,7 +900,7 @@ export const NowPlaying = (() => {
             drawVisual();
           },
         }, [el("span", { text: label }), el("small", { text: value })]);
-      const kinds = el("div", { className: "np-kinds flex flex-wrap gap-1 mt-0.5 mr-0 mb-1.5 ml-0 [&_button]:inline-flex [&_button]:items-baseline [&_button]:gap-[5px] [&_button]:border [&_button]:border-base-300 [&_button]:bg-transparent [&_button]:py-[3px] [&_button]:px-2 [&_button]:text-[12px] [&_button]:cursor-pointer [&_button]:text-left [&_button:hover]:text-(color:--brass-ink)", role: "group", "aria-label": "Visual kind" }, [
+      const kinds = el("div", { className: "np-kinds flex flex-wrap gap-1 mt-0.5 mr-0 mb-1.5 ml-0 [&_button]:inline-flex [&_button]:items-baseline [&_button]:gap-[5px] [&_button]:border [&_button]:border-base-300 [&_button]:bg-transparent [&_button]:py-[3px] [&_button]:px-2 [&_button]:text-[12px] [&_button]:cursor-pointer [&_button]:text-left [&_button:hover]:text-(color:--brass-ink) pointer-coarse:[&_button]:min-h-11", role: "group", "aria-label": "Visual kind" }, [
         ...VISUAL_KINDS.filter(([, , common]) => common || more).map(kindButton),
       ]);
       if (current?.[2]) {
@@ -1011,7 +1011,7 @@ export const NowPlaying = (() => {
     });
     const head = el("div", { className: "np-album-head flex items-baseline gap-2" }, [
       el("span", { className: "t", text: album.title || "(untitled)" }),
-      album.from_release ? el("span", { className: "k", text: "playing from" }) : null,
+      album.from_release ? el("span", { className: "k [.np-list_&]:font-sans [.np-list_&]:text-[11px] [.np-list_&]:text-base-content/48 [.np-list_&]:whitespace-nowrap", text: "playing from" }) : null,
       album.link ? el("a", { href: album.link, target: "_blank", rel: "noopener", text: "NRS ↗" }) : null,
     ]);
     const nodes = [head, el("p", { className: "np-sub", text: album.id ? scoreLine(album) : "Not in NRS yet. Grading its art adds it." })];
@@ -1051,7 +1051,7 @@ export const NowPlaying = (() => {
   async function renderRelations(data, stale) {
     const target = data.target;
     const entry = data.nrs.entry;
-    const nodes = [el("p", { className: "np-title", text: target.title || "(untitled)" })];
+    const nodes = [el("p", { className: "np-title [font-family:var(--serif)] text-[17px] leading-[1.25] mt-0 mr-0 mb-1 ml-0 [overflow-wrap:anywhere]", text: target.title || "(untitled)" })];
     if (!entry) {
       const add = actionButton("Add to NRS", async () => {
         await postJson("/api/nrs/score", { entry_id: target.entry_id });
@@ -1078,11 +1078,11 @@ export const NowPlaying = (() => {
     const list = el("ul", { className: "np-list list-none m-0 p-0 [&_li]:flex [&_li]:items-baseline [&_li]:gap-2 [&_li]:py-1 [&_li]:px-0 [&_li]:border-b [&_li]:border-dashed [&_li]:border-b-base-300 [&_li:last-child]:border-b-0" });
     for (const s of suggestions) {
       const li = el("li", { className: s.relation_exists ? "is-done" : "" }, [
-        el("span", { className: "k", text: relationLabel(s) }),
+        el("span", { className: "k [.np-list_&]:font-sans [.np-list_&]:text-[11px] [.np-list_&]:text-base-content/48 [.np-list_&]:whitespace-nowrap", text: relationLabel(s) }),
         el("span", { className: "t", text: s.target.title }),
       ]);
       if (s.relation_exists) {
-        li.appendChild(el("span", { className: "k", text: "in NRS" }));
+        li.appendChild(el("span", { className: "k [.np-list_&]:font-sans [.np-list_&]:text-[11px] [.np-list_&]:text-base-content/48 [.np-list_&]:whitespace-nowrap", text: "in NRS" }));
       } else {
         li.appendChild(actionButton("Approve", () => approve([s])).btn);
       }
@@ -1103,7 +1103,7 @@ export const NowPlaying = (() => {
   }
 
   function renderLibrary(entry) {
-    const nodes = [el("p", { className: "np-title", text: entry.title || "(untitled)" })];
+    const nodes = [el("p", { className: "np-title [font-family:var(--serif)] text-[17px] leading-[1.25] mt-0 mr-0 mb-1 ml-0 [overflow-wrap:anywhere]", text: entry.title || "(untitled)" })];
     if (nrs && !nrs.available && !nrs.absent) {
       nodes.push(status(`NRS isn't reachable${nrs.nrs_url ? ` at ${nrs.nrs_url}` : ""}, so only library fixes are shown.`));
     }
@@ -1119,14 +1119,14 @@ export const NowPlaying = (() => {
       const scores = ed.rank_target === ed.entry_id ? "own work" : `scores as ${titleOf.get(ed.rank_target) || ed.rank_target}`;
       list.appendChild(
         el("li", {}, [
-          el("span", { className: "k", text: editionLabel(ed) }),
+          el("span", { className: "k [.np-list_&]:font-sans [.np-list_&]:text-[11px] [.np-list_&]:text-base-content/48 [.np-list_&]:whitespace-nowrap", text: editionLabel(ed) }),
           el("button", {
-            className: "t np-link",
+            className: "t np-link hover:underline",
             type: "button",
             text: (ed.title || "(untitled)") + (ed.is_current ? " (playing)" : ""),
             onclick: () => viewEntry(ed.entry_id),
           }),
-          el("span", { className: "k", text: scores }),
+          el("span", { className: "k [.np-list_&]:font-sans [.np-list_&]:text-[11px] [.np-list_&]:text-base-content/48 [.np-list_&]:whitespace-nowrap", text: scores }),
         ])
       );
     }

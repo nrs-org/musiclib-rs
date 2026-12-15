@@ -244,7 +244,7 @@ export function editionRow(ed, originalTitle, showArtists) {
   const dots = el("span", { className: "edition-dots flex gap-1 flex-none" });
   for (const kind of ed.source_kinds || []) {
     if (!PLATFORM_COLOR[kind]) continue;
-    const dot = el("span", { className: "dot", title: providerLabel(kind) });
+    const dot = el("span", { className: "dot [.rail-foot-label_&]:w-1.5 [.rail-foot-label_&]:h-1.5 [.rail-foot-label_&]:rounded-[50%] [.rail-foot-label_&]:bg-base-content/48 [.rail-foot-label_&]:flex-none [.rail-foot-label_&.on]:bg-secondary [.stamp_&]:w-[7px] [.stamp_&]:h-[7px] [.stamp_&]:rounded-[50%] [.stamp_&]:bg-base-content/48 [.stamp_&]:flex-none [.edition-dots_&]:w-[7px] [.edition-dots_&]:h-[7px] [.edition-dots_&]:rounded-[50%]", title: providerLabel(kind) });
     dot.style.background = PLATFORM_COLOR[kind];
     dots.appendChild(dot);
   }

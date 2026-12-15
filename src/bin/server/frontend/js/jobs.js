@@ -172,7 +172,7 @@ export const Jobs = (() => {
       statusEl = el("span", { className: "ingest-job-status error flex-none w-3.5 h-3.5 mt-px flex items-center justify-center [&.done]:text-secondary [&.error]:text-error", text: "✕" });
     } else {
       statusEl = el("span", { className: "ingest-job-status flex-none w-3.5 h-3.5 mt-px flex items-center justify-center [&.done]:text-secondary [&.error]:text-error" }, [
-        el("span", { className: "ingest-job-spinner" }),
+        el("span", { className: "ingest-job-spinner w-2.5 h-2.5 rounded-[50%] border-[2px] border-base-300 [border-top-color:var(--brass)] [animation:ingest-spin_800ms_linear_infinite] motion-reduce:[animation:none]" }),
       ]);
     }
 

@@ -73,7 +73,7 @@ export function serversSection() {
   };
   draw();
   window.addEventListener("backendstate", draw);
-  return el("div", { className: "settings-section [.settings-section+&]:mt-9" }, [
+  return el("div", { className: "settings-section [.settings-section+&]:mt-9 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0" }, [
     el("h2", { text: "Servers" }),
     el("p", { className: "sub", text: "This app is hosted separately and talks to your servers directly, the first one when it answers, the next when it doesn't. Each must allow this address (MUSICLIB_CORS_ORIGINS)." }),
     status,
