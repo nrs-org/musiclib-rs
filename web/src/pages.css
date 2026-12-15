@@ -566,17 +566,7 @@
   }
 
   .mode-badge {
-    display: inline-block;
-    min-width: 1.4em;
-    margin-left: 4px;
-    padding: 0 4px;
-    border-radius: 999px;
-    background: var(--brass);
-    color: var(--paper);
-    font-family: var(--mono);
-    font-size: 10px;
-    line-height: 1.5;
-  }
+    display: inline-block;min-width: 1.4em;margin-left: 4px;}
 
   .job-history { list-style: none; margin: 0 0 12px; padding: 0; }
   .job-history-item { border-top: 1px solid var(--rail); }
@@ -702,23 +692,15 @@
     margin: 0 0 16px;
   }
   :is(.lastfm-settings, .discord-settings) details,
-  .youtube-settings details { margin-bottom: 16px; }
-  :is(.lastfm-settings, .discord-settings) summary,
-  .youtube-settings summary { cursor: pointer; }
+  .youtube-settings details { margin-bottom: 16px;}
   :is(.lastfm-settings, .discord-settings) form,
-  .youtube-settings form { margin-top: 16px; }
-  :is(.lastfm-settings, .discord-settings) label { display: grid; gap: 6px; }
+  .youtube-settings form { margin-top: 16px;}
+  :is(.lastfm-settings, .discord-settings) label { display: grid;gap: 6px;}
   .youtube-settings select,
   .youtube-settings textarea {
-    width: 100%;
-    max-width: 420px;
-    padding: 8px 10px;
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    color: var(--ink);
-  }
-  .youtube-settings select { margin: 0 0 10px; font: inherit; }
-  .youtube-settings textarea { display: block; min-height: 6em; margin-bottom: 10px; font-family: var(--mono); font-size: 12px; }
+    width: 100%;max-width: 420px;}
+  .youtube-settings select { margin: 0 0 10px;}
+  .youtube-settings textarea { display: block;min-height: 6em;margin-bottom: 10px;}
   .youtube-account {
     display: flex;
     align-items: center;
@@ -728,14 +710,7 @@
   .youtube-account img { width: 36px; height: 36px; border-radius: 50%; }
   .youtube-account p { margin: 0; }
   :is(.lastfm-settings, .discord-settings) input {
-    width: 100%;
-    max-width: 420px;
-    padding: 8px 10px;
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    color: var(--ink);
-    font-family: var(--mono);
-  }
+    width: 100%;max-width: 420px;}
 
   .discord-settings code { overflow-wrap: anywhere; }
   .discord-settings label { margin-bottom: 12px; }
@@ -964,19 +939,7 @@
     color: var(--ink-soft);
   }
 
-  .profile-uses input { width: 5em; }
-
-  .profile-uses select,
-  .profile-uses input,
-  .profile-add select,
-  .profile-head input {
-    font: inherit;
-    font-size: 13px;
-    padding: 4px 6px;
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    color: var(--ink);
-  }
+  .profile-uses input { width: 5em;}
 
   .profile-list {
     list-style: none;
@@ -1035,11 +998,7 @@
   }
 
   .profile-head input {
-    flex: 1;
-    min-width: 10em;
-    font-family: var(--serif);
-    font-size: 17px;
-  }
+    flex: 1;min-width: 10em;}
 
   .mix-editor .mix-head h3 {
     font-family: var(--serif);
@@ -2132,9 +2091,7 @@
   }
 
   .graph-detail-edition .graph-detail-relate-select:first-child {
-    flex-basis: 100%;
-    min-height: 32px;
-  }
+    flex-basis: 100%;min-height: 32px;}
 
   .graph-detail-fields {
     display: flex;
@@ -2142,19 +2099,10 @@
     gap: 6px;
   }
   .graph-detail-fields .graph-detail-relate-select {
-    min-width: 180px;
-    min-height: 28px;
-  }
+    min-width: 180px;min-height: 28px;}
 
   .graph-detail-relate-select {
-    flex: 1;
-    font-family: var(--mono);
-    font-size: 11px;
-    background: var(--paper);
-    color: var(--ink);
-    border: 1px solid var(--rail);
-    padding: 3px 4px;
-  }
+    flex: 1;}
   .graph-seg[hidden] { display: none; }
   .graph-toolbar .graph-removed-toggle[hidden] { display: none; }
   .graph-flash {
@@ -3149,15 +3097,7 @@
   .find-reason { font-size: 12px; color: var(--danger); }
   .find-form { display: flex; gap: 6px; }
   .find-form input {
-    flex: 1;
-    min-width: 0;
-    font: inherit;
-    font-size: 12px;
-    padding: 4px 8px;
-    border: 1px solid var(--rail);
-    background: var(--paper);
-    color: var(--ink);
-  }
+    flex: 1;min-width: 0;}
   .find-note { font-size: 11px; color: var(--ink-faint); }
 
   .find-results { display: flex; flex-direction: column; gap: 2px; }
@@ -4021,15 +3961,7 @@
 
   .np-body .mix-row { grid-template-columns: 74px minmax(0, 1fr) 44px; padding: 3px 0; }
 
-  .np-body select {
-    font: inherit;
-    font-size: 12px;
-    background: var(--paper);
-    color: var(--ink);
-    border: 1px solid var(--rail);
-    padding: 3px 4px;
-    min-width: 0;
-  }
+  .np-body select {min-width: 0;}
 
   .np-anchors {
     display: grid;
