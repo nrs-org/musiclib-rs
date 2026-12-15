@@ -246,15 +246,24 @@ func serve(s *tsnet.Server, ln net.Listener) {
 func handle(s *tsnet.Server, c net.Conn) {
 	defer c.Close()
 	br := bufio.NewReader(c)
-	c.SetReadDeadline(time.Now().Add(15 * time.Second))
-	req, err := http.ReadRequest(br)
-	if err != nil {
-		return
-	}
-	c.SetReadDeadline(time.Time{})
-	if !authorized(req.Header) {
+	var req *http.Request
+	// A client without credentials gets a 407 and retries on the same
+	// connection (Android's HttpURLConnection does), so keep reading.
+	for attempt := 0; ; attempt++ {
+		c.SetReadDeadline(time.Now().Add(15 * time.Second))
+		r, err := http.ReadRequest(br)
+		if err != nil {
+			return
+		}
+		c.SetReadDeadline(time.Time{})
+		if authorized(r.Header) {
+			req = r
+			break
+		}
+		if attempt >= 3 {
+			return
+		}
 		io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"musiclib\"\r\nContent-Length: 0\r\n\r\n")
-		return
 	}
 	if req.Method != http.MethodConnect || !allowed(req.Host) {
 		io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
