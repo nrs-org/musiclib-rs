@@ -155,22 +155,23 @@ if (queue) {
 const moreBtn = $("player-bar-more");
 if (moreBtn) {
   const proxy = (id) => /** @type {HTMLElement|null} */ ($(id));
-  const scrim = document.createElement("div");
-  scrim.className = "sheet-scrim"; scrim.hidden = true;
-  const sheet = document.createElement("div");
-  sheet.className = "sheet"; sheet.hidden = true;
-  sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-label", "Player controls");
+  const sheet = document.createElement("dialog");
+  sheet.className = "modal modal-bottom";
+  sheet.setAttribute("aria-label", "Player controls");
   sheet.innerHTML = `
-    <div class="sheet-grip" aria-hidden="true"></div>
-    <div class="sheet-row">
-      <button type="button" class="sheet-tile" data-p="player-bar-shuffle"><span>Shuffle</span></button>
-      <button type="button" class="sheet-tile" data-p="player-bar-repeat"><span>Repeat</span></button>
-      <button type="button" class="sheet-tile" data-p="player-bar-devices" data-close><span>Devices</span></button>
-      <button type="button" class="sheet-tile" data-p="player-bar-np" data-close><span>Score &amp; fix</span></button>
+    <div class="modal-box flex flex-col gap-3">
+      <div class="sheet-grip mx-auto h-1 w-10 rounded-full bg-base-300" aria-hidden="true"></div>
+      <div class="grid grid-cols-4 gap-2">
+        <button type="button" class="btn btn-soft h-auto min-h-18 flex-col gap-1 px-1 text-xs" data-p="player-bar-shuffle"><span>Shuffle</span></button>
+        <button type="button" class="btn btn-soft h-auto min-h-18 flex-col gap-1 px-1 text-xs" data-p="player-bar-repeat"><span>Repeat</span></button>
+        <button type="button" class="btn btn-soft h-auto min-h-18 flex-col gap-1 px-1 text-xs" data-p="player-bar-devices" data-close><span>Devices</span></button>
+        <button type="button" class="btn btn-soft h-auto min-h-18 flex-col gap-1 px-1 text-xs" data-p="player-bar-np" data-close><span>Score &amp; fix</span></button>
+      </div>
+      <label class="grid grid-cols-[110px_1fr] items-center gap-3 text-sm"><span>Player volume</span><input type="range" min="0" max="100" data-v="player-bar-volume-player-slider" class="range range-xs range-primary bar-range" /></label>
+      <label class="grid grid-cols-[110px_1fr] items-center gap-3 text-sm"><span>Global volume</span><input type="range" min="0" max="100" data-v="player-bar-volume-global-slider" class="range range-xs range-primary bar-range" /></label>
     </div>
-    <label class="sheet-slider"><span>Player volume</span><input type="range" min="0" max="100" data-v="player-bar-volume-player-slider" class="bar-range" /></label>
-    <label class="sheet-slider"><span>Global volume</span><input type="range" min="0" max="100" data-v="player-bar-volume-global-slider" class="bar-range" /></label>`;
-  document.body.append(scrim, sheet);
+    <form method="dialog" class="modal-backdrop"><button aria-label="Close">close</button></form>`;
+  document.body.append(sheet);
 
   const icons = (/** @type {HTMLElement} */ tile) => {
     const src = proxy(tile.dataset.p ?? "");
@@ -191,13 +192,12 @@ if (moreBtn) {
     }
   };
   const setOpen = (open) => {
-    sheet.hidden = scrim.hidden = !open;
-    moreBtn.setAttribute("aria-expanded", String(open));
-    if (open) { sync(); buzz(6); }
+    if (open === sheet.open) return;
+    if (open) { sync(); buzz(6); sheet.showModal(); } else sheet.close();
   };
-  moreBtn.addEventListener("click", () => setOpen(sheet.hidden));
-  scrim.addEventListener("click", () => setOpen(false));
-  addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.hidden) setOpen(false); });
+  sheet.addEventListener("close", () => moreBtn.setAttribute("aria-expanded", "false"));
+  sheet.addEventListener("toggle", () => moreBtn.setAttribute("aria-expanded", String(sheet.open)));
+  moreBtn.addEventListener("click", () => setOpen(!sheet.open));
   sheet.addEventListener("click", (e) => {
     const tile = e.target instanceof Element ? /** @type {HTMLElement|null} */ (e.target.closest("[data-p]")) : null;
     if (!tile) return;
@@ -216,11 +216,12 @@ if (moreBtn) {
   });
   const grip = /** @type {HTMLElement} */ (sheet.querySelector(".sheet-grip"));
   grip.style.touchAction = "none";
-  drag(sheet, {
+  const box = /** @type {HTMLElement} */ (sheet.querySelector(".modal-box"));
+  drag(box, {
     axis: "y",
-    ignore: "input, .sheet-tile",
-    move: (dy) => { if (dy > 0) sheet.style.transform = `translateY(${dy}px)`; },
-    end: (dy, v) => { if (dy > 80 || v > 0.5) { sheet.style.transform = ""; setOpen(false); } else spring(sheet, "translateY(0)"); },
+    ignore: "input, button",
+    move: (dy) => { if (dy > 0) box.style.transform = `translateY(${dy}px)`; },
+    end: (dy, v) => { if (dy > 80 || v > 0.5) { box.style.transform = ""; setOpen(false); } else spring(box, "translateY(0)"); },
   });
   // Leaving the phone layout closes it.
   matchMedia("(max-width: 760px)").addEventListener("change", (e) => { if (!e.matches) setOpen(false); });

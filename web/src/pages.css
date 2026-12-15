@@ -381,15 +381,7 @@
     font-size: 10.5px;
   }
 
-  .ingest-job-failures summary {
-    cursor: pointer;
-    color: var(--danger);
-    list-style: none;
-  }
 
-  .ingest-job-failures summary::-webkit-details-marker { display: none; }
-  .ingest-job-failures summary::before { content: "▸ "; }
-  .ingest-job-failures[open] summary::before { content: "▾ "; }
 
   .ingest-job-failures-list {
     list-style: none;
@@ -635,7 +627,6 @@
   .preview-title { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
   .preview-note { font-size: 12px; color: var(--ink-soft); margin: 4px 0; }
   .preview details { margin-top: 8px; }
-  .preview summary { cursor: pointer; font-family: var(--mono); font-size: 12px; }
   .preview-rules, .preview-children { list-style: none; margin: 6px 0 0; padding: 0; }
   .preview-rules li {
     font-family: var(--mono);
@@ -798,7 +789,6 @@
   .mix-pool.is-error { color: var(--danger); }
 
   .mix-pool details { flex-basis: 100%; }
-  .mix-pool summary { cursor: pointer; color: var(--ink-faint); }
 
   .mix-pool details ul {
     margin: 6px 0 0;

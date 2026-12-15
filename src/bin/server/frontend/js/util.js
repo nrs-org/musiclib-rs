@@ -18,9 +18,22 @@ const CONTROL_CLASS = {
 function daisify(node) {
   if (node.hasAttribute("data-bare")) return;
   const tag = node.tagName.toLowerCase();
+  if (tag === "details") return collapsify(node);
   const kind = tag === "input" ? node.type : tag;
   const cls = CONTROL_CLASS[kind];
   if (cls) node.className = `${cls} ${node.className}`.trim();
+}
+
+// <details> becomes a daisyUI collapse: the summary is the title and every
+// other child moves into the content box.
+function collapsify(node) {
+  node.className = `collapse collapse-arrow border border-base-300 bg-base-100 ${node.className}`.trim();
+  const summary = node.querySelector(":scope > summary");
+  summary?.classList.add("collapse-title");
+  const body = document.createElement("div");
+  body.className = "collapse-content";
+  for (const child of [...node.children]) if (child !== summary) body.appendChild(child);
+  node.appendChild(body);
 }
 
 export function el(tag, attrs, children) {
