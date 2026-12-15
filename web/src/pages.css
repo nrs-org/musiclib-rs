@@ -111,14 +111,6 @@
     margin: 0 0 12px;
   }
 
-  .search-slot {
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    display: flex;
-    align-items: center;
-    padding: 0 10px;
-  }
-
   .search-slot svg {
     flex: none;
     opacity: 0.6;
