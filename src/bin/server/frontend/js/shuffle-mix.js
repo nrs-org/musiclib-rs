@@ -435,12 +435,12 @@ export const ShuffleMix = (() => {
 
   function seg(key, options, label) {
     const buttons = options.map(([value, text]) =>
-      el("button", { type: "button", text, onclick: () => set({ [key]: value }) })
+      el("button", { type: "button", className: "btn btn-sm join-item", text, onclick: () => set({ [key]: value }) })
     );
     syncers.push(() => {
       options.forEach(([value], i) => buttons[i].setAttribute("aria-pressed", String(settings[key] === value)));
     });
-    return el("span", { className: "mix-seg", role: "group", "aria-label": label }, buttons);
+    return el("span", { className: "join mix-seg", role: "group", "aria-label": label }, buttons);
   }
 
   function check(key, label) {
@@ -511,7 +511,7 @@ export const ShuffleMix = (() => {
     refs.likely = el("ol", { className: "mix-list" });
     refs.preview = el("ol", { className: "mix-list", hidden: true });
     refs.playPreview = el("button", {
-      className: "ghost-btn",
+      className: "btn btn-sm btn-outline",
       type: "button",
       text: "Play this batch",
       disabled: true,
@@ -521,7 +521,7 @@ export const ShuffleMix = (() => {
     sectionEl = el("div", { className: "mix-editor" }, [
       el("div", { className: "mix-head" }, [
         el("h3", { text: "Mix settings" }),
-        el("span", { className: "mix-seg", role: "group", "aria-label": "Presets" }, presetButtons),
+        el("span", { className: "join mix-seg", role: "group", "aria-label": "Presets" }, presetButtons),
       ]),
       el("p", {
         className: "sub",
@@ -607,7 +607,7 @@ export const ShuffleMix = (() => {
           el("span", { className: "mix-label", text: "Play log" }),
           el("span", {}, [refs.held]),
           el("button", {
-            className: "ghost-btn",
+            className: "btn btn-sm btn-outline",
             type: "button",
             text: "Clear",
             title: "Reset the cooldown. The play log itself is kept.",
@@ -638,7 +638,7 @@ export const ShuffleMix = (() => {
       group("Try it", [
         el("div", { className: "mix-actions" }, [
           el("button", {
-            className: "ghost-btn",
+            className: "btn btn-sm btn-outline",
             type: "button",
             text: "Preview a batch",
             onclick: async () => {
@@ -674,7 +674,7 @@ export const ShuffleMix = (() => {
     box.innerHTML = "";
     box.classList.toggle("is-error", !!poolError && !pool);
     const refresh = el("button", {
-      className: "ghost-btn",
+      className: "btn btn-sm btn-outline",
       type: "button",
       text: poolLoading ? "Loading…" : pool ? "Refresh" : "Retry",
       disabled: !!poolLoading,

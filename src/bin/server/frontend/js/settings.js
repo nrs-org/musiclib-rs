@@ -53,8 +53,8 @@ export function discordSettings() {
     if (status.connected) {
       content.append(
         el("p", { text: status.sharing ? "Connected · Sharing now" : "Connected · No activity shared" }),
-        el("button", { className: "ghost-btn", text: "Refresh status", onclick: () => refresh().catch((e) => message.textContent = e.message) }),
-        el("button", { className: "ghost-btn", text: "Disconnect", onclick: () => act("DELETE", "session") })
+        el("button", { className: "btn btn-sm btn-outline", text: "Refresh status", onclick: () => refresh().catch((e) => message.textContent = e.message) }),
+        el("button", { className: "btn btn-sm btn-outline", text: "Disconnect", onclick: () => act("DELETE", "session") })
       );
       return;
     }
@@ -71,7 +71,7 @@ export function discordSettings() {
         act("POST", "authorize", { client_id: input.value.trim() });
       } }, [
         el("label", {}, [document.createTextNode("Discord application ID"), input]),
-        el("button", { type: "submit", className: "ghost-btn", text: "Connect Discord" }),
+        el("button", { type: "submit", className: "btn btn-sm btn-outline", text: "Connect Discord" }),
       ])
     );
   }
@@ -127,16 +127,16 @@ export const LastFmSettings = (() => {
       if (status.connected) {
         const counts = status.counts || {};
         content.appendChild(el("p", { className: "sub", text: `${counts.accepted || 0} scrobbled · ${counts.pending || 0} pending · ${(counts.ignored || 0) + (counts.rejected || 0)} skipped` }));
-        content.appendChild(el("button", { type: "button", className: "ghost-btn", text: "Disconnect", onclick: () => act(() => send("DELETE", "session")) }));
+        content.appendChild(el("button", { type: "button", className: "btn btn-sm btn-outline", text: "Disconnect", onclick: () => act(() => send("DELETE", "session")) }));
       } else if (status.configured) {
         if (status.authorization_url) {
           content.appendChild(el("p", {}, [
             el("a", { href: status.authorization_url, target: "_blank", rel: "noopener noreferrer", text: "Authorize on Last.fm" }),
             document.createTextNode(", then return here to finish connecting."),
           ]));
-          content.appendChild(el("button", { type: "button", className: "ghost-btn", text: "Finish connecting", onclick: () => act(() => send("POST", "connect")) }));
+          content.appendChild(el("button", { type: "button", className: "btn btn-sm btn-outline", text: "Finish connecting", onclick: () => act(() => send("POST", "connect")) }));
         }
-        content.appendChild(el("button", { type: "button", className: "ghost-btn", text: status.authorizing ? "Restart authorization" : "Connect Last.fm", onclick: () => act(() => send("POST", "authorize")) }));
+        content.appendChild(el("button", { type: "button", className: "btn btn-sm btn-outline", text: status.authorizing ? "Restart authorization" : "Connect Last.fm", onclick: () => act(() => send("POST", "authorize")) }));
       }
       const apiKey = el("input", { type: "text", name: "lastfm-api-key", autocomplete: "off", required: true, placeholder: "API key" });
       const secret = el("input", { type: "password", name: "lastfm-secret", autocomplete: "new-password", required: true, placeholder: "Shared secret" });
@@ -147,11 +147,11 @@ export const LastFmSettings = (() => {
         el("p", { className: "sub" }, [el("a", { href: "https://www.last.fm/api/account/create", target: "_blank", rel: "noopener noreferrer", text: "Create a Last.fm API application" }), document.createTextNode(" and enter its key and shared secret.")]),
         el("p", {}, [el("label", {}, [document.createTextNode("API key "), apiKey])]),
         el("p", {}, [el("label", {}, [document.createTextNode("Shared secret "), secret])]),
-        el("button", { type: "submit", className: "ghost-btn", text: "Save API credentials" }),
+        el("button", { type: "submit", className: "btn btn-sm btn-outline", text: "Save API credentials" }),
       ]);
       content.appendChild(el("details", { open: !status.configured }, [el("summary", { text: "API credentials" }), form]));
       content.appendChild(el("p", { className: "sub", text: "New plays are scrobbled after connecting. Tracks without usable Spotify or MusicBrainz metadata stay local." }));
-      content.appendChild(el("button", { type: "button", className: "ghost-btn", text: "Refresh status", onclick: () => act(async () => {}) }));
+      content.appendChild(el("button", { type: "button", className: "btn btn-sm btn-outline", text: "Refresh status", onclick: () => act(async () => {}) }));
       if (status.error) message.textContent = status.error;
     }
     refresh().catch((error) => message.textContent = error.message);
@@ -314,13 +314,13 @@ export const YouTubeAccountSettings = (() => {
       if (browser) {
         buttons.appendChild(el("button", {
           type: "button",
-          className: "ghost-btn",
+          className: "btn btn-sm btn-outline",
           text: `Copy again from ${browser.label}`,
           onclick: () => act(() => send("POST", "/import", { browser: browser.id }), "Copying the login…"),
         }));
       }
       if (status.source) {
-        buttons.appendChild(el("button", { type: "button", className: "ghost-btn", text: "Sign out", onclick: () => act(() => send("DELETE", "")) }));
+        buttons.appendChild(el("button", { type: "button", className: "btn btn-sm btn-outline", text: "Sign out", onclick: () => act(() => send("DELETE", "")) }));
       }
       content.appendChild(buttons);
 
@@ -334,7 +334,7 @@ export const YouTubeAccountSettings = (() => {
           select,
           el("div", {}, [el("button", {
             type: "button",
-            className: "ghost-btn",
+            className: "btn btn-sm btn-outline",
             text: status.signed_in ? "Switch to this browser's login" : "Sign in with this browser's login",
             onclick: () => act(() => send("POST", "/import", { browser: select.value }), "Copying the login… (Chrome-family browsers may ask to unlock the keyring)"),
           })]),
@@ -351,7 +351,7 @@ export const YouTubeAccountSettings = (() => {
       } }, [
         el("p", { className: "sub", text: "From a browser's developer tools (any youtube.com request's Cookie header) or a cookies.txt export. Only youtube.com's cookies are kept." }),
         text,
-        el("button", { type: "submit", className: "ghost-btn", text: "Save cookies" }),
+        el("button", { type: "submit", className: "btn btn-sm btn-outline", text: "Save cookies" }),
       ]);
       content.appendChild(el("details", { open: !browsers.length }, [el("summary", { text: "Paste cookies instead" }), form]));
     }

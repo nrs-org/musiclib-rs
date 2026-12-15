@@ -121,11 +121,12 @@ export const NowPlaying = (() => {
   }
 
   function seg(options, current, onPick) {
-    const wrap = el("div", { className: "mix-seg" });
+    const wrap = el("div", { className: "join mix-seg" });
     for (const [value, label] of options) {
       wrap.appendChild(
         el("button", {
           type: "button",
+          className: "btn btn-sm join-item",
           text: label,
           "aria-pressed": value === current,
           onclick: () => onPick(value),
@@ -139,7 +140,7 @@ export const NowPlaying = (() => {
   /// the status shown next to it.
   function actionButton(text, run) {
     const statusEl = status("");
-    const btn = el("button", { className: "ghost-btn", type: "button", text });
+    const btn = el("button", { className: "btn btn-sm btn-outline", type: "button", text });
     const go = async () => {
       if (btn.getAttribute("aria-busy") === "true") return;
       btn.setAttribute("aria-busy", "true");
@@ -210,6 +211,7 @@ export const NowPlaying = (() => {
         el("button", {
           type: "button",
           role: "tab",
+          className: "btn btn-sm join-item",
           text: label,
           hidden: NRS_TABS.has(id) && !nrsOn(),
           "aria-pressed": id === shown,
@@ -608,7 +610,7 @@ export const NowPlaying = (() => {
       // Expand/collapse full ladder + 0.05 snap toggle.
       const toggleAll = el("button", {
         type: "button",
-        className: "np-ladder-btn",
+        className: "btn btn-xs btn-outline np-ladder-btn",
         text: ladderOpen ? "Hide anchors ▴" : `All ${musicAnchors.length} anchors ▾`,
         "aria-pressed": ladderOpen,
         onclick: () => {
@@ -618,7 +620,7 @@ export const NowPlaying = (() => {
       });
       const snapBtn = el("button", {
         type: "button",
-        className: "np-ladder-btn",
+        className: "btn btn-xs btn-outline np-ladder-btn",
         text: "Snap 0.05",
         "aria-pressed": musicSnap,
         title: musicSnap
@@ -707,7 +709,7 @@ export const NowPlaying = (() => {
         head.append(
           el("button", {
             type: "button",
-            className: "np-ladder-btn",
+            className: "btn btn-xs btn-outline np-ladder-btn",
             text: "Nearby",
             "aria-pressed": mode === "nearby",
             onclick: () => {
@@ -717,7 +719,7 @@ export const NowPlaying = (() => {
           }),
           el("button", {
             type: "button",
-            className: "np-ladder-btn",
+            className: "btn btn-xs btn-outline np-ladder-btn",
             text: `Related (${related.length})`,
             "aria-pressed": mode === "related",
             onclick: () => {
@@ -857,7 +859,7 @@ export const NowPlaying = (() => {
     const visualBox = el("div");
     const drawVisual = () => {
       if (d.visualCleared) {
-        const undo = el("button", { className: "ghost-btn", type: "button", text: "Undo" });
+        const undo = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Undo" });
         undo.onclick = () => {
           d.visualCleared = false;
           drawVisual().focus();
@@ -871,7 +873,7 @@ export const NowPlaying = (() => {
         return undo;
       }
       if (!video && !d.visualSet && !d.visualOpen) {
-        const add = el("button", { className: "ghost-btn", type: "button", text: "+ Grade a visual" });
+        const add = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "+ Grade a visual" });
         add.onclick = () => {
           d.visualOpen = true;
           drawVisual();
@@ -925,7 +927,7 @@ export const NowPlaying = (() => {
       visualBox.replaceChildren(kinds, visualSlider("Base", "visualBase"), visualSlider("Unique", "visualUnique"), scoreOut);
       if (removableVisualId || !d.visualSet) {
         const clear = el("button", {
-          className: "ghost-btn",
+          className: "btn btn-sm btn-outline",
           type: "button",
           text: removableVisualId ? "Remove visual grade" : "× No visual",
         });
@@ -1105,7 +1107,7 @@ export const NowPlaying = (() => {
     if (nrs && !nrs.available && !nrs.absent) {
       nodes.push(status(`NRS isn't reachable${nrs.nrs_url ? ` at ${nrs.nrs_url}` : ""}, so only library fixes are shown.`));
     }
-    const open = el("button", { className: "ghost-btn", type: "button", text: "Open in library", onclick: () => viewEntry(entryId) });
+    const open = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Open in library", onclick: () => viewEntry(entryId) });
     const editions = entry.editions || [];
     if (editions.length <= 1) {
       nodes.push(status("No other editions of this track."), el("div", { className: "np-actions" }, [open]));

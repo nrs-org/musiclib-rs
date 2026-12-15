@@ -63,7 +63,7 @@ export function filterChips(filters, onPick, initial) {
     const btn = el(
       "button",
       {
-        className: "disco-filter",
+        className: "btn btn-sm btn-outline disco-filter",
         type: "button",
         "aria-pressed": "false",
         onclick: () => pick(f.key, btn),
@@ -90,7 +90,7 @@ export function fillPagedList(list, page, render, noun, url) {
   if (list.nextElementSibling?.classList.contains("list-more")) list.nextElementSibling.remove();
   if (page.items.length >= page.total) return;
   const more = el("button", {
-    className: "ghost-btn list-more",
+    className: "btn btn-sm btn-outline list-more",
     type: "button",
     text: `Show all ${plural(page.total, noun)}`,
     onclick: async () => {
@@ -115,7 +115,7 @@ export function fillPreviewList(list, rows, preview, noun) {
   if (rows.length <= preview) return;
   rows.slice(preview).forEach((r) => (r.hidden = true));
   const more = el("button", {
-    className: "ghost-btn list-more",
+    className: "btn btn-sm btn-outline list-more",
     type: "button",
     text: `Show all ${plural(rows.length, noun)}`,
     onclick: () => {
@@ -258,7 +258,7 @@ export function fillArtistPage(host, metaEl, disco, entryId) {
     const shuffle = el(
       "button",
       {
-        className: "play-cta",
+        className: "btn btn-primary play-cta",
         type: "button",
         onclick: async () => {
           shuffle.disabled = true;
@@ -317,7 +317,7 @@ export function fillArtistPage(host, metaEl, disco, entryId) {
     const filters = featured ? track_filters : track_filters.filter((f) => f.key === "all");
     const list = el("ul", { className: "manifest" });
     const search = el("input", {
-      className: "track-filter",
+      className: "btn btn-sm btn-outline track-filter",
       type: "search",
       placeholder: "Filter tracks",
       "aria-label": "Filter tracks",

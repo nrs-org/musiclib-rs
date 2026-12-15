@@ -1,5 +1,28 @@
 // @ts-check
 
+// Form controls get their daisyUI component classes here, so call sites only
+// say what the control is. `data-bare` opts out (controls inside a wrapper
+// that already draws the field, like `.input` labels).
+const CONTROL_CLASS = {
+  select: "select select-sm",
+  textarea: "textarea textarea-sm w-full",
+  checkbox: "checkbox checkbox-sm",
+  radio: "radio radio-sm",
+  range: "range range-xs range-primary",
+  text: "input input-sm",
+  search: "input input-sm",
+  url: "input input-sm",
+  password: "input input-sm",
+  number: "input input-sm",
+};
+function daisify(node) {
+  if (node.hasAttribute("data-bare")) return;
+  const tag = node.tagName.toLowerCase();
+  const kind = tag === "input" ? node.type : tag;
+  const cls = CONTROL_CLASS[kind];
+  if (cls) node.className = `${cls} ${node.className}`.trim();
+}
+
 export function el(tag, attrs, children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -20,5 +43,6 @@ export function el(tag, attrs, children) {
   for (const c of children || []) {
     if (c) node.appendChild(c);
   }
+  daisify(node);
   return node;
 }

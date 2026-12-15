@@ -478,7 +478,7 @@ export const Recommend = (() => {
       name,
       el("button", {
         type: "button",
-        className: "ghost-btn",
+        className: "btn btn-sm btn-outline",
         text: "Duplicate",
         onclick: () => {
           const id = newId();
@@ -492,7 +492,7 @@ export const Recommend = (() => {
       }),
       el("button", {
         type: "button",
-        className: "ghost-btn",
+        className: "btn btn-sm btn-outline",
         text: "Delete",
         disabled: used || d.profiles.length < 2,
         title: used ? "Auto-recommend or Shuffle all uses it: pick another profile there first." : "",
@@ -729,11 +729,11 @@ export const Recommend = (() => {
           el("span", { text: name }),
           inputs[i],
           el("span", { text: "%" }),
-          el("button", { type: "button", className: "chip-x", text: "×", "aria-label": `Remove ${name}`, onclick: () => onRemove(i) }),
+          el("button", { type: "button", className: "btn btn-xs btn-circle btn-ghost chip-x", text: "×", "aria-label": `Remove ${name}`, onclick: () => onRemove(i) }),
         ]);
       }),
       names.length > 1
-        ? el("button", { type: "button", className: "split-even", text: "split evenly", onclick: () => commit(names.map(() => 1)) })
+        ? el("button", { type: "button", className: "btn btn-xs btn-outline split-even", text: "split evenly", onclick: () => commit(names.map(() => 1)) })
         : null,
     ]);
 

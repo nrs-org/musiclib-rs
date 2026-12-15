@@ -7,8 +7,7 @@
   logs: false;
 }
 
-/* Dark: the room after the doors close. Light: a printed record sleeve. */
-@plugin "daisyui/theme" {
+/* Dark: the room after the doors close. Light: a printed record sleeve. */@plugin "daisyui/theme" {
   name: "nrs-night";
   default: false;
   prefersdark: true;
@@ -107,8 +106,7 @@
   --color-down: var(--delta-down);
 }
 
-/* One hue per entry kind, tuned per theme for contrast against its paper. */
-:root[data-theme="nrs-night"] {
+/* One hue per entry kind, tuned per theme for contrast against its paper. */:root[data-theme="nrs-night"] {
   --type-artist: #ff8fc0;
   --type-release-group: #7fb2ff;
   --type-release: #5fe3c4;
@@ -153,9 +151,7 @@
   h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -.02em; }
   body { min-height: 100dvh; }
   .num { font-variant-numeric: tabular-nums; }
-  :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
-}
+  :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }}
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
-}
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }}

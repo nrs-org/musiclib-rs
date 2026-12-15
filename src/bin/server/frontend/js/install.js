@@ -34,7 +34,7 @@ export function installSection() {
       body.append(
         el("p", { className: "sub", text: "Install musiclib on this device for a full-screen player with its own icon." }),
         el("button", {
-          type: "button", className: "btn-primary", text: "Install musiclib",
+          type: "button", className: "btn btn-primary", text: "Install musiclib",
           onclick: async () => { const p = deferred; deferred = null; notify(); await p.prompt(); },
         })
       );

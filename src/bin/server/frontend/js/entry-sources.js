@@ -103,7 +103,7 @@ export function entryImportActions(sources) {
   let mode = null;
   const options = el("div", { className: "root-actions", hidden: true }, sources.map((source) =>
     el("button", {
-      className: "root-btn",
+      className: "btn btn-sm btn-outline",
       type: "button",
       text: `${SOURCE_LABEL[source.source] || source.source} · ${urlPath(source.identifier)}`,
       onclick: () => {
@@ -115,7 +115,7 @@ export function entryImportActions(sources) {
     ["reimport", "Reimport"],
     ["root", "Add as root"],
   ].map(([action, text]) => el("button", {
-    className: "root-btn",
+    className: "btn btn-sm btn-outline",
     type: "button",
     text,
     "aria-expanded": sources.length > 1 ? false : null,

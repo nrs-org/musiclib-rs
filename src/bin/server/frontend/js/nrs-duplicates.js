@@ -14,8 +14,8 @@ export function nrsDuplicatesPanel(dupes, onMerged) {
   const name = `nrs-keep-${++S.dupePanels}`;
   const summary = el("div");
   const statusEl = el("p", { className: "np-status" });
-  const previewBtn = el("button", { className: "ghost-btn", type: "button", text: "Preview merge" });
-  const mergeBtn = el("button", { className: "ghost-btn", type: "button", text: "Merge", hidden: true });
+  const previewBtn = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Preview merge" });
+  const mergeBtn = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Merge", hidden: true });
   const picks = dupes.map((e) =>
     el("label", { className: "np-dupe" }, [
       el("input", {

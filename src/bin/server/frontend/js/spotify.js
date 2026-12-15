@@ -421,7 +421,7 @@ export const Spotify = (() => {
     const input = el("input", { type: "text", placeholder: "Client ID", value: existing });
     const buttons = [
       el("button", {
-        className: "ghost-btn",
+        className: "btn btn-sm btn-outline",
         type: "button",
         text: "Save",
         onclick: async () => {
@@ -442,7 +442,7 @@ export const Spotify = (() => {
     if (cancelable) {
       buttons.push(
         el("button", {
-          className: "ghost-btn",
+          className: "btn btn-sm btn-outline",
           type: "button",
           text: "Cancel",
           onclick: () => {
@@ -457,7 +457,7 @@ export const Spotify = (() => {
       el("div", { className: "redirect-box" }, [
         el("code", { text: REDIRECT_URI }),
         el("button", {
-          className: "ghost-btn",
+          className: "btn btn-sm btn-outline",
           type: "button",
           text: "Copy",
           onclick: () => navigator.clipboard?.writeText(REDIRECT_URI),
@@ -483,7 +483,7 @@ export const Spotify = (() => {
     if (isConnected()) {
       panelEl.appendChild(
         el("button", {
-          className: "ghost-btn",
+          className: "btn btn-sm btn-outline",
           type: "button",
           onclick: disconnect,
           text: "Disconnect",
@@ -493,9 +493,9 @@ export const Spotify = (() => {
     } else if (getClientId() && !editingClientId) {
       panelEl.appendChild(
         el("div", { className: "rail-foot-row" }, [
-          el("button", { className: "ghost-btn", type: "button", onclick: startConnect, text: "Connect" }),
+          el("button", { className: "btn btn-sm btn-outline", type: "button", onclick: startConnect, text: "Connect" }),
           el("button", {
-            className: "ghost-btn",
+            className: "btn btn-sm btn-outline",
             type: "button",
             text: "Edit",
             onclick: () => {

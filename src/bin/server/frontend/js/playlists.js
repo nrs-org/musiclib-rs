@@ -137,7 +137,7 @@ export const Playlists = (() => {
     const status = el("p", { className: "playlist-picker-note", role: "status" });
     const form = el("form", { className: "playlist-picker-new" }, [
       input,
-      el("button", { type: "submit", className: "ghost-btn", text: "Create" }),
+      el("button", { type: "submit", className: "btn btn-sm btn-outline", text: "Create" }),
     ]);
     const menu = el("div", { className: "playlist-picker", role: "dialog", "aria-label": "Add to playlist" }, [
       el("p", {
@@ -244,7 +244,7 @@ export const Playlists = (() => {
     const status = el("span", { className: "rename-status", role: "status" });
     const form = el("form", { className: "playlist-new" }, [
       input,
-      el("button", { type: "submit", className: "ghost-btn", text: "Create playlist" }),
+      el("button", { type: "submit", className: "btn btn-sm btn-outline", text: "Create playlist" }),
       status,
     ]);
     form.onsubmit = async (e) => {
@@ -404,7 +404,7 @@ export const Playlists = (() => {
 
     const playIcon = el("span", { className: "play-cta-icon" });
     playIcon.innerHTML = svgIcon("play", 13);
-    const playBtn = el("button", { className: "play-cta", type: "button", onclick: () => play(pl) }, [
+    const playBtn = el("button", { className: "btn btn-primary play-cta", type: "button", onclick: () => play(pl) }, [
       playIcon,
       el("span", { text: "Play" }),
     ]);
@@ -412,10 +412,10 @@ export const Playlists = (() => {
     shuffleIcon.innerHTML = svgIcon("shuffle", 12);
     const shuffleBtn = el(
       "button",
-      { className: "ghost-btn queue-cta", type: "button", onclick: () => play(pl, { shuffle: true }) },
+      { className: "btn btn-sm btn-outline queue-cta", type: "button", onclick: () => play(pl, { shuffle: true }) },
       [shuffleIcon, el("span", { text: "Shuffle" })]
     );
-    const deleteBtn = el("button", { className: "ghost-btn playlist-delete", type: "button", text: "Delete" });
+    const deleteBtn = el("button", { className: "btn btn-sm btn-outline playlist-delete", type: "button", text: "Delete" });
     let armed = null;
     deleteBtn.onclick = async () => {
       if (!armed) {

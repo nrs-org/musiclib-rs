@@ -1,5 +1,4 @@
-/* The player's own token names, mapped onto the daisyUI theme. */
-:root {
+/* The player's own token names, mapped onto the daisyUI theme. */:root {
   --paper: var(--color-base-100);
   --paper-deep: var(--color-base-200);
   --paper-deeper: color-mix(in oklab, var(--color-base-200), var(--color-base-300) 60%);
@@ -35,19 +34,13 @@
     background: var(--paper);
   }
 
-  button, input {
-    font: inherit;
-    color: inherit;
-  }
-
   :focus-visible {
     outline: 2px solid var(--brass);
     outline-offset: 2px;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    * { animation: none !important; transition: none !important; }
-  }
+    * { animation: none !important; transition: none !important; }}
 
   .app {
     display: grid;
@@ -55,9 +48,7 @@
     height: 100dvh;
   }
 
-  /* ---------- rail: the drawer ---------- */
-
-  .rail {
+  /* ---------- rail: the drawer ---------- */.rail {
     border-right: 1px solid var(--rail);
     display: flex;
     flex-direction: column;
@@ -95,8 +86,7 @@
     padding: 5px 6px;
   }
 
-  /* Collapsed: the rail shrinks to a strip holding only its toggle. */
-  .app.rail-collapsed { grid-template-columns: 44px 1fr; }
+  /* Collapsed: the rail shrinks to a strip holding only its toggle. */.app.rail-collapsed { grid-template-columns: 44px 1fr; }
   .app.rail-collapsed .rail { overflow: hidden; }
   .app.rail-collapsed .rail-head { padding: 14px 0; border-bottom: none; }
   .app.rail-collapsed .rail-head-row { margin: 0; justify-content: center; }
@@ -113,33 +103,12 @@
     letter-spacing: 0.01em;
   }
 
-  /* ---------- mode switcher: Library / Graph / Player ---------- */
-
-  /* Two rows of three: six labels don't fit the rail's width in one. */
+  /* ---------- mode switcher: Library / Graph / Player ---------- *//* Two rows of three: six labels don't fit the rail's width in one. */
   .mode-switcher {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 6px;
     margin: 0 0 12px;
-  }
-
-  .mode-switcher button {
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    color: var(--ink-soft);
-    padding: 6px 4px;
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  @media (hover: hover) {
-    .mode-switcher button:hover { color: var(--ink); }
-  }
-
-  .mode-switcher button[aria-pressed="true"] {
-    border-color: var(--brass);
-    background: var(--paper);
-    color: var(--brass-ink);
   }
 
   .search-slot {
@@ -200,8 +169,7 @@
   }
 
   @media (hover: hover) {
-    .result:hover { background: var(--paper-deep); }
-  }
+    .result:hover { background: var(--paper-deep); }}
 
   .result[aria-selected="true"] {
     background: var(--paper-deep);
@@ -223,8 +191,7 @@
     overflow-wrap: anywhere;
   }
 
-  /* The edition that matched, when it isn't the row's default one. */
-  .result-edition {
+  /* The edition that matched, when it isn't the row's default one. */.result-edition {
     font-size: 12px;
     color: var(--ink-faint);
     overflow-wrap: anywhere;
@@ -303,59 +270,8 @@
     font-family: var(--mono);
   }
 
-  .ghost-btn {
-    border: 1px solid var(--rail);
-    background: transparent;
-    padding: 6px 10px;
-    font-size: 12px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  @media (hover: hover) {
-    .ghost-btn:hover { border-color: var(--brass); color: var(--brass-ink); }
-  }
-
   .rail-head-actions { display: inline-flex; flex: none; gap: 4px; }
   .rail-head-title .wordmark { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-  /* "Shuffle all"'s profile: a chevron over an invisible native select. */
-  .rail-pick {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    padding: 6px 5px;
-  }
-
-  .rail-pick select {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    opacity: 0;
-    cursor: pointer;
-  }
-
-  .rail-pick:focus-within { border-color: var(--brass); }
-
-  #shuffle-mix {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-family: var(--mono);
-    font-size: 11px;
-  }
-
-  .ghost-btn[disabled] {
-    opacity: 0.4;
-    cursor: default;
-  }
-
-  @media (hover: hover) {
-    .ghost-btn[disabled]:hover {
-    border-color: var(--rail);
-    color: inherit;
-  }
-  }
 
   .redirect-box {
     margin-top: 8px;
@@ -383,9 +299,7 @@
     font-size: 12px;
   }
 
-  /* ---------- ingest: "add a song" panel + its job list ---------- */
-
-  .ingest-jobs {
+  /* ---------- ingest: "add a song" panel + its job list ---------- */.ingest-jobs {
     list-style: none;
     margin: 10px 0 0;
     padding: 0;
@@ -419,8 +333,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .ingest-job-spinner { animation: none; }
-  }
+    .ingest-job-spinner { animation: none; }}
 
   @keyframes ingest-spin {
     to { transform: rotate(360deg); }
@@ -452,8 +365,7 @@
   /* live activity panel: fetched/failed counters, recent fetch-event log,
      per-domain HTTP in-flight/done — the server-side answer to the `import`
      CLI's progress bars, rendered from `JobProgress.detail` (see
-     `ingest_progress::JobProgressSink`). */
-  .ingest-job-activity {
+     `ingest_progress::JobProgressSink`). */.ingest-job-activity {
     margin-top: 4px;
     padding: 6px 8px;
     background: var(--paper-deep);
@@ -559,8 +471,7 @@
   }
 
   @media (hover: hover) {
-    .ingest-job-cancel:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
-  }
+    .ingest-job-cancel:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }}
   .ingest-job-cancel:disabled { opacity: 0.6; cursor: default; }
 
   .ingest-job-download {
@@ -576,8 +487,7 @@
   }
 
   @media (hover: hover) {
-    .ingest-job-download:hover { border-color: var(--brass); color: var(--brass); }
-  }
+    .ingest-job-download:hover { border-color: var(--brass); color: var(--brass); }}
 
   .ingest-job-link {
     display: inline-block;
@@ -593,8 +503,7 @@
   }
 
   @media (hover: hover) {
-    .ingest-job-link:hover { text-decoration: underline; }
-  }
+    .ingest-job-link:hover { text-decoration: underline; }}
 
   .ingest-job-dismiss {
     flex: none;
@@ -608,14 +517,11 @@
   }
 
   @media (hover: hover) {
-    .ingest-job-dismiss:hover { color: var(--ink); }
-  }
+    .ingest-job-dismiss:hover { color: var(--ink); }}
 
   /* ---------- import mode: dedicated full-page "add a song" screen,
      replacing the old rail-foot mini box — same job-row markup/CSS above,
-     just given room to breathe ---------- */
-
-  .import-view {
+     just given room to breathe ---------- */.import-view {
     max-width: 640px;
     margin: 0 auto;
     padding: 44px 28px 40px;
@@ -626,28 +532,6 @@
     flex-wrap: wrap;
     gap: 8px;
     margin: 4px 0 6px;
-  }
-
-  .import-url-input {
-    flex: 1 1 280px;
-    min-width: 0;
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    padding: 10px 12px;
-    font-size: 14px;
-  }
-
-  .import-url-input:focus { outline: none; border-color: var(--brass); }
-
-  .import-select {
-    flex: none;
-    max-width: 100%;
-    border: 1px solid var(--rail);
-    background: var(--paper-deep);
-    color: var(--ink);
-    padding: 0 8px;
-    font-size: 13px;
-    font-family: var(--mono);
   }
 
   .import-jobs .ingest-job {
@@ -710,8 +594,7 @@
     cursor: pointer;
   }
   @media (hover: hover) {
-    .job-row:hover .job-row-label { color: var(--brass); }
-  }
+    .job-row:hover .job-row-label { color: var(--brass); }}
   .job-mark { flex: none; width: 1.2em; font-family: var(--mono); font-size: 13px; }
   .job-mark.done { color: var(--verdigris); }
   .job-mark.error { color: var(--danger); }
@@ -723,28 +606,6 @@
     color: var(--ink-soft);
     overflow-wrap: anywhere;
   }
-
-  /* ---------- update roots: the URLs the library update walks, and the
-     filtering preview (see roots.rs / update.rs) ---------- */
-
-  .root-btn {
-    flex: none;
-    border: 1px solid var(--rail);
-    background: none;
-    color: var(--ink-soft);
-    padding: 4px 10px;
-    font-family: var(--mono);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  @media (hover: hover) {
-    .root-btn:hover:not(:disabled) { border-color: var(--brass); color: var(--brass); }
-  }
-  .root-btn:disabled { opacity: 0.6; cursor: default; }
-  @media (hover: hover) {
-    .root-btn.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
-  }
-  .root-btn.armed { border-color: var(--danger); color: var(--danger); }
 
   .roots-head {
     display: flex;
@@ -781,7 +642,6 @@
   .entry-import { margin-top: 8px; }
   .entry-import .root-actions + .root-actions { margin-top: 6px; }
   .entry-import .root-actions[hidden] { display: none; }
-  .entry-import .root-btn { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 
   .preview {
     margin: 10px 0 4px;
@@ -820,9 +680,7 @@
   .decision.fetch { color: var(--verdigris); }
   .decision.undecided { color: var(--brass); }
 
-  /* ---------- settings mode ---------- */
-
-  .settings-view {
+  /* ---------- settings mode ---------- */.settings-view {
     max-width: 640px;
     margin: 0 auto;
     padding: 44px 28px 40px;
@@ -843,9 +701,6 @@
     color: var(--ink-soft);
     margin: 0 0 16px;
   }
-
-  :is(.lastfm-settings, .discord-settings) .ghost-btn,
-  .youtube-settings .ghost-btn { margin: 0 8px 12px 0; }
   :is(.lastfm-settings, .discord-settings) details,
   .youtube-settings details { margin-bottom: 16px; }
   :is(.lastfm-settings, .discord-settings) summary,
@@ -947,17 +802,14 @@
   }
 
   @media (hover: hover) {
-    .provider-pref-moves button:hover:not([disabled]) { border-color: var(--brass); color: var(--brass-ink); }
-  }
+    .provider-pref-moves button:hover:not([disabled]) { border-color: var(--brass); color: var(--brass-ink); }}
 
   .provider-pref-moves button[disabled] {
     opacity: 0.3;
     cursor: default;
   }
 
-  /* ---------- settings mode: shuffle mix ---------- */
-
-  .settings-view.has-mix { max-width: 720px; }
+  /* ---------- settings mode: shuffle mix ---------- */.settings-view.has-mix { max-width: 720px; }
 
   .mix-head {
     display: flex;
@@ -965,29 +817,6 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
-  }
-
-  .mix-seg {
-    display: inline-flex;
-    border: 1px solid var(--rail);
-  }
-
-  .mix-seg button {
-    border: 0;
-    background: transparent;
-    padding: 4px 10px;
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .mix-seg button + button { border-left: 1px solid var(--rail); }
-  @media (hover: hover) {
-    .mix-seg button:hover { color: var(--brass-ink); }
-  }
-
-  .mix-seg button[aria-pressed="true"] {
-    background: var(--paper-deeper);
-    color: var(--brass-ink);
   }
 
   .mix-pool {
@@ -999,8 +828,6 @@
     flex-wrap: wrap;
     margin: 0 0 14px;
   }
-
-  .mix-pool .ghost-btn { padding: 2px 8px; }
   .mix-pool.is-error { color: var(--danger); }
 
   .mix-pool details { flex-basis: 100%; }
@@ -1122,8 +949,7 @@
 
   .mix-row.is-off > label { color: var(--ink-faint); }
 
-  /* Recommendation profiles (`Recommend`). */
-  .profile-uses {
+  /* Recommendation profiles (`Recommend`). */.profile-uses {
     display: flex;
     flex-wrap: wrap;
     gap: 10px 22px;
@@ -1175,8 +1001,7 @@
   }
 
   @media (hover: hover) {
-    .profile-list button:hover { background: var(--paper-deeper); }
-  }
+    .profile-list button:hover { background: var(--paper-deeper); }}
   .profile-list button[aria-pressed="true"] {
     background: var(--paper-deeper);
     box-shadow: inset 3px 0 0 var(--brass);
@@ -1216,8 +1041,6 @@
     font-size: 17px;
   }
 
-  .profile-head .ghost-btn:disabled { opacity: 0.45; cursor: default; }
-
   .mix-editor .mix-head h3 {
     font-family: var(--serif);
     font-size: 16px;
@@ -1237,8 +1060,7 @@
   }
 
   @media (hover: hover) {
-    .split-chip .chip-x:hover { color: var(--danger); }
-  }
+    .split-chip .chip-x:hover { color: var(--danger); }}
 
 
   .split-bar {
@@ -1292,8 +1114,7 @@
 
   .split-handle:focus-visible::after { background: var(--brass-ink); }
   @media (hover: hover) {
-    .split-handle:hover::after { background: var(--brass-ink); }
-  }
+    .split-handle:hover::after { background: var(--brass-ink); }}
   .split-handle:focus-visible { outline: none; }
 
   .split-chips {
@@ -1315,19 +1136,6 @@
   }
 
   .split-swatch { width: 9px; height: 9px; border-radius: 2px; }
-
-  .split-even {
-    border: 0;
-    padding: 0;
-    background: none;
-    font: inherit;
-    color: var(--brass-ink);
-    cursor: pointer;
-  }
-
-  @media (hover: hover) {
-    .split-even:hover { text-decoration: underline; }
-  }
 
   .mix-chart svg {
     display: block;
@@ -1447,12 +1255,9 @@
     .mix-row > .mix-label { grid-column: 1 / -1; }
     .mix-hint { grid-column: 1 / -1; }
     .mix-list .why { display: none; }
-    .mix-list li { grid-template-columns: 1.8em minmax(0, 1fr) 46px; }
-  }
+    .mix-list li { grid-template-columns: 1.8em minmax(0, 1fr) 46px; }}
 
-  /* ---------- main: browsing / entry detail ---------- */
-
-  main {
+  /* ---------- main: browsing / entry detail ---------- */main {
     overflow-y: auto;
     min-width: 0;
   }
@@ -1528,8 +1333,7 @@
     margin: 0 0 20px;
   }
 
-  /* ---------- renaming (`nameEditor`) ---------- */
-  .rename {
+  /* ---------- renaming (`nameEditor`) ---------- */.rename {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
@@ -1537,29 +1341,6 @@
   }
 
   .card-rename { margin: -4px 0 14px; }
-
-  .rename-toggle {
-    background: none;
-    border: none;
-    padding: 0;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-    cursor: pointer;
-  }
-
-  .rename-toggle:focus-visible {
-    color: var(--ink);
-    text-decoration: underline;
-  }
-  @media (hover: hover) {
-    .rename-toggle:hover {
-    color: var(--ink);
-    text-decoration: underline;
-  }
-  }
-
-  .rename-toggle[hidden] { display: none; }
 
   .rename-mark {
     font-family: var(--mono);
@@ -1576,18 +1357,6 @@
     background: var(--paper-deep);
     padding: 10px;
   }
-
-  .rename-input {
-    border: 1px solid var(--rail);
-    background: var(--paper);
-    color: var(--ink);
-    padding: 6px 8px;
-    font: inherit;
-    font-size: 14px;
-    min-width: 0;
-  }
-
-  .rename-input:focus { outline: none; border-color: var(--brass); }
 
   .rename-aliases {
     display: flex;
@@ -1609,8 +1378,7 @@
   }
 
   @media (hover: hover) {
-    .rename-alias:hover { border-color: var(--ink-soft); color: var(--ink); }
-  }
+    .rename-alias:hover { border-color: var(--ink-soft); color: var(--ink); }}
 
   .rename-alias[aria-pressed="true"] { border-color: var(--brass); color: var(--brass-ink); }
 
@@ -1627,14 +1395,12 @@
     color: var(--ink-soft);
   }
 
-  /* ---------- an entry's credited artists ---------- */
-  .credits { margin-bottom: 20px; }
+  /* ---------- an entry's credited artists ---------- */.credits { margin-bottom: 20px; }
 
   .credits[hidden] { display: none; }
 
   /* The heading over each section of an entry's page (credits, editions,
-     sources). */
-  .section-label {
+     sources). */.section-label {
     font-family: var(--mono);
     font-size: 11px;
     font-weight: 500;
@@ -1673,8 +1439,7 @@
 
   .credit-name:focus-visible { text-decoration: underline; }
   @media (hover: hover) {
-    .credit-name:hover { text-decoration: underline; }
-  }
+    .credit-name:hover { text-decoration: underline; }}
 
   .credit-artist {
     font-family: var(--mono);
@@ -1682,8 +1447,7 @@
     color: var(--ink-faint);
   }
 
-  /* ---------- role credits (composer, lyricist, vocals, etc.) ---------- */
-  .role-credits { margin-bottom: 24px; }
+  /* ---------- role credits (composer, lyricist, vocals, etc.) ---------- */.role-credits { margin-bottom: 24px; }
 
   .role-credits[hidden] { display: none; }
 
@@ -1730,8 +1494,7 @@
       grid-template-columns: 1fr;
       gap: 2px;
     }
-    .role-credit-people { margin-bottom: 6px; }
-  }
+    .role-credit-people { margin-bottom: 6px; }}
 
   .stamps {
     display: flex;
@@ -1754,8 +1517,7 @@
   }
 
   @media (hover: hover) {
-    a.stamp:hover { border-color: var(--ink-soft); color: var(--ink); }
-  }
+    a.stamp:hover { border-color: var(--ink-soft); color: var(--ink); }}
 
   .stamp .dot {
     width: 7px;
@@ -1777,8 +1539,7 @@
     margin-bottom: 28px;
   }
 
-  /* ---------- an entry's editions (`fillEditionList`) ---------- */
-  .edition-list { margin-bottom: 28px; }
+  /* ---------- an entry's editions (`fillEditionList`) ---------- */.edition-list { margin-bottom: 28px; }
 
   .edition-list[hidden] { display: none; }
 
@@ -1821,8 +1582,7 @@
   }
 
   @media (hover: hover) {
-    .edition-row:hover { background: var(--paper-deep); }
-  }
+    .edition-row:hover { background: var(--paper-deep); }}
 
   .edition-row[aria-current="true"] {
     border-left-color: var(--verdigris);
@@ -1882,11 +1642,9 @@
 
   .edition-more:focus-visible { color: var(--ink); text-decoration: underline; }
   @media (hover: hover) {
-    .edition-more:hover { color: var(--ink); text-decoration: underline; }
-  }
+    .edition-more:hover { color: var(--ink); text-decoration: underline; }}
 
-  /* ---------- an entry's sources (`fillSources`) ---------- */
-  .sources { margin-bottom: 20px; }
+  /* ---------- an entry's sources (`fillSources`) ---------- */.sources { margin-bottom: 20px; }
 
   .sources[hidden] { display: none; }
 
@@ -1913,11 +1671,9 @@
 
   .stamp.is-via { border-style: dashed; }
 
-  /* The provider reported this source deleted; its data is kept. */
-  .stamp.is-gone { text-decoration: line-through; opacity: 0.6; }
+  /* The provider reported this source deleted; its data is kept. */.stamp.is-gone { text-decoration: line-through; opacity: 0.6; }
 
-  /* A playable source's privacy, beside its stamp (`privacyChip`). */
-  .stamp-group { display: inline-flex; }
+  /* A playable source's privacy, beside its stamp (`privacyChip`). */.stamp-group { display: inline-flex; }
 
   .stamp-group .stamp { border-right: 0; }
 
@@ -1932,8 +1688,7 @@
   }
 
   @media (hover: hover) {
-    .privacy-chip:hover { color: var(--ink); border-color: var(--ink-soft); }
-  }
+    .privacy-chip:hover { color: var(--ink); border-color: var(--ink-soft); }}
 
   .privacy-chip:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 1px; }
 
@@ -1944,8 +1699,7 @@
   .privacy-chip.is-manual { border-color: var(--brass); }
 
   @media (max-width: 520px) {
-    .source-section { flex-direction: column; gap: 4px; }
-  }
+    .source-section { flex-direction: column; gap: 4px; }}
 
   .editions {
     display: flex;
@@ -1967,8 +1721,7 @@
   }
 
   @media (hover: hover) {
-    .edition-btn:hover { border-color: var(--ink-soft); color: var(--ink); }
-  }
+    .edition-btn:hover { border-color: var(--ink-soft); color: var(--ink); }}
 
   .edition-btn[aria-current="true"] {
     border-color: var(--verdigris);
@@ -1979,16 +1732,12 @@
 
   /* The dock's editions the player can't switch to (`playability`): one
      that's only a local file is disabled; one without a platform link yet
-     is dashed, and can still be picked. */
-  .edition-btn[data-playability="unlinked"] { border-style: dashed; }
+     is dashed, and can still be picked. */.edition-btn[data-playability="unlinked"] { border-style: dashed; }
   .edition-btn[data-playability="unavailable"] { opacity: 0.45; cursor: not-allowed; }
   @media (hover: hover) {
-    .edition-btn[data-playability="unavailable"]:hover { border-color: var(--rail); color: var(--ink-soft); }
-  }
+    .edition-btn[data-playability="unavailable"]:hover { border-color: var(--rail); color: var(--ink-soft); }}
 
-  /* ---------- manual soft-merge (dedup calibration) ---------- */
-
-  .merge-section {
+  /* ---------- manual soft-merge (dedup calibration) ---------- */.merge-section {
     margin-bottom: 28px;
   }
 
@@ -2015,9 +1764,7 @@
   }
 
   /* ---------- graph mode: the same editor, given a full screen instead of
-     a 320px box inside the entry-detail card ---------- */
-
-  #view-graph {
+     a 320px box inside the entry-detail card ---------- */#view-graph {
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -2037,8 +1784,7 @@
 
   /* The canvas plus the detail panel floating over its bottom edge — the
      panel's positioning context. Kept apart from the toolbar and pickers
-     above it, so the panel only ever covers the canvas, never a button. */
-  #view-graph .graph-stage {
+     above it, so the panel only ever covers the canvas, never a button. */#view-graph .graph-stage {
     position: relative;
     display: flex;
     flex-direction: column;
@@ -2096,8 +1842,7 @@
   /* Fill hue is the entry's type (track/release/release_group/artist);
      stroke stays reserved for dedup-graph role, so the two encodings never
      fight over the same channel. Nodes with no known type keep the plain
-     paper fill from the base rule above. */
-  .node.type-artist circle {
+     paper fill from the base rule above. */.node.type-artist circle {
     fill: var(--type-artist);
   }
   .node.type-release_group circle {
@@ -2122,8 +1867,7 @@
 
   /* The default edition of a group of several (`default_edition`): a
      brass dot on the node. Scoped under `.nodes` to outrank the node
-     shape rules above, which would otherwise restyle it as a shape. */
-  .nodes .node circle.edition-badge {
+     shape rules above, which would otherwise restyle it as a shape. */.nodes .node circle.edition-badge {
     display: none;
     fill: var(--brass);
     stroke: var(--paper-deep);
@@ -2135,8 +1879,7 @@
   }
 
   /* An edition that scores its original when played (instrumental, TV
-     size, ...; `folds_into`): dashed outline, faded fill. */
-  .node.edition-folded > :first-child {
+     size, ...; `folds_into`): dashed outline, faded fill. */.node.edition-folded > :first-child {
     stroke-dasharray: 3 2;
     fill-opacity: 0.55;
   }
@@ -2144,8 +1887,7 @@
   /* One blob behind each edition group's nodes: the group's hull, drawn
      with a thick round-joined stroke so two nodes make a capsule and
      three or more a rounded polygon. Opacity sits on the element, not
-     fill/stroke separately, so the two don't stack where they overlap. */
-  .edition-hull {
+     fill/stroke separately, so the two don't stack where they overlap. */.edition-hull {
     fill: var(--brass);
     stroke: var(--brass);
     stroke-width: 46px;
@@ -2160,8 +1902,7 @@
      behind it — the text itself is unaffected since fill paints on top.
      Labels live in their own layer stacked above every node shape (see
      labelLayer), not nested in their own node's <g>, so one node's shape
-     can never paint over a different node's label. */
-  .node-label {
+     can never paint over a different node's label. */.node-label {
     font-family: var(--mono);
     font-size: 10px;
     fill: var(--ink);
@@ -2175,8 +1916,7 @@
 
   /* Culled by updateLabelVisibility() when it would overlap a
      higher-priority label — the node shape stays put, only the text goes;
-     hovering still shows the title via the floating .graph-hover-label. */
-  .node-label.label-hidden {
+     hovering still shows the title via the floating .graph-hover-label. */.node-label.label-hidden {
     display: none;
   }
 
@@ -2205,8 +1945,7 @@
   }
 
   /* active: a live identity link (same_identity/variant). hover hints
-     "unlink" (red). */
-  .edge.dedup.active-manual {
+     "unlink" (red). */.edge.dedup.active-manual {
     stroke: var(--verdigris);
   }
   .edge.dedup.active-heuristic {
@@ -2216,54 +1955,45 @@
   /* The visible line is `pointer-events: none` (see `.edge` above) so it can
      never itself match `:hover` — the interactive element is `.edge-hit`,
      a sibling under the same `.edge-item` group, so hover state has to key
-     off that ancestor instead of the line being recolored. */
-  @media (hover: hover) {
+     off that ancestor instead of the line being recolored. */@media (hover: hover) {
     .edge-item:hover .edge.dedup.active-manual,
     .edge-item:hover .edge.dedup.active-heuristic {
     stroke: var(--danger);
-  }
-  }
+  }}
 
   /* blocked: force-unlinked (different_identity) — a hard "no", shown
-     solid red. hover hints "click softens it back", not "click restores". */
-  .edge.dedup.blocked {
+     solid red. hover hints "click softens it back", not "click restores". */.edge.dedup.blocked {
     stroke: var(--danger);
     stroke-width: 2.5px;
   }
   @media (hover: hover) {
     .edge-item:hover .edge.dedup.blocked {
     stroke: var(--brass);
-  }
-  }
+  }}
 
   /* edition: an enabled `EDITION_KINDS` row — two editions of one work.
      Solid brass, with an arrowhead on the derived side when the row
-     records which side is the original. */
-  .edge.dedup.edition {
+     records which side is the original. */.edge.dedup.edition {
     stroke: var(--brass-ink);
   }
   @media (hover: hover) {
     .edge-item:hover .edge.dedup.edition {
     stroke: var(--brass);
-  }
-  }
+  }}
 
   /* related: any other enabled row (medley, same_artist, ...) — a real
-     connection, but neither identity nor edition. */
-  .edge.dedup.related {
+     connection, but neither identity nor edition. */.edge.dedup.related {
     stroke: var(--brass-ink);
     stroke-dasharray: 2 3;
   }
   @media (hover: hover) {
     .edge-item:hover .edge.dedup.related {
     stroke: var(--brass);
-  }
-  }
+  }}
 
   /* removed: a disabled row — an unlinked link, a softened block, a
      rejected suggestion. Only drawn with "Show removed links" on, or
-     after an edit this session, so an undo is still one click away. */
-  .edge.dedup.removed {
+     after an edit this session, so an undo is still one click away. */.edge.dedup.removed {
     stroke-dasharray: 1 4;
     opacity: 0.45;
   }
@@ -2271,13 +2001,11 @@
     .edge-item:hover .edge.dedup.removed {
     stroke: var(--ink-soft);
     opacity: 0.9;
-  }
-  }
+  }}
 
   /* The dangling "creating a link" line — see `pendingLine` — is purely
      decorative (the real hit-testing for picking the second node stays on
-     the node shapes themselves), so it never intercepts pointer events. */
-  .pending-link-line {
+     the node shapes themselves), so it never intercepts pointer events. */.pending-link-line {
     stroke: var(--verdigris);
     stroke-width: 2px;
     stroke-dasharray: 4 3;
@@ -2427,31 +2155,8 @@
     border: 1px solid var(--rail);
     padding: 3px 4px;
   }
-
-  /* ---------- song view and the editor's modes ---------- */
-
-  .graph-seg {
-    display: inline-flex;
-    border: 1px solid var(--rail);
-  }
   .graph-seg[hidden] { display: none; }
-  .graph-seg-btn {
-    font-family: var(--mono);
-    font-size: 11px;
-    padding: 4px 10px;
-    background: transparent;
-    color: var(--ink-soft);
-    border: 0;
-    cursor: pointer;
-  }
-  .graph-seg-btn + .graph-seg-btn { border-left: 1px solid var(--rail); }
-  .graph-seg-btn[aria-pressed="true"] {
-    background: var(--ink);
-    color: var(--paper);
-  }
-  .graph-seg-btn:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }
   .graph-toolbar .graph-removed-toggle[hidden] { display: none; }
-  .graph-toolbar .ghost-btn:disabled { opacity: 0.4; cursor: default; }
   .graph-flash {
     font-family: var(--mono);
     font-size: 11px;
@@ -2477,8 +2182,7 @@
     stroke: var(--brass);
     stroke-width: 3.5px;
   }
-  /* Several uploads of one recording: a second ring, like a stack. */
-  .node.stacked circle:first-child {
+  /* Several uploads of one recording: a second ring, like a stack. */.node.stacked circle:first-child {
     stroke-width: 1.5px;
     filter: drop-shadow(2px 2px 0 var(--ink-faint));
   }
@@ -2497,8 +2201,7 @@
     pointer-events: none;
   }
   @media (hover: hover) {
-    .edge-item:hover .edge.tree { stroke-width: 2.6px; }
-  }
+    .edge-item:hover .edge.tree { stroke-width: 2.6px; }}
   .edge.identity-link {
     stroke: var(--ink-faint);
     stroke-width: 2.5px;
@@ -2542,18 +2245,6 @@
     margin: 0 0 8px;
   }
 
-  .merge-picker-input {
-    display: block;
-    width: 100%;
-    border: 1px solid var(--rail);
-    background: var(--paper);
-    padding: 6px 8px;
-    font-size: 13px;
-    margin-bottom: 8px;
-  }
-
-  .merge-picker-input:focus { outline: none; border-color: var(--brass); }
-
   .merge-picker-results {
     list-style: none;
     margin: 0;
@@ -2575,8 +2266,7 @@
   }
 
   @media (hover: hover) {
-    .merge-picker-option:hover { background: var(--paper-deeper); }
-  }
+    .merge-picker-option:hover { background: var(--paper-deeper); }}
 
   .merge-picker-empty {
     color: var(--ink-faint);
@@ -2590,8 +2280,7 @@
     margin: 8px 0 0;
   }
 
-  /* ---------- splitting an entry's sources apart (`mountUnmerge`) ---------- */
-  .unmerge { margin-bottom: 20px; }
+  /* ---------- splitting an entry's sources apart (`mountUnmerge`) ---------- */.unmerge { margin-bottom: 20px; }
 
   .unmerge-flag {
     font-family: var(--mono);
@@ -2611,8 +2300,7 @@
 
   .unmerge-barrier-name { overflow-wrap: anywhere; }
 
-  /* The identity graph (`identityGraph`): a part's tint is its hull. */
-  .unmerge-graph {
+  /* The identity graph (`identityGraph`): a part's tint is its hull. */.unmerge-graph {
     height: 380px;
     border: 1px solid var(--rail);
     background: var(--paper);
@@ -2636,8 +2324,7 @@
   }
   .unmerge-graph .node-label { stroke: var(--paper); }
   @media (hover: hover) {
-    .unmerge-edge:hover .edge { stroke: var(--ink-soft); stroke-width: 3px; }
-  }
+    .unmerge-edge:hover .edge { stroke: var(--ink-soft); stroke-width: 3px; }}
   .unmerge-edge.cut .edge {
     stroke: var(--danger);
     stroke-dasharray: 3 4;
@@ -2682,37 +2369,11 @@
   .unmerge-actions { display: flex; gap: 8px; }
   .unmerge-parts .unmerge-keep { padding: 1px 6px; font-size: 11px; }
 
-  /* ---------- play call-to-action (on an entry's own page) ---------- */
-
-  .play-cta-row {
+  /* ---------- play call-to-action (on an entry's own page) ---------- */.play-cta-row {
     display: flex;
     align-items: center;
     gap: 12px;
     margin: 4px 0 28px;
-  }
-
-  .play-cta {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    border: none;
-    border-radius: 999px;
-    background: var(--verdigris);
-    color: var(--paper);
-    padding: 10px 22px 10px 18px;
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-
-  @media (hover: hover) {
-    .play-cta:hover { filter: brightness(1.1); }
-  }
-
-  .play-cta.is-playing {
-    background: var(--paper-deep);
-    color: var(--ink);
-    border: 1px solid var(--rail);
   }
 
   .play-cta-icon { font-size: 13px; }
@@ -2724,8 +2385,7 @@
   }
 
   /* No playable source (`buildFindCta`): the play button's place, outlined
-     until something's attached, with the finder opening right under it. */
-  .find-cta { margin: 4px 0 28px; }
+     until something's attached, with the finder opening right under it. */.find-cta { margin: 4px 0 28px; }
   .find-cta .play-cta-row { margin: 0; }
   .find-cta-btn {
     background: transparent;
@@ -2736,13 +2396,6 @@
     margin-top: 12px;
     border: 1px solid var(--rail);
     max-height: 480px;
-  }
-
-  .queue-cta {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    border-radius: 999px;
   }
 
   .manifest-label {
@@ -2760,8 +2413,7 @@
     padding: 0;
   }
 
-  /* A multi-disc tracklist's disc heading. */
-  .manifest-disc {
+  /* A multi-disc tracklist's disc heading. */.manifest-disc {
     font-family: var(--mono);
     font-size: 11px;
     color: var(--ink-soft);
@@ -2807,8 +2459,7 @@
 
   @media (hover: hover) {
     .manifest-play:hover,
-    .manifest-queue:hover { background: var(--paper-deeper); color: var(--ink); }
-  }
+    .manifest-queue:hover { background: var(--paper-deeper); color: var(--ink); }}
 
   .manifest-play[disabled],
   .manifest-queue[disabled] {
@@ -2818,8 +2469,7 @@
 
   @media (hover: hover) {
     .manifest-play[disabled]:hover,
-    .manifest-queue[disabled]:hover { background: transparent; }
-  }
+    .manifest-queue[disabled]:hover { background: transparent; }}
 
   .manifest-title {
     flex: 1;
@@ -2835,8 +2485,7 @@
   }
 
   @media (hover: hover) {
-    .manifest-title:hover { text-decoration: underline; }
-  }
+    .manifest-title:hover { text-decoration: underline; }}
 
   .manifest-row.is-playing .manifest-no,
   .manifest-row.is-playing .manifest-play,
@@ -2844,8 +2493,7 @@
     color: var(--verdigris);
   }
 
-  /* An artist's track rows: date, role and play count after the title. */
-  .manifest-role {
+  /* An artist's track rows: date, role and play count after the title. */.manifest-role {
     flex: none;
     font-family: var(--mono);
     font-size: 10px;
@@ -2867,9 +2515,7 @@
   .manifest-plays { min-width: 7ch; }
   .manifest-row[data-dim] .manifest-title { color: var(--ink-faint); }
 
-  /* ---------- playlists (`Playlists`) ---------- */
-
-  .playlist-new {
+  /* ---------- playlists (`Playlists`) ---------- */.playlist-new {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -2898,8 +2544,7 @@
   }
 
   @media (hover: hover) {
-    .playlist-index-row:hover .playlist-index-name { text-decoration: underline; }
-  }
+    .playlist-index-row:hover .playlist-index-name { text-decoration: underline; }}
 
   .playlist-index-name {
     font-family: var(--serif);
@@ -2920,8 +2565,7 @@
   }
 
   @media (hover: hover) {
-    .playlist-back:hover { color: var(--ink); text-decoration: underline; }
-  }
+    .playlist-back:hover { color: var(--ink); text-decoration: underline; }}
 
   .playlist-delete { margin-left: auto; }
   .playlist-delete.is-armed { border-color: var(--danger); color: var(--danger); }
@@ -2963,13 +2607,11 @@
 
   .playlist-grip:focus-visible { color: var(--ink); }
   @media (hover: hover) {
-    .playlist-grip:hover { color: var(--ink); }
-  }
+    .playlist-grip:hover { color: var(--ink); }}
 
   .playlist-items li.is-dragging { opacity: 0.4; }
 
-  /* The tracklist label with its add-to-playlist button at the far end. */
-  .manifest-label.has-action {
+  /* The tracklist label with its add-to-playlist button at the far end. */.manifest-label.has-action {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -2986,8 +2628,7 @@
 
   .manifest-label-action[aria-expanded="true"] { color: var(--brass-ink); }
   @media (hover: hover) {
-    .manifest-label-action:hover { color: var(--brass-ink); }
-  }
+    .manifest-label-action:hover { color: var(--brass-ink); }}
 
   .manifest-queue[aria-expanded="true"] { background: var(--paper-deeper); color: var(--ink); }
 
@@ -3030,8 +2671,7 @@
 
   .playlist-picker-item:focus-visible { background: var(--paper-deep); }
   @media (hover: hover) {
-    .playlist-picker-item:hover { background: var(--paper-deep); }
-  }
+    .playlist-picker-item:hover { background: var(--paper-deep); }}
 
   .playlist-picker-name { overflow-wrap: anywhere; }
 
@@ -3060,8 +2700,7 @@
 
   .playlist-picker-new .rename-input { flex: 1; min-width: 0; }
 
-  /* ---------- an artist's page (`fillArtistPage`) ---------- */
-  .artist-aliases {
+  /* ---------- an artist's page (`fillArtistPage`) ---------- */.artist-aliases {
     font-size: 13px;
     color: var(--ink-faint);
     margin: -6px 0 6px;
@@ -3084,47 +2723,11 @@
     margin: 10px 0 14px;
   }
 
-  .disco-filter {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 6px;
-    border: 1px solid var(--rail);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--ink-soft);
-    padding: 3px 11px;
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  @media (hover: hover) {
-    .disco-filter:hover { border-color: var(--ink-soft); color: var(--ink); }
-  }
-
-  .disco-filter[aria-pressed="true"] {
-    background: var(--ink);
-    border-color: var(--ink);
-    color: var(--paper);
-  }
-
   .disco-filter-count {
     font-family: var(--mono);
     font-size: 10px;
     opacity: 0.7;
   }
-
-  .track-filter {
-    flex: 1 1 140px;
-    max-width: 220px;
-    margin-left: auto;
-    border: 1px solid var(--rail);
-    background: transparent;
-    padding: 3px 10px;
-    font-size: 12px;
-    border-radius: 999px;
-  }
-
-  .track-filter:focus { outline: none; border-color: var(--brass); }
 
   .release-grid {
     list-style: none;
@@ -3166,11 +2769,9 @@
   }
 
   @media (hover: hover) {
-    .release-open:hover .release-title { text-decoration: underline; }
-  }
+    .release-open:hover .release-title { text-decoration: underline; }}
   @media (hover: hover) {
-    .release-open:hover .release-cover img { filter: brightness(1.06); }
-  }
+    .release-open:hover .release-cover img { filter: brightness(1.06); }}
 
   .release-cover {
     width: 100%;
@@ -3242,8 +2843,7 @@
   }
 
   @media (hover: hover) {
-    .release-also button:hover { color: var(--brass-ink); }
-  }
+    .release-also button:hover { color: var(--brass-ink); }}
 
   .list-more {
     display: block;
@@ -3252,8 +2852,7 @@
 
   .release-grid { row-gap: 18px; }
 
-  /* ---------- pictures (`artBox`) ---------- */
-  .art {
+  /* ---------- pictures (`artBox`) ---------- */.art {
     position: relative;
     flex: none;
     display: flex;
@@ -3320,15 +2919,13 @@
     .manifest-date { display: none; }
     .entry-hero { align-items: center; gap: 16px; }
     .hero-art { width: 92px; height: 92px; }
-    .hero-art .art-initial { font-size: 40px; }
-  }
+    .hero-art .art-initial { font-size: 40px; }}
 
   .manifest-row.is-playing .manifest-title {
     font-weight: 500;
   }
 
-  /* ---------- persistent player: floating dock + bottom bar ---------- */
-  /*
+  /* ---------- persistent player: floating dock + bottom bar ---------- *//*
    * Deliberately kept OUTSIDE `.app` and never touched by an entry-view
    * re-render: browsing the library only ever rewrites `main`'s contents,
    * so whatever's mounted here — the YouTube iframe, the Spotify SDK
@@ -3348,8 +2945,7 @@
 
   /* Capped to the space above the player bar: a long edition list or
      search panel scrolls inside its strip instead of pushing the dock off
-     the top of the screen. Stage mode is exempt — it grows with the page. */
-  #player-dock:not(.stage) {
+     the top of the screen. Stage mode is exempt — it grows with the page. */#player-dock:not(.stage) {
     display: flex;
     flex-direction: column;
     max-height: calc(100dvh - var(--player-bar-h) - 40px);
@@ -3376,8 +2972,7 @@
     aspect-ratio: 16 / 9;
   }
 
-  /* SoundCloud's widget is a short strip, not a video: don't give it 16:9. */
-  .player-dock-surface.video.soundcloud {
+  /* SoundCloud's widget is a short strip, not a video: don't give it 16:9. */.player-dock-surface.video.soundcloud {
     aspect-ratio: auto;
     height: 120px;
   }
@@ -3424,8 +3019,7 @@
   }
 
   /* Positioned against the surface (not this card), so it fills the whole
-     dock area behind the padding. */
-  .player-dock-spotify-backdrop {
+     dock area behind the padding. */.player-dock-spotify-backdrop {
     position: absolute;
     inset: -32px;
     background: center / cover no-repeat;
@@ -3511,8 +3105,7 @@
   }
 
   /* Source finder (`Player.openFinder`): search YouTube Music and Spotify
-     for the playing track, or one of its editions, and attach the pick. */
-  .player-dock-switch .find-btn {
+     for the playing track, or one of its editions, and attach the pick. */.player-dock-switch .find-btn {
     margin-left: auto;
     border-style: dashed;
     background: transparent;
@@ -3551,8 +3144,7 @@
   }
   @media (hover: hover) {
     .find-head button:hover,
-    .find-form button:hover { color: var(--ink); border-color: var(--ink-soft); }
-  }
+    .find-form button:hover { color: var(--ink); border-color: var(--ink-soft); }}
 
   .find-reason { font-size: 12px; color: var(--danger); }
   .find-form { display: flex; gap: 6px; }
@@ -3583,8 +3175,7 @@
     cursor: pointer;
   }
   @media (hover: hover) {
-    .find-row:hover:not(:disabled) { border-color: var(--rail); background: var(--paper); }
-  }
+    .find-row:hover:not(:disabled) { border-color: var(--rail); background: var(--paper); }}
   .find-row:disabled { cursor: default; opacity: 0.5; }
   .find-row[aria-busy="true"] { opacity: 1; border-color: var(--brass); }
   .find-thumb { width: 36px; height: 36px; object-fit: cover; background: var(--paper-deeper); }
@@ -3600,12 +3191,10 @@
     margin-right: 6px;
   }
   .find-len { font-family: var(--mono); font-size: 11px; color: var(--ink-soft); }
-  /* Far from the track's own length: likely another cut. */
-  .find-len[data-off] { color: var(--brass-ink); }
+  /* Far from the track's own length: likely another cut. */.find-len[data-off] { color: var(--brass-ink); }
 
   /* Edition switcher for the playing track — same buttons as the entry
-     page's `.editions`, laid out as a dock strip like the source switcher. */
-  .player-dock-editions {
+     page's `.editions`, laid out as a dock strip like the source switcher. */.player-dock-editions {
     gap: 6px;
     margin: 0;
     padding: 8px;
@@ -3613,8 +3202,7 @@
     background: var(--paper-deep);
   }
 
-  /* Preferred editions and sources on the dock strips (`preferPill`). */
-  .prefer-star {
+  /* Preferred editions and sources on the dock strips (`preferPill`). */.prefer-star {
     color: var(--brass);
     margin-right: 6px;
   }
@@ -3629,10 +3217,6 @@
     font-size: 11px;
     padding: 4px 10px;
     cursor: pointer;
-  }
-
-  @media (hover: hover) {
-    .prefer-toggle:hover { color: var(--ink); border-color: var(--ink-soft); }
   }
 
   .player-dock-switch .prefer-toggle[aria-pressed="true"],
@@ -3682,8 +3266,7 @@
   }
 
   /* Another device is playing: the dock shows what and where instead of an
-     embed (see `Player.renderRemoteCard`). */
-  .player-dock-remote {
+     embed (see `Player.renderRemoteCard`). */.player-dock-remote {
     display: flex;
     gap: 14px;
     align-items: center;
@@ -3709,12 +3292,10 @@
   }
 
   @media (hover: hover) {
-    .player-dock-remote button:hover { border-color: var(--ink-soft); }
-  }
+    .player-dock-remote button:hover { border-color: var(--ink-soft); }}
 
   /* Under a remote's muted video mirror: where the audio is, and a way to
-     take it over (the card carries this when there's no mirror). */
-  .player-dock-remote-strip {
+     take it over (the card carries this when there's no mirror). */.player-dock-remote-strip {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -3746,12 +3327,10 @@
   }
 
   @media (hover: hover) {
-    .player-dock-remote-strip button:hover { border-color: var(--ink-soft); }
-  }
+    .player-dock-remote-strip button:hover { border-color: var(--ink-soft); }}
 
   /* The bar's device button turns brass while another device is playing —
-     the "you're a remote right now" cue. */
-  #player-bar-devices.is-remote { color: var(--brass-ink); }
+     the "you're a remote right now" cue. */#player-bar-devices.is-remote { color: var(--brass-ink); }
 
   .player-devices {
     position: fixed;
@@ -3791,8 +3370,7 @@
   }
 
   @media (hover: hover) {
-    .player-devices button:hover { background: var(--paper-deeper); }
-  }
+    .player-devices button:hover { background: var(--paper-deeper); }}
 
   .player-devices button[aria-checked="true"] { color: var(--brass-ink); font-weight: 500; }
 
@@ -3802,9 +3380,7 @@
     color: var(--ink-soft);
   }
 
-  /* ---------- dock "up next" queue list ---------- */
-
-  .player-dock-queue {
+  /* ---------- dock "up next" queue list ---------- */.player-dock-queue {
     max-height: 240px;
     overflow-y: auto;
     border-top: 1px solid var(--rail);
@@ -3865,11 +3441,9 @@
   }
 
   @media (hover: hover) {
-    .player-dock-queue-jump:hover { text-decoration: underline; }
-  }
+    .player-dock-queue-jump:hover { text-decoration: underline; }}
 
-  /* Where a recommended track came from (`originTag`). */
-  .queue-origin {
+  /* Where a recommended track came from (`originTag`). */.queue-origin {
     flex: none;
     max-width: 9em;
     padding: 1px 5px;
@@ -3886,8 +3460,7 @@
 
   /* Divider between the explicitly-queued layer and Post-queue (the
      background playlist — shuffle-all/tracklist continuation/auto-recommend
-     filler) in the "up next" panel — see `renderDockQueue`. */
-  .player-dock-queue-divider {
+     filler) in the "up next" panel — see `renderDockQueue`. */.player-dock-queue-divider {
     margin: 0;
     padding: 6px 10px 2px;
     font-family: var(--mono);
@@ -3909,8 +3482,7 @@
   }
 
   @media (hover: hover) {
-    .player-dock-queue-remove:hover { color: var(--danger); }
-  }
+    .player-dock-queue-remove:hover { color: var(--danger); }}
 
   .player-dock-queue-row.is-current .player-dock-queue-jump {
     color: var(--brass-ink);
@@ -3922,9 +3494,7 @@
   }
 
   /* ---------- player mode: the same dock, reparented and given the whole
-     screen instead of floating in a corner ---------- */
-
-  #view-player {
+     screen instead of floating in a corner ---------- */#view-player {
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -3947,8 +3517,7 @@
 
   .player-stage-wrap[hidden] { display: none; }
 
-  /* Where the playing recommendation came from (`Recommend`). */
-  .player-origin {
+  /* Where the playing recommendation came from (`Recommend`). */.player-origin {
     margin: 0 0 -10px;
     font-size: 12px;
     color: var(--ink-faint);
@@ -3960,8 +3529,7 @@
 
   /* Still `position: fixed` in stage mode — see `syncStagePosition` in
      `Player` for why the dock is never actually reparented into
-     `#player-stage-mount`, only overlaid on top of it. */
-  #player-dock.stage {
+     `#player-stage-mount`, only overlaid on top of it. */#player-dock.stage {
     box-shadow: none;
   }
 
@@ -3985,8 +3553,7 @@
   @media (max-width: 560px) {
     #player-dock.stage .player-dock-spotify { gap: 16px; padding: 24px 16px; }
     #player-dock.stage .player-dock-spotify-art { width: 96px; height: 96px; }
-    #player-dock.stage .player-dock-spotify-art .art-initial { font-size: 40px; }
-  }
+    #player-dock.stage .player-dock-spotify-art .art-initial { font-size: 40px; }}
 
   #player-dock.stage .player-dock-spotify-title {
     font-size: 22px;
@@ -4002,8 +3569,7 @@
 
   /* The expand/collapse chevron toggles `dockEl.hidden`, which would just
      blank the stage on a dedicated Player-mode page — disabled there in
-     favor of the mode switcher as the only way in/out. */
-  body.player-stage #player-bar-expand {
+     favor of the mode switcher as the only way in/out. */body.player-stage #player-bar-expand {
     visibility: hidden;
     pointer-events: none;
   }
@@ -4099,13 +3665,11 @@
   }
 
   @media (hover: hover) {
-    .player-bar-title:hover { text-decoration: underline; }
-  }
+    .player-bar-title:hover { text-decoration: underline; }}
 
   /* Text too long for its box ellipsizes, or with `.is-scrolling`
      (`Marquee`) pans to its end and back, holding at each end. Hovering
-     holds it still so a link can be clicked. */
-  .marquee .marquee-inner { white-space: nowrap; }
+     holds it still so a link can be clicked. */.marquee .marquee-inner { white-space: nowrap; }
 
   .marquee.is-scrolling { text-overflow: clip; }
 
@@ -4120,8 +3684,7 @@
   @media (hover: hover) {
     .marquee.is-scrolling:hover .marquee-inner {
     animation-play-state: paused;
-  }
-  }
+  }}
 
   @keyframes marquee {
     0%, 20% { transform: translateX(0); }
@@ -4139,8 +3702,7 @@
     text-overflow: ellipsis;
   }
 
-  /* A credited artist on the bar's sub line: opens its entry. */
-  .player-bar-artist {
+  /* A credited artist on the bar's sub line: opens its entry. */.player-bar-artist {
     color: inherit;
     text-decoration: none;
     cursor: pointer;
@@ -4154,8 +3716,7 @@
     .player-bar-artist:hover {
     color: var(--ink);
     text-decoration: underline;
-  }
-  }
+  }}
 
   .player-bar-center {
     display: flex;
@@ -4187,16 +3748,14 @@
   }
 
   @media (hover: hover) {
-    .bar-btn:hover:not(:disabled) { color: var(--ink); }
-  }
+    .bar-btn:hover:not(:disabled) { color: var(--ink); }}
 
   .bar-btn:disabled { opacity: 0.35; cursor: default; }
 
   .bar-btn[aria-pressed="true"] { color: var(--brass-ink); }
 
   /* The score button's dot (`NowPlaying.renderBadge`): filled when the
-     playing track is unranked in NRS, a ring when it fails NRS checks. */
-  #player-bar-np { position: relative; }
+     playing track is unranked in NRS, a ring when it fails NRS checks. */#player-bar-np { position: relative; }
 
   .bar-btn-badge {
     position: absolute;
@@ -4224,20 +3783,6 @@
     font-size: 12px;
   }
 
-  .bar-btn-accent {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: var(--ink);
-    color: var(--paper);
-    font-size: 13px;
-  }
-
-  @media (hover: hover) {
-    .bar-btn-accent:hover:not(:disabled) { color: var(--paper); filter: brightness(1.2); }
-  }
-  .bar-btn-accent:disabled { background: var(--rail); color: var(--paper); }
-
   .player-bar-progress {
     display: flex;
     align-items: center;
@@ -4258,8 +3803,7 @@
 
   /* The bar's sliders: a native range restyled so its whole box — much
      taller than the thin track drawn in it — takes the drag. The filled
-     part is painted from `--fill`, which `paintRange` keeps current. */
-  .bar-range {
+     part is painted from `--fill`, which `paintRange` keeps current. */.bar-range {
     -webkit-appearance: none;
     appearance: none;
     height: 20px;
@@ -4274,8 +3818,7 @@
   .bar-range:active:not(:disabled),
 .bar-range:focus-visible { --range-fill: var(--verdigris); }
   @media (hover: hover) {
-    .bar-range:hover:not(:disabled) { --range-fill: var(--verdigris); }
-  }
+    .bar-range:hover:not(:disabled) { --range-fill: var(--verdigris); }}
 
   .bar-range:focus-visible { outline: none; }
 
@@ -4317,14 +3860,12 @@
   .bar-range:active:not(:disabled)::-webkit-slider-thumb,
 .bar-range:focus-visible::-webkit-slider-thumb { opacity: 1; }
   @media (hover: hover) {
-    .bar-range:hover:not(:disabled)::-webkit-slider-thumb { opacity: 1; }
-  }
+    .bar-range:hover:not(:disabled)::-webkit-slider-thumb { opacity: 1; }}
 
   .bar-range:active:not(:disabled)::-moz-range-thumb,
 .bar-range:focus-visible::-moz-range-thumb { opacity: 1; }
   @media (hover: hover) {
-    .bar-range:hover:not(:disabled)::-moz-range-thumb { opacity: 1; }
-  }
+    .bar-range:hover:not(:disabled)::-moz-range-thumb { opacity: 1; }}
 
   .bar-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--brass); }
   .bar-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--brass); }
@@ -4365,15 +3906,13 @@
 
   .player-bar-volume-mute { cursor: pointer; }
   @media (hover: hover) {
-    .player-bar-volume-mute:hover:not(:disabled) { color: var(--ink); }
-  }
+    .player-bar-volume-mute:hover:not(:disabled) { color: var(--ink); }}
   .player-bar-volume-mute:disabled { opacity: 0.35; cursor: default; }
   .player-bar-volume-mute[aria-pressed="true"] { color: var(--brass-ink); }
 
   .player-bar-volume-slider { width: 96px; }
 
-  /* ---------- now-playing drawer: score, NRS relations, library fixes ---------- */
-  /*
+  /* ---------- now-playing drawer: score, NRS relations, library fixes ---------- *//*
    * Floats over the left of the page above the bar (the video dock owns the
    * right). Like the dock it lives outside `.app`, so browsing never
    * re-renders it.
@@ -4509,8 +4048,6 @@
     margin-top: 10px;
   }
 
-  .np-actions .ghost-btn[aria-busy="true"] { opacity: 0.6; cursor: progress; }
-
   .np-status {
     font-size: 12px;
     color: var(--ink-faint);
@@ -4550,8 +4087,7 @@
   .np-list li.is-done .t { color: var(--ink-faint); }
 
   /* An MV thumbnail: YouTube's `hqdefault` is 4:3 with the 16:9 frame
-     letterboxed inside, so cropping to 16:9 shows exactly the video. */
-  .np-media {
+     letterboxed inside, so cropping to 16:9 shows exactly the video. */.np-media {
     display: block;
     width: 100%;
     aspect-ratio: 16 / 9;
@@ -4562,8 +4098,7 @@
 
   .np-media[hidden] { display: none; }
 
-  /* Visual kind chips: the song kinds, then the rest behind "More". */
-  .np-kinds {
+  /* Visual kind chips: the song kinds, then the rest behind "More". */.np-kinds {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
@@ -4583,8 +4118,7 @@
   }
 
   @media (hover: hover) {
-    .np-kinds button:hover { color: var(--brass-ink); }
-  }
+    .np-kinds button:hover { color: var(--brass-ink); }}
 
   .np-kinds button small {
     font-family: var(--mono);
@@ -4605,8 +4139,7 @@
 
   .np-visual-score { margin: 4px 0 0; }
 
-  /* Music score-anchor ladder and self-anchor badge. */
-  .np-anchor-badge {
+  /* Music score-anchor ladder and self-anchor badge. */.np-anchor-badge {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -4623,11 +4156,6 @@
   .np-anchor-badge.is-drift {
     border-left-color: var(--danger);
     color: var(--danger);
-  }
-
-  .np-anchor-badge .ghost-btn {
-    padding: 2px 7px;
-    font-size: 11px;
   }
 
   .np-ticks-row {
@@ -4671,8 +4199,7 @@
     width: 2px;
     height: 12px;
     background: var(--brass-ink);
-  }
-  }
+  }}
 
   .np-tick.is-bracket::before {
     width: 2px;
@@ -4725,8 +4252,7 @@
     .np-ladder-row:hover {
     background: var(--paper-deep);
     color: var(--ink);
-  }
-  }
+  }}
 
   .np-ladder-row .mark,
   .np-ladder-row .val {
@@ -4770,26 +4296,6 @@
     margin-top: 6px;
   }
 
-  .np-ladder-btn {
-    border: 1px solid var(--rail);
-    background: transparent;
-    color: var(--ink-soft);
-    padding: 2px 7px;
-    font-family: var(--mono);
-    font-size: 11px;
-    cursor: pointer;
-  }
-
-  @media (hover: hover) {
-    .np-ladder-btn:hover { color: var(--brass-ink); }
-  }
-
-  .np-ladder-btn[aria-pressed="true"] {
-    border-color: var(--verdigris);
-    color: var(--verdigris);
-    background: var(--paper-deep);
-  }
-
   .np-ladder-ver {
     margin-left: auto;
     font-family: var(--mono);
@@ -4814,8 +4320,7 @@
     color: var(--brass-ink);
   }
 
-  /* Context-aware graded neighbors under the Music ladder. */
-  .np-nb {
+  /* Context-aware graded neighbors under the Music ladder. */.np-nb {
     margin-top: 8px;
     padding-top: 8px;
     border-top: 1px dashed var(--rail);
@@ -4857,8 +4362,7 @@
     .np-nb-row:hover {
     background: var(--paper-deep);
     color: var(--ink);
-  }
-  }
+  }}
 
   .np-nb-row .mark,
   .np-nb-row .val {
@@ -4907,8 +4411,7 @@
   }
 
   /* Album art is graded as it is: full width at its own aspect ratio,
-     uncropped; unusually tall art is capped and centered instead. */
-  .np-media.np-art {
+     uncropped; unusually tall art is capped and centered instead. */.np-media.np-art {
     height: auto;
     max-height: 420px;
     aspect-ratio: auto;
@@ -4934,8 +4437,7 @@
   }
 
   @media (hover: hover) {
-    .np-link:hover { text-decoration: underline; }
-  }
+    .np-link:hover { text-decoration: underline; }}
 
   .np-album-head {
     display: flex;
@@ -4953,12 +4455,10 @@
   }
 
   @media (max-width: 760px) {
-    .np-drawer { left: 10px; right: 10px; width: auto; }
-  }
+    .np-drawer { left: 10px; right: 10px; width: auto; }}
 
   @media (max-width: 900px) {
-    .player-bar-volume { display: none; }
-  }
+    .player-bar-volume { display: none; }}
 
   @media (max-width: 760px) {
     .app {
@@ -4976,5 +4476,4 @@
     .player-bar-right { gap: 0; }
     .player-bar-transport { gap: 0; }
     .player-bar-time { display: none; }
-    #player-dock { right: 10px; left: 10px; width: auto; }
-  }
+    #player-dock { right: 10px; left: 10px; width: auto; }}

@@ -41,7 +41,7 @@ export function entryLink(entryId, text, className) {
 export function nameEditor({ label, value, aliases, renamed, resetLabel, className, onSave }) {
   let state = { value, aliases, renamed };
   const root = el("div", { className: `rename ${className || ""}` });
-  const toggle = el("button", { className: "rename-toggle", type: "button", text: label });
+  const toggle = el("button", { className: "btn btn-xs btn-ghost rename-toggle", type: "button", text: label });
   const mark = el("span", { className: "rename-mark", text: "renamed" });
   root.append(toggle, mark);
   let form = null;
@@ -105,12 +105,12 @@ export function nameEditor({ label, value, aliases, renamed, resetLabel, classNa
         for (const b of buttons) b.disabled = false;
       }
     }
-    const saveBtn = el("button", { type: "button", className: "ghost-btn", text: "Save", onclick: () => save(input.value.trim() || null) });
+    const saveBtn = el("button", { type: "button", className: "btn btn-sm btn-outline", text: "Save", onclick: () => save(input.value.trim() || null) });
     buttons.push(saveBtn);
     if (state.renamed) {
-      buttons.push(el("button", { type: "button", className: "ghost-btn", text: resetLabel, onclick: () => save(null) }));
+      buttons.push(el("button", { type: "button", className: "btn btn-sm btn-outline", text: resetLabel, onclick: () => save(null) }));
     }
-    buttons.push(el("button", { type: "button", className: "ghost-btn", text: "Cancel", onclick: close }));
+    buttons.push(el("button", { type: "button", className: "btn btn-sm btn-outline", text: "Cancel", onclick: close }));
 
     form = el("div", { className: "rename-form" }, [
       input,
@@ -235,7 +235,7 @@ export function fillCredits(entryId, container, credits, byline, artistCredit, r
     });
     byline.appendChild(
       el("button", {
-        className: "rename-toggle byline-edit",
+        className: "btn btn-xs btn-ghost rename-toggle byline-edit",
         type: "button",
         text: "edit credits",
         onclick: () => {
@@ -460,7 +460,7 @@ export function buildPlayCta(entryId, title, sources) {
     "button",
     {
       id: "play-cta",
-      className: "play-cta" + (playing ? " is-playing" : ""),
+      className: "btn btn-primary play-cta" + (playing ? " is-playing" : ""),
       type: "button",
       "data-entry-id": String(entryId),
       onclick: () => {
@@ -478,7 +478,7 @@ export function buildPlayCta(entryId, title, sources) {
   const queueBtn = el(
     "button",
     {
-      className: "ghost-btn queue-cta",
+      className: "btn btn-sm btn-outline queue-cta",
       type: "button",
       "aria-label": "Add to queue",
       onclick: () => queueTrack(entryId, title),
@@ -519,7 +519,7 @@ export function buildFindCta(entry) {
   iconEl.innerHTML = svgIcon("search", 13);
   const wrap = el("div", { className: "find-cta" }, [
     el("div", { className: "play-cta-row" }, [
-      el("button", { className: "play-cta find-cta-btn", type: "button", onclick: find }, [
+      el("button", { className: "btn btn-primary play-cta find-cta-btn", type: "button", onclick: find }, [
         iconEl,
         el("span", { className: "play-cta-label", text: "Find source" }),
       ]),

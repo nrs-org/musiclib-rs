@@ -1584,7 +1584,7 @@ export const Player = (() => {
       switcherKey = key;
       switchEl.innerHTML = "";
       const findBtn = el("button", {
-        className: "find-btn",
+        className: "btn btn-sm btn-outline find-btn",
         type: "button",
         text: "Find source",
         title: "Search YouTube Music and Spotify for this track",

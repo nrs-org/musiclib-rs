@@ -69,7 +69,7 @@ export function fillEditions(host, editionsList, onPick = (ed) => viewEntry(ed.e
       const note = PLAYABILITY_NOTE[playability];
       host.appendChild(
         preferPill({
-          className: "edition-btn",
+          className: "btn btn-sm btn-outline edition-btn",
           label,
           title: [ed.title, note].filter(Boolean).join(" — ") || null,
           current: !!ed.is_current,
@@ -84,7 +84,7 @@ export function fillEditions(host, editionsList, onPick = (ed) => viewEntry(ed.e
     }
     host.appendChild(
       el("button", {
-        className: "edition-btn",
+        className: "btn btn-sm btn-outline edition-btn",
         type: "button",
         "aria-current": String(!!ed.is_current),
         disabled: ed.is_current,
@@ -116,7 +116,7 @@ export function preferPill({ className, label, title, current, playability = nul
         type: "button",
         // Editions mark the playing one as current, sources as pressed
         // (see their strips' styles).
-        [className === "edition-btn" ? "aria-current" : "aria-pressed"]: String(current),
+        [className.endsWith("edition-btn") ? "aria-current" : "aria-pressed"]: String(current),
         disabled: !onPick,
         "data-playability": playability,
         title: title || null,
@@ -139,7 +139,7 @@ export function preferPill({ className, label, title, current, playability = nul
       [star, el("span", { text: label })]
     ),
     el("button", {
-      className: "prefer-step",
+      className: "btn btn-xs btn-square btn-ghost prefer-step",
       type: "button",
       text: "−",
       "aria-label": "Lower weight",
@@ -148,7 +148,7 @@ export function preferPill({ className, label, title, current, playability = nul
     }),
     el("span", { className: "prefer-weight", text: String(weight), title: "Weight" }),
     el("button", {
-      className: "prefer-step",
+      className: "btn btn-xs btn-square btn-ghost prefer-step",
       type: "button",
       text: "+",
       "aria-label": "Raise weight",
@@ -160,7 +160,7 @@ export function preferPill({ className, label, title, current, playability = nul
 
 export function preferToggle(editing, toggle) {
   return el("button", {
-    className: "prefer-toggle",
+    className: "btn btn-xs btn-outline prefer-toggle",
     type: "button",
     "aria-pressed": String(editing),
     text: editing ? "Done" : "★ Prefer",

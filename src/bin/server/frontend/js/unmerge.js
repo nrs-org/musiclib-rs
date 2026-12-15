@@ -17,7 +17,7 @@ export function mountUnmerge(host, entry) {
   const entryId = entry.entry_id;
   const panel = el("div", { className: "merge-picker", hidden: true });
   const toggle = el("button", {
-    className: "ghost-btn",
+    className: "btn btn-sm btn-outline",
     type: "button",
     text: "Unmerge…",
     onclick: () => {
@@ -105,7 +105,7 @@ export async function loadUnmerge(panel, entryId) {
       const origin = b.origin === "ui"
         ? `split ${new Date(b.created_at * 1000).toLocaleDateString()}`
         : b.origin.replace(/^yaml:/, "from ");
-      const undo = el("button", { className: "ghost-btn", type: "button", text: "Undo" });
+      const undo = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Undo" });
       undo.onclick = async () => {
         undo.disabled = true;
         errorEl.hidden = true;
@@ -215,8 +215,8 @@ export function identityGraph(data, { key, pairLabel, tagOf, onSplit }) {
   wrap.appendChild(svg);
   const info = el("p", { className: "merge-picker-hint unmerge-info" });
   const partsEl = el("ul", { className: "unmerge-parts" });
-  const submit = el("button", { className: "ghost-btn", type: "button", text: "Split" });
-  const reset = el("button", { className: "ghost-btn", type: "button", text: "Restore all lines" });
+  const submit = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Split" });
+  const reset = el("button", { className: "btn btn-sm btn-outline", type: "button", text: "Restore all lines" });
   const box = el("div", {}, [
     wrap,
     info,
@@ -372,7 +372,7 @@ export function identityGraph(data, { key, pairLabel, tagOf, onSplit }) {
               part.loose || i === 0
                 ? null
                 : el("button", {
-                    className: "ghost-btn unmerge-keep",
+                    className: "btn btn-sm btn-outline unmerge-keep",
                     type: "button",
                     text: "keep the entry here",
                     onclick: () => {
@@ -433,7 +433,7 @@ export function identityGraph(data, { key, pairLabel, tagOf, onSplit }) {
     const action = (text, lines, cut) =>
       lines.length && lines.some((l) => l.cut !== cut)
         ? el("button", {
-            className: "ghost-btn",
+            className: "btn btn-sm btn-outline",
             type: "button",
             text,
             onclick: () => {

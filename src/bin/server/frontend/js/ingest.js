@@ -70,14 +70,14 @@ export const Ingest = (() => {
     });
 
     const submitBtn = el("button", {
-      className: "play-cta",
+      className: "btn btn-primary play-cta",
       type: "button",
       text: submitting === "import" ? "Starting…" : reimport ? "Start reimport" : "Start import",
       disabled: !!submitting,
       onclick: () => submit(),
     });
     const previewBtn = el("button", {
-      className: "root-btn",
+      className: "btn btn-sm btn-outline",
       type: "button",
       text: preview?.loading ? "Previewing…" : "Preview",
       title: "Show which of this URL's playlists, releases and tracks these fetch options would take, without importing anything",
@@ -85,7 +85,7 @@ export const Ingest = (() => {
       onclick: () => previewUrl(),
     });
     const addRootBtn = el("button", {
-      className: "root-btn",
+      className: "btn btn-sm btn-outline",
       type: "button",
       text: submitting === "root" ? "Adding…" : "Add as root",
       title: "Add this URL to library updates",
@@ -93,7 +93,7 @@ export const Ingest = (() => {
       onclick: () => submit("root"),
     });
     const addAndImportBtn = el("button", {
-      className: "root-btn",
+      className: "btn btn-sm btn-outline",
       type: "button",
       text: submitting === "root-and-import" ? "Adding and importing…" : "Add as root and import",
       title: "Add this URL to library updates and start an import now",
@@ -142,7 +142,7 @@ export const Ingest = (() => {
     jobsHost.appendChild(
       el("div", { className: "roots-head" }, [
         el("p", { className: "manifest-label", text: shown.length ? "Recent jobs" : "No imports yet" }),
-        el("button", { className: "root-btn", type: "button", text: "All jobs →", onclick: () => goToMode("add") }),
+        el("button", { className: "btn btn-sm btn-outline", type: "button", text: "All jobs →", onclick: () => goToMode("add") }),
       ])
     );
     if (shown.length) {
@@ -283,13 +283,13 @@ export const Ingest = (() => {
         editing.preset = preset;
       }),
       el("button", {
-        className: "root-btn",
+        className: "btn btn-sm btn-outline",
         type: "button",
         text: "Save",
         onclick: () => editRoot(root, { fetch_options: fetchOptions(editing.preset) }),
       }),
       el("button", {
-        className: "root-btn",
+        className: "btn btn-sm btn-outline",
         type: "button",
         text: "Cancel",
         onclick: () => {
@@ -331,7 +331,7 @@ export const Ingest = (() => {
       el("div", { className: "root-meta" }, meta),
       last?.error ? el("div", { className: "root-meta failed", text: last.error }) : null,
     ]);
-    const btn = (text, onclick, extra = {}) => el("button", { className: "root-btn", type: "button", text, onclick, ...extra });
+    const btn = (text, onclick, extra = {}) => el("button", { className: "btn btn-sm btn-outline", type: "button", text, onclick, ...extra });
     const actions = el("div", { className: "root-actions" }, [
       btn("Update", () => startUpdate(root), { title: "Update just this root now" }),
       btn("Preview", () => {
@@ -345,7 +345,7 @@ export const Ingest = (() => {
         title: root.enabled ? "Skip this root in library updates" : "Include this root in library updates",
       }),
       btn(armedRemove === root.id ? "Remove?" : "Remove", () => removeRoot(root), {
-        className: `root-btn danger${armedRemove === root.id ? " armed" : ""}`,
+        className: `btn btn-sm btn-outline btn-error${armedRemove === root.id ? " btn-active" : ""}`,
         title: "Stop updating this root. What it imported stays in the library.",
       }),
     ]);
@@ -373,7 +373,7 @@ export const Ingest = (() => {
         }),
         roots.length
           ? el("button", {
-              className: "root-btn",
+              className: "btn btn-sm btn-outline",
               type: "button",
               text: updating ? "Updating…" : "Update all",
               disabled: updating || !enabled,
@@ -402,7 +402,7 @@ export const Ingest = (() => {
       roots.length && !shownRoots.length ? el("p", { className: "preview-note", text: `No roots match "${rootsQuery}".` }) : null,
       shownRoots.length > rootsShown
         ? el("button", {
-            className: "root-btn",
+            className: "btn btn-sm btn-outline",
             type: "button",
             text: `Show ${Math.min(20, shownRoots.length - rootsShown)} more · ${shownRoots.length - rootsShown} left`,
             onclick: () => {
@@ -524,7 +524,7 @@ export const Ingest = (() => {
             text: "Undecided: the deciding rule needs the item's own data (its duration or description). ",
           }),
           el("button", {
-            className: "root-btn",
+            className: "btn btn-sm btn-outline",
             type: "button",
             text: `Decide ${plural(undecided, "item")}`,
             title: "Fetch those items' details (YouTube: about 1 unit per 50 videos; the import reuses them)",
