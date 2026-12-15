@@ -133,6 +133,17 @@ class SpotifyController(private val server: String, private val context: Context
         if (res.status !in 200..204) throw SpotifyException("Spotify play: HTTP ${res.status} ${res.text.take(120)}")
     }
 
+    /** Waits until Spotify really plays [trackId] (or its regional equivalent).
+     *  A play request can be accepted and still not start: an unavailable track. */
+    fun confirmPlaying(trackId: String): Boolean {
+        repeat(8) {
+            val st = state()
+            if (st != null && st.playing && (st.trackId == trackId || st.linkedFromId == trackId)) return true
+            Thread.sleep(600)
+        }
+        return false
+    }
+
     private fun wakeAndFind(): String? {
         if (!wake()) return null
         // The device list lags the connection by a moment.
@@ -152,7 +163,8 @@ class SpotifyController(private val server: String, private val context: Context
 
     /** Null when nothing is playing anywhere. */
     fun state(): SpotifyState? {
-        val res = api("GET", "/me/player")
+        // from_token: a regional equivalent then names the id it replaced (linked_from).
+        val res = api("GET", "/me/player?market=from_token")
         if (res.status == 204 || res.status != 200) return null
         val j = runCatching { JSONObject(res.text) }.getOrNull() ?: return null
         val item = j.optJSONObject("item")

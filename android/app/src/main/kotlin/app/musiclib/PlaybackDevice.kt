@@ -323,6 +323,11 @@ class PlaybackDevice(
                         if (autoplay) {
                             try { spotifyIo.submit { sp.play(id, startAt) }.get() }
                             catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+                            // Accepted is not started: an unavailable track just doesn't play.
+                            // The next source is tried then.
+                            val started = try { spotifyIo.submit<Boolean> { sp.confirmPlaying(id) }.get() }
+                                catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+                            if (!started) throw SpotifyException("Spotify did not start $id (unavailable?)")
                         }
                         Log.i(TAG, "entry $entryId: spotify started")
                         main.post { if (gen == generation) playSpotify(s, src, id, startAt, autoplay, title, artist) }
