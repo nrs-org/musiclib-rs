@@ -384,7 +384,6 @@ export const Recommend = (() => {
 
   function render() {
     root.replaceChildren(
-      el("h2", { text: "Recommendations" }),
       el("p", {
         className: "sub",
         text: "Profiles are sources of tracks: a shuffle mix, a radio of what's playing, or a blend of other profiles in proportions. Auto-recommend and Shuffle all each draw from one.",

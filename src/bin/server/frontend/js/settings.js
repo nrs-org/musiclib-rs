@@ -251,7 +251,7 @@ export const YouTubeAccountSettings = (() => {
         .finally(() => (select.disabled = false));
     };
     return el("div", { className: "youtube-mode" }, [
-      el("h3", { text: "Playback" }),
+      el("h3", { text: "YouTube" }),
       el("p", { className: "sub", text: "Signed-in playback uses this browser's YouTube login. History from the server needs the login above." }),
       select,
       note,
@@ -390,7 +390,7 @@ export const Settings = (() => {
   }
 
   function moveButton(label, disabled, iconName, onclick) {
-    const btn = el("button", { type: "button", className: "btn btn-xs btn-square btn-ghost", "aria-label": label, disabled, onclick });
+    const btn = el("button", { type: "button", className: "btn btn-xs btn-square btn-ghost move-btn", "aria-label": label, disabled, onclick });
     btn.innerHTML = svgIcon(iconName, 13);
     return btn;
   }
@@ -431,7 +431,7 @@ export const Settings = (() => {
         el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [
           el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "Playback" }),
         el("div", { className: "settings-section [.settings-section+&]:mt-9 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0" }, [
-            el("h2", { text: "Playback source" }),
+            el("h2", { text: "Source order" }),
             el("p", {
               className: "sub",
               text:

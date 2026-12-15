@@ -1510,7 +1510,7 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: #3c8c5b;
+    background: var(--color-success);
   }
 
   .player-dock-spotify .player-dock-spotify-sub.failed::before { display: none; }
