@@ -37,6 +37,8 @@ class PlaybackDevice(
     /** Keeps the service in the foreground while Spotify plays in its own app:
      *  `(title, artist)` to start, `null` to end (see [PlaybackService]). */
     private val spotifyForeground: (Pair<String, String>?) -> Unit = {},
+    /** Playback is over here (device deactivated or stopped): leave the foreground. */
+    private val releaseForeground: () -> Unit = {},
 ) {
     val server = server.trimEnd('/')
     private val main = Handler(Looper.getMainLooper())
@@ -138,7 +140,8 @@ class PlaybackDevice(
         main.removeCallbacksAndMessages(null)
         player.removeListener(listener)
         playLog.finish()
-        if (spotifyMode) { spotifyIo.execute { runCatching { sp.pause() } }; spotifyForeground(null) }
+        if (spotifyMode) spotifyIo.execute { runCatching { sp.pause() } }
+        releaseForeground()
         io.shutdownNow()
         spotifyIo.execute { runCatching { sp.disconnect() } }
         spotifyIo.shutdown()
@@ -210,6 +213,7 @@ class PlaybackDevice(
                 leaveSpotify(pause = true)
                 player.stop()
                 player.clearMediaItems()
+                releaseForeground()
             }
             return
         }

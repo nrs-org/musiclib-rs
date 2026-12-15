@@ -77,7 +77,7 @@ class PlaybackService : MediaSessionService() {
             return
         }
         current?.stop()
-        device = PlaybackDevice(player, dataSource, server, id, this, ::spotifyForeground).also {
+        device = PlaybackDevice(player, dataSource, server, id, this, ::spotifyForeground, ::releaseForeground).also {
             it.providerOrder = savedProviders()
             it.start()
         }
@@ -91,8 +91,12 @@ class PlaybackService : MediaSessionService() {
      */
     private fun spotifyForeground(now: Pair<String, String>?) {
         if (now == null) {
-            // Media3 takes over again when its own player plays.
-            if (!player.isPlaying) ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            // Spotify is done with this track. Do NOT leave the foreground here:
+            // the next track may be Spotify again, and Android 12+ refuses to
+            // promote a background service. Only drop our notification once
+            // Media3 holds the foreground with its own; otherwise it stays until
+            // `releaseForeground` (playback over).
+            if (player.isPlaying) getSystemService(NotificationManager::class.java).cancel(SPOTIFY_NOTIFICATION)
             return
         }
         val nm = getSystemService(NotificationManager::class.java)
@@ -104,7 +108,18 @@ class PlaybackService : MediaSessionService() {
             .setSubText("Playing in the Spotify app")
             .setOngoing(true)
             .build()
-        ServiceCompat.startForeground(this, SPOTIFY_NOTIFICATION, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        try {
+            ServiceCompat.startForeground(this, SPOTIFY_NOTIFICATION, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } catch (e: Exception) {
+            // Refused (the service is a background one): not fatal, playback goes on.
+            android.util.Log.w("musiclib", "foreground refused: ${e.message}")
+        }
+    }
+
+    /** Playback is over on this device: leave the foreground. */
+    private fun releaseForeground() {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java).cancel(SPOTIFY_NOTIFICATION)
     }
 
     /** This device's provider order from Settings (sent by the page). */
