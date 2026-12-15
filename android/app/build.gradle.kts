@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// The embedded Tailscale node (android/tsnet-bridge) is built by CI into this
+// .aar. Without it (local builds) the app compiles a stub of TailnetBridge.
+val tailnetAar = file("libs/tailnet.aar")
+
 android {
     namespace = "app.musiclib"
     compileSdk = 35
@@ -14,7 +18,10 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1"
+        // The Go library is shipped for 64-bit ARM only (size).
+        if (tailnetAar.exists()) ndk { abiFilters += "arm64-v8a" }
     }
+    sourceSets["main"].java.srcDir(if (tailnetAar.exists()) "src/tailnet-real/kotlin" else "src/tailnet-stub/kotlin")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -45,4 +52,5 @@ dependencies {
     // github.com/spotify/android-sdk/releases into app/libs/ (not committed).
     implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
     implementation("com.google.code.gson:gson:2.11.0")
+    if (tailnetAar.exists()) implementation(files("libs/tailnet.aar"))
 }
