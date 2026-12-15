@@ -8,6 +8,9 @@ import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import org.json.JSONObject
@@ -32,7 +35,28 @@ class MainActivity : ComponentActivity() {
             addJavascriptInterface(Bridge(), "MusiclibNative")
         }
         setContentView(web)
+        // The page calls the tailnet server itself: once the embedded node runs,
+        // route only *.ts.net through it (the Workers origin and everything else
+        // stay direct). Until then the page loads and its requests go the system way.
+        Tailnet.whenRunning { addr -> routeWebViewThrough(addr) }
         web.loadUrl(APP_URL)
+    }
+
+    private fun routeWebViewThrough(addr: String) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS)
+        ) {
+            android.util.Log.w("tailnet", "this WebView cannot route by host; the page keeps using the system network")
+            return
+        }
+        val config = ProxyConfig.Builder()
+            .addProxyRule("http://$addr")
+            .addBypassRule("*.ts.net")
+            .setReverseBypassEnabled(true) // the bypass list names the hosts that USE the proxy
+            .build()
+        ProxyController.getInstance().setProxyOverride(config, { it.run() }) {
+            android.util.Log.i("tailnet", "WebView routes *.ts.net through $addr")
+        }
     }
 
     inner class Bridge {

@@ -223,6 +223,7 @@ func handle(s *tsnet.Server, c net.Conn) {
 		io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
 		return
 	}
+	logf("connect %s", req.Host)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	up, err := s.Dial(ctx, "tcp", req.Host)
