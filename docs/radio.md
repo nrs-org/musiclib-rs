@@ -207,7 +207,7 @@ The edge answers `POST /api/radio/spotify` only when `SOLOIST_WS` or
 `SOLOIST_BIN` is set (otherwise it says "pc only", as for the other
 sources). It matches the station to the snapshot's library and never
 imports: a station track the library lacks is skipped (the edge database is
-replaced on every sync). YouTube radio stays on the PC. A single radio
+replaced on every sync). A single radio
 profile that fails (Soloist down) falls back to the shuffle mix; in a blend,
 the other parts take over its share.
 
@@ -314,3 +314,17 @@ settings panel. Status is `{"signed_in", "name", "handle", "photo", "source",
 
 [soloist]: https://developer.spotify.com/documentation/soloist
 [key]: https://developer.spotify.com/dashboard/soloist
+
+### YouTube radio on the edge, through the phone
+
+The edge answers `POST /api/radio/ytmusic` and `/youtube` (matching only,
+like Spotify's) when `YTMUSICAPI_SERVER_URL` is set. A helper on a VPS would
+send the account's cookies from a datacenter address, so with
+`YT_RELAY_URL=http://127.0.0.1:4610/api/relay/fetch` it has the phone make
+each request instead: the helper posts it to the edge's relay broker, which
+passes it to the newest phone connected (the Android app opens
+`/api/relay/events` while it plays) and returns the answer. The phone fetches
+only `https` URLs on `youtube.com` and its subdomains. With no phone
+connected the radio fails at once and the client falls back to the shuffle
+mix. Setup: `scripts/edge-yt-relay.sh setup`, then `cookies`; design in
+`docs/plan-yt-relay.md`.

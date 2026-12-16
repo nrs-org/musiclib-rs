@@ -29,6 +29,7 @@ pub mod respond;
 pub mod spotify_auth;
 pub mod spotify_radio;
 pub mod youtube;
+pub mod youtube_radio;
 
 use std::{
     collections::HashSet,

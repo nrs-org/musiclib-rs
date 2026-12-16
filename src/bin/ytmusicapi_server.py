@@ -98,8 +98,11 @@ this server to supplement the Data API v3 channel fetch with YTMusic discography
 (albums and singles) that the official API does not expose.
 """
 
+import base64
+import email.message
 import hashlib
 import http.cookiejar
+import io
 import json
 import os
 import re
@@ -113,6 +116,12 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import requests
+import requests.adapters
+import requests.cookies
+import requests.structures
+import requests.utils
+import urllib3
 import ytmusicapi
 
 _local = threading.local()
@@ -121,7 +130,7 @@ _local = threading.local()
 def client() -> ytmusicapi.YTMusic:
     """This thread's YTMusic client."""
     if not hasattr(_local, "yt"):
-        _local.yt = ytmusicapi.YTMusic()
+        _local.yt = ytmusicapi.YTMusic(requests_session=with_relay(requests.Session()))
     return _local.yt
 
 
@@ -174,12 +183,95 @@ _ytcfg: dict = {}  # cookie -> (fetched at, client version, visitor data)
 YTCFG_TTL = 3600
 
 
+def relay_url() -> "str | None":
+    """YT_RELAY_URL: the edge's relay broker, which has a phone make the
+    requests (docs/plan-yt-relay.md). Unset, requests leave from here."""
+    return os.environ.get("YT_RELAY_URL") or None
+
+
+class RelayAdapter(requests.adapters.BaseAdapter):
+    """Sends a prepared request through the relay broker instead of the
+    network: POST {method, url, headers, body_b64} to `broker`, answered
+    {status, headers: [[name, value], ...], body_b64}. The body comes back
+    already decoded (the phone handles gzip); the answer's Set-Cookie
+    headers fill the cookie jars as a direct response's would."""
+
+    def __init__(self, broker: str, post=None):
+        super().__init__()
+        self.broker = broker
+        self._post = post or requests.post
+
+    def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
+        job = {
+            "method": request.method,
+            "url": request.url,
+            "headers": [[k, v] for k, v in request.headers.items()],
+            "body_b64": base64.b64encode(_body_bytes(request.body)).decode(),
+        }
+        # The broker waits up to 25 s for the phone, so wait a little longer.
+        reply = self._post(self.broker, json=job, timeout=35)
+        if reply.status_code != 200:
+            try:
+                detail = reply.json().get("error") or reply.text
+            except ValueError:
+                detail = reply.text
+            raise requests.ConnectionError(f"relay: {reply.status_code}: {detail}", request=request)
+        return self.build_response(request, reply.json())
+
+    def build_response(self, request, answer: dict):
+        pairs = [(k, v) for k, v in answer["headers"]]
+        body = base64.b64decode(answer.get("body_b64") or "")
+        msg = email.message.Message()
+        for name, value in pairs:
+            msg[name] = value  # Message keeps repeats (Set-Cookie)
+        # What requests reads a response's cookies through.
+        raw = urllib3.HTTPResponse(
+            body=io.BytesIO(body), status=answer["status"], preload_content=False, decode_content=False,
+        )
+        raw._original_response = type("Original", (), {"msg": msg})()
+        response = requests.Response()
+        response.status_code = answer["status"]
+        response.headers = requests.structures.CaseInsensitiveDict(_joined(pairs))
+        response.raw = raw
+        response.url = request.url
+        response.request = request
+        response.encoding = requests.utils.get_encoding_from_headers(response.headers)
+        response._content = body
+        response._content_consumed = True
+        requests.cookies.extract_cookies_to_jar(response.cookies, request, raw)
+        return response
+
+    def close(self):
+        pass
+
+
+def _body_bytes(body) -> bytes:
+    if body is None:
+        return b""
+    return body.encode() if isinstance(body, str) else bytes(body)
+
+
+def _joined(pairs: list) -> dict:
+    """Headers by name, a repeated one joined with ", " (Set-Cookie too:
+    the jar reads the separate values from the message instead)."""
+    out: dict = {}
+    for name, value in pairs:
+        out[name] = f"{out[name]}, {value}" if name in out else value
+    return out
+
+
+def with_relay(session):
+    """`session`, its HTTPS requests through the relay when YT_RELAY_URL is set."""
+    broker = relay_url()
+    if broker:
+        session.mount("https://", RelayAdapter(broker))
+    return session
+
+
 def web_session():
     """This thread's requests session for youtube.com."""
     if not hasattr(_local, "web"):
-        import requests  # ytmusicapi's own dependency
-
-        _local.web = requests.Session()
+        _local.web = with_relay(requests.Session())
         _local.web.headers.update({"User-Agent": YT_UA, "Accept-Language": "en"})
     return _local.web
 
@@ -768,7 +860,7 @@ def account() -> "ytmusicapi.YTMusic | None":
     path = auth_file()
     if os.path.isfile(path):
         key = ("file", os.path.getmtime(path))
-        make = lambda: ytmusicapi.YTMusic(path)  # noqa: E731
+        make = lambda: ytmusicapi.YTMusic(path, requests_session=with_relay(requests.Session()))  # noqa: E731
     else:
         cookie = fresh_cookie()
         if not cookie or "__Secure-3PAPISID=" not in cookie:
@@ -782,7 +874,7 @@ def account() -> "ytmusicapi.YTMusic | None":
             "x-goog-authuser": "0",
             "origin": "https://music.youtube.com",
             "x-origin": "https://music.youtube.com",
-        })
+        }, requests_session=with_relay(requests.Session()))
     if getattr(_local, "account_key", None) != key:
         _local.account = make()
         _local.account_key = key

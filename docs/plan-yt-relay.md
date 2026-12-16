@@ -1,6 +1,8 @@
 # YouTube radio on the edge, through the phone
 
-Status: plan, not built. Follows the Spotify route on the edge
+Status: built, not yet run on a device or the VPS (build steps 1-4 done with
+fakes standing in for the phone; the Android worker is not compiled here).
+Follows the Spotify route on the edge
 (`docs/radio.md`).
 
 ## Why
@@ -57,7 +59,8 @@ helper (VPS) <-------- broker <---- POST result ---- phone app <------
 5. **VPS.** Run the helper (`nix/ytmusicapi-server.nix`) as a system service
    on loopback with `YT_RELAY_URL=http://127.0.0.1:4610/api/relay/fetch`, and
    put `YTMUSICAPI_SERVER_URL` and the cookie files in the edge's
-   environment. `scripts/edge-soloist.sh` grows a sibling for this.
+   environment. `scripts/edge-yt-relay.sh` (`setup`, `status`, `update`, `cookies`) is the
+   sibling of `scripts/edge-soloist.sh` for this.
 
 ## Cookies
 

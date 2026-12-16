@@ -31,6 +31,7 @@
 #![allow(clippy::result_large_err)]
 
 mod discord;
+mod relay;
 
 use std::{
     convert::Infallible,
@@ -59,7 +60,7 @@ use musiclib_rs::{
         pool::Familiar,
         recommend_profiles::Store,
         respond::{self, HyperResponse, PING},
-        spotify_auth, spotify_radio, youtube,
+        spotify_auth, spotify_radio, youtube, youtube_radio,
     },
 };
 use serde::Deserialize;
@@ -111,7 +112,13 @@ struct Edge {
     served: RwLock<Option<Served>>,
     /// One swap at a time.
     swapping: tokio::sync::Mutex<()>,
+    /// Phones relaying the YouTube helper's requests.
+    relay: Arc<relay::Broker>,
 }
+
+/// Where a request came from, for routes that only answer this machine.
+#[derive(Clone, Copy)]
+struct Peer(SocketAddr);
 
 fn now() -> i64 {
     SystemTime::now()
@@ -553,8 +560,13 @@ async fn route_request(edge: Arc<Edge>, req: Request<Incoming>) -> Result<HyperR
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or("").to_string();
+    let peer = req.extensions().get::<Peer>().map(|p| p.0);
     let (parts, incoming) = req.into_parts();
     let body = incoming.collect().await?.to_bytes();
+    if relay::handles(&path) {
+        let local = relay::is_local(peer, &parts.headers);
+        return Ok(relay::route(&edge.relay, &method, &path, &query, local, &body).await);
+    }
     if spotify_auth::handles(&path) {
         // The edge never had browser-held logins. Only accept a fresh PKCE
         // connection here, and require a same-origin fetch for sensitive routes.
@@ -597,6 +609,13 @@ async fn route_request(edge: Arc<Edge>, req: Request<Incoming>) -> Result<HyperR
     // to this snapshot only, never imported (the PC does that).
     if path == spotify_radio::PATH && spotify_radio::configured() {
         return Ok(spotify_radio::route_matching_only(&core.db, &method, &body).await);
+    }
+    // YouTube radios, read through the helper beside the edge (its requests
+    // leave from a phone, see `relay`): matched to this snapshot only.
+    if let Some(flavor) = youtube_radio::Flavor::of(&path) {
+        if youtube_radio::configured() {
+            return Ok(youtube_radio::route_matching_only(&core.db, flavor, &method, &body).await);
+        }
     }
     // The NRS drawer reads a 404 from `/api/nrs/*` as "no NRS here" and
     // hides itself. Anything else the PC's server answers (importing, jobs,
@@ -645,6 +664,7 @@ async fn main() -> anyhow::Result<()> {
         pool_doc: RwLock::new(None),
         served: RwLock::new(None),
         swapping: tokio::sync::Mutex::new(()),
+        relay: Arc::default(),
         dir,
     });
     if let Some(doc) = pool_doc {
@@ -672,12 +692,18 @@ async fn main() -> anyhow::Result<()> {
             });
             tokio::task::spawn_local(Arc::clone(&edge.playback).persist_loop());
             loop {
-                let (stream, _) = listener.accept().await?;
+                let (stream, peer) = listener.accept().await?;
                 let edge = Arc::clone(&edge);
                 tokio::task::spawn_local(async move {
                     let io = TokioIo::new(stream);
                     if let Err(e) = http1::Builder::new()
-                        .serve_connection(io, service_fn(move |req| handle(Arc::clone(&edge), req)))
+                        .serve_connection(
+                            io,
+                            service_fn(move |mut req| {
+                                req.extensions_mut().insert(Peer(peer));
+                                handle(Arc::clone(&edge), req)
+                            }),
+                        )
                         .await
                     {
                         tracing::debug!("connection error: {e}");

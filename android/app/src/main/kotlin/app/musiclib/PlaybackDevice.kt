@@ -99,6 +99,8 @@ class PlaybackDevice(
 
     @Volatile private var running = false
     private var sse: Thread? = null
+    // Makes YouTube requests for the server's helper (docs/plan-yt-relay.md).
+    private val relay = RelayWorker(server, deviceId)
 
     // Main thread only.
     private var mountedKey: String? = null
@@ -191,11 +193,13 @@ class PlaybackDevice(
         main.post { player.addListener(listener) }
         main.postDelayed(progressTick, 1000)
         sse = Thread({ runSse() }, "musiclib-sse").also { it.isDaemon = true; it.start() }
+        relay.start()
     }
 
     fun stop() {
         running = false
         sse?.interrupt()
+        relay.stop()
         main.removeCallbacksAndMessages(null)
         player.removeListener(listener)
         // This device is the one playing; leaving a server must silence it
