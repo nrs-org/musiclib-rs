@@ -12,6 +12,9 @@ import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import org.json.JSONObject
 
@@ -42,6 +45,30 @@ class MainActivity : ComponentActivity() {
             addJavascriptInterface(Bridge(), "MusiclibNative")
         }
         setContentView(web)
+        // Android 15 draws apps edge-to-edge: without this the page runs under
+        // the system bars (3-button/gesture bar over the player bar and the
+        // volume slider) and the keyboard covers inputs.
+        ViewCompat.setOnApplyWindowInsetsListener(web) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime(),
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        // Back walks the page's own history (entry pages, search, settings...)
+        // and only leaves the app from the first page.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (web.canGoBack()) {
+                    web.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
         // The page calls the tailnet server itself: once the embedded node runs,
         // route only *.ts.net through it (the Workers origin and everything else
         // stay direct). Until then the page loads and its requests go the system way.
