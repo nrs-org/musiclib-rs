@@ -198,6 +198,10 @@ class PlaybackDevice(
         sse?.interrupt()
         main.removeCallbacksAndMessages(null)
         player.removeListener(listener)
+        // This device is the one playing; leaving a server must silence it
+        // (the next device starts from its own server's state). Main thread.
+        player.stop()
+        player.clearMediaItems()
         playLog.finish()
         if (spotifyMode) spotifyIo.execute { runCatching { sp.pause() } }
         releaseForeground()

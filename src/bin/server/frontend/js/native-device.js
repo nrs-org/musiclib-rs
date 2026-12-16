@@ -13,6 +13,10 @@ if (Native.available) {
   setInterval(configure, 30_000);
 
   let claimed = false;
+  // A server switch must reach the service now, not at the next 30 s tick:
+  // until it does the old server's track keeps playing. The new server's
+  // session is a fresh one to claim.
+  window.addEventListener("backendchange", () => { claimed = false; configure(); });
   let lastTransfer = 0;
   Remote.subscribe((snap) => {
     if (!snap.devices?.some((d) => d.id === Native.deviceId)) return;
