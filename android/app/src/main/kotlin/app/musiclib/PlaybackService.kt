@@ -10,7 +10,12 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -27,11 +32,28 @@ class PlaybackService : MediaSessionService() {
     private var device: PlaybackDevice? = null
     private lateinit var player: ExoPlayer
     private val dataSource = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+    // The first bytes of the next track, fetched ahead (see PlaybackDevice.prefetchNext).
+    // The player reads through it, so a prefetched track starts without a network wait.
+    private var cache: SimpleCache? = null
 
     override fun onCreate() {
         super.onCreate()
+        cache = runCatching {
+            val dir = java.io.File(cacheDir, "prefetch").apply { deleteRecursively(); mkdirs() }
+            SimpleCache(dir, LeastRecentlyUsedCacheEvictor(48L * 1024 * 1024), StandaloneDatabaseProvider(this))
+        }.getOrNull()
+        val source: androidx.media3.datasource.DataSource.Factory = cache
+            ?.let { CacheDataSource.Factory().setCache(it).setUpstreamDataSourceFactory(dataSource).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR) }
+            ?: dataSource
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(source))
+            // The default waits for 2.5 s of audio before the first sound. A
+            // track is one stream with nothing else to wait for: start on 0.4 s.
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(30_000, 60_000, 400, 2_000)
+                    .build(),
+            )
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -90,7 +112,7 @@ class PlaybackService : MediaSessionService() {
             return
         }
         current?.stop()
-        device = PlaybackDevice(player, dataSource, server, id, this, ::spotifyForeground, ::releaseForeground).also {
+        device = PlaybackDevice(player, dataSource, server, id, this, ::spotifyForeground, ::releaseForeground, cache).also {
             it.providerOrder = savedProviders()
             it.start()
         }
@@ -188,6 +210,7 @@ class PlaybackService : MediaSessionService() {
         device?.stop()
         session?.run { player.release(); release() }
         session = null
+        runCatching { cache?.release() }
         super.onDestroy()
     }
 

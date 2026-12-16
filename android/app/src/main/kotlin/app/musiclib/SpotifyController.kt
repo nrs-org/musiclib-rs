@@ -116,8 +116,24 @@ class SpotifyController(private val server: String, private val context: Context
         return deviceId
     }
 
+    /** Token and device looked up ahead of time (no app wake-up), so the start itself skips them. */
+    fun warm() {
+        accessToken()
+        if (deviceId == null && remote?.isConnected != true) findPhone()
+    }
+
     /** Starts one track on the phone. Throws if the Spotify app isn't reachable. */
     fun play(trackId: String, positionMs: Long) {
+        // Connected App Remote: a local call, no round trip to Spotify's servers.
+        val r = remote?.takeIf { it.isConnected }
+        if (r != null) {
+            val ok = try {
+                r.playerApi.play("spotify:track:$trackId").await(5, TimeUnit.SECONDS).isSuccessful.also {
+                    if (it && positionMs > 1500) r.playerApi.seekTo(positionMs).await(3, TimeUnit.SECONDS)
+                }
+            } catch (e: Exception) { false }
+            if (ok) return
+        }
         val device = deviceId ?: findPhone() ?: wakeAndFind() ?: throw SpotifyException("Spotify app not found")
         val body = JSONObject()
             .put("uris", org.json.JSONArray().put("spotify:track:$trackId"))
@@ -136,6 +152,18 @@ class SpotifyController(private val server: String, private val context: Context
     /** Waits until Spotify really plays [trackId] (or its regional equivalent).
      *  A play request can be accepted and still not start: an unavailable track. */
     fun confirmPlaying(trackId: String): Boolean {
+        // The Spotify app next door answers in milliseconds: ask it first. A
+        // regional equivalent has another uri, so after a short wait the Web
+        // API (which names the id it replaced) decides.
+        val r = remote?.takeIf { it.isConnected }
+        if (r != null) {
+            val until = System.currentTimeMillis() + 1500
+            while (System.currentTimeMillis() < until) {
+                val ps = try { r.playerApi.playerState.await(1, TimeUnit.SECONDS).data } catch (e: Exception) { null }
+                if (ps != null && !ps.isPaused && ps.track?.uri == "spotify:track:$trackId") return true
+                Thread.sleep(100)
+            }
+        }
         repeat(8) {
             val st = state()
             if (st != null && st.playing && (st.trackId == trackId || st.linkedFromId == trackId)) return true

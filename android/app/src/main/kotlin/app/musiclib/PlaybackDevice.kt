@@ -11,13 +11,20 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.ExoPlayer
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -41,6 +48,8 @@ class PlaybackDevice(
     private val spotifyForeground: (Pair<String, String>?) -> Unit = {},
     /** Playback is over here (device deactivated or stopped): leave the foreground. */
     private val releaseForeground: () -> Unit = {},
+    /** Where the first bytes of the next track are warmed (the player reads through it). */
+    private val prefetchCache: Cache? = null,
 ) {
     val server = server.trimEnd('/')
     private val main = Handler(Looper.getMainLooper())
@@ -67,6 +76,21 @@ class PlaybackDevice(
     private var spArtist = ""
     private var loggedSeq = -1L
     private var tick = 0
+    // ---- prefetch: what the next tracks need, ready before they are asked for ----
+    // A start used to cost a sources request, a stream lookup and the player
+    // connecting and buffering, all after the track arrived. The queue is known
+    // ahead, so those happen while the previous track plays.
+    private val prefetchIo = Executors.newSingleThreadExecutor()
+    private class SourcesEntry(val at: Long, val list: List<JSONObject>)
+    private class StreamEntry(val at: Long, val future: CompletableFuture<Stream>)
+    private val sourcesCache = ConcurrentHashMap<Long, SourcesEntry>()
+    private val streamCache = ConcurrentHashMap<String, StreamEntry>()
+    private val coverCache = ConcurrentHashMap<Long, ByteArray>()
+    private val warmed = ConcurrentHashMap.newKeySet<String>()
+    private var prefetchBusy = false // main thread
+    private var prefetchKey = ""     // main thread: what the last pass was for
+    private var prefetchTick = 0
+
     // Same across SSE reconnects, so a dropped connection resumes playing.
     private val pageId = java.util.UUID.randomUUID().toString().take(16)
 
@@ -143,6 +167,8 @@ class PlaybackDevice(
                         .put("duration_ms", player.duration),
                 )
             }
+            // Streams expire and the queue changes under us: look again now and then.
+            if (ready && ++prefetchTick % 10 == 0) lastSnapshot?.let { prefetchNext(it, force = true) }
             if (running) main.postDelayed(this, 1000)
         }
     }
@@ -150,6 +176,13 @@ class PlaybackDevice(
     companion object {
         private const val TAG = "musiclib"
         private const val MAX_SKIPS = 3
+        private const val SOURCES_TTL_MS = 5 * 60_000L
+        private const val STREAM_FAIL_RETRY_MS = 30_000L
+        /** Stream URLs are bound to a short lifetime; YouTube's last hours, the rest less. */
+        private fun streamTtlMs(provider: String) = if (provider == "youtube") 30 * 60_000L else 8 * 60_000L
+        private const val WARM_BYTES = 384L * 1024
+        /** Tracks ahead whose sources and cover are fetched (the stream only for the first). */
+        private const val LOOKAHEAD = 3
     }
 
     fun start() {
@@ -170,6 +203,7 @@ class PlaybackDevice(
         releaseForeground()
         holdAwake(false)
         io.shutdownNow()
+        prefetchIo.shutdownNow()
         spotifyIo.execute { runCatching { sp.disconnect() } }
         spotifyIo.shutdown()
         logIo.shutdown() // lets the final play report go out
@@ -287,6 +321,7 @@ class PlaybackDevice(
             return
         }
         holdAwake(true)
+        prefetchNext(s)
         val key = "${s.optLong("track_seq")}|${s.optString("source")}"
         if (key != mountedKey) {
             retries = 0
@@ -342,7 +377,8 @@ class PlaybackDevice(
 
     /** Candidate sources in order: the one the server picked, then the
      *  rest this device can play (like the page's `sourceFailed` walk). */
-    private fun candidates(entryId: Long, picked: String): List<JSONObject> {
+    private fun playableSources(entryId: Long): List<JSONObject> {
+        sourcesCache[entryId]?.let { if (System.currentTimeMillis() - it.at < SOURCES_TTL_MS) return it.list }
         val res = Http.request("$server/api/entries/$entryId/playable-sources")
         val all = JSONObject(res.text).getJSONArray("sources")
         val list = (0 until all.length()).map { all.getJSONObject(it) }
@@ -350,6 +386,13 @@ class PlaybackDevice(
                 it.optString("provider") in Resolvers.supported ||
                     (it.optString("provider") == "spotify" && SpotifyController.trackId(it.optString("identifier")) != null)
             }
+        if (sourcesCache.size > 40) sourcesCache.clear()
+        sourcesCache[entryId] = SourcesEntry(System.currentTimeMillis(), list)
+        return list
+    }
+
+    private fun candidates(entryId: Long, picked: String): List<JSONObject> {
+        val list = playableSources(entryId)
         // The session's pick first, then this device's own provider order
         // (unknown providers last, ties keep the server's order).
         val order = providerOrder
@@ -357,6 +400,121 @@ class PlaybackDevice(
         return list.sortedWith(
             compareBy<JSONObject>({ if (it.optString("identifier") == picked) 0 else 1 }, { rank(it.optString("provider")) }),
         )
+    }
+
+    // ---- prefetch ----
+
+    /**
+     * Main thread. Gets the next tracks ready while this one plays: their
+     * sources and covers, and for the very next one the stream itself plus its
+     * first bytes (so the player has audio the moment it opens it). Waits until
+     * the current track is loaded, so it never competes with it for the network.
+     * The same call refreshes what expired or what the queue changed.
+     */
+    private fun prefetchNext(s: JSONObject, force: Boolean = false) {
+        if (!ready || s.optString("active_device") != deviceId) return
+        val repeat = s.optString("repeat")
+        val rows = s.optJSONArray("queue") ?: return
+        if (repeat == "one" || rows.length() < 2) return
+        val cur = (0 until rows.length()).firstOrNull { rows.getJSONObject(it).optBoolean("is_current") } ?: return
+        val currentId = rows.getJSONObject(cur).optLong("entry_id")
+        val ids = ArrayList<Long>()
+        for (k in 1..LOOKAHEAD) {
+            var i = cur + k
+            if (i >= rows.length()) { if (repeat == "all") i %= rows.length() else break }
+            val id = rows.getJSONObject(i).optLong("entry_id")
+            if (id != currentId && id !in ids) ids.add(id)
+        }
+        if (ids.isEmpty()) return
+        val key = ids.joinToString(",")
+        if (!force && key == prefetchKey) return
+        if (prefetchBusy || prefetchIo.isShutdown) return
+        prefetchKey = key
+        prefetchBusy = true
+        prefetchIo.execute {
+            try { prefetch(ids) } catch (e: Exception) { Log.w(TAG, "prefetch: ${e.message}") }
+            main.post {
+                prefetchBusy = false
+                // The queue may have moved while this ran.
+                if (running) lastSnapshot?.let { prefetchNext(it) }
+            }
+        }
+    }
+
+    private fun prefetch(ids: List<Long>) {
+        ids.forEachIndexed { n, id ->
+            if (!running) return
+            val first = runCatching { candidates(id, "").firstOrNull() }.getOrNull()
+            if (n == 0 && first != null) {
+                if (first.optString("provider") == "spotify") {
+                    // Token and device ahead of time, so the start is just the play call.
+                    spotifyIo.execute { runCatching { sp.warm() } }
+                } else {
+                    prefetchStream(first)
+                }
+            }
+            if (!coverCache.containsKey(id)) {
+                runCatching { Http.bytes("$server/api/entries/$id/cover") }.getOrNull()?.let {
+                    if (coverCache.size > 8) coverCache.clear()
+                    coverCache[id] = it
+                }
+            }
+        }
+    }
+
+    private fun prefetchStream(src: JSONObject) {
+        val old = streamCache[streamKey(src)]
+        if (old != null && old.future.isCompletedExceptionally && System.currentTimeMillis() - old.at < STREAM_FAIL_RETRY_MS) return
+        val stream = try { streamFor(src) } catch (e: Exception) {
+            Log.w(TAG, "prefetch ${src.optString("provider")}: ${e.message}")
+            return
+        }
+        warm(stream)
+    }
+
+    /** Reads the first bytes of a stream into the cache the player reads through. */
+    private fun warm(stream: Stream) {
+        val cache = prefetchCache ?: return
+        if (stream.hls || !warmed.add(stream.url)) return
+        try {
+            val upstream = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+                .setDefaultRequestProperties(stream.headers)
+            val ds = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(upstream).createDataSource()
+            CacheWriter(ds, DataSpec.Builder().setUri(stream.url).setPosition(0).setLength(WARM_BYTES).build(), null, null).cache()
+        } catch (e: Exception) {
+            warmed.remove(stream.url)
+            Log.w(TAG, "prefetch bytes: ${e.message}")
+        }
+    }
+
+    private fun streamKey(src: JSONObject) = "${src.optString("provider")}|${src.optString("identifier")}"
+
+    /** The stream for a source: the prefetched one while it is fresh (or the
+     *  lookup already under way), else a new lookup. Blocking. */
+    private fun streamFor(src: JSONObject, fresh: Boolean = false): Stream {
+        val key = streamKey(src)
+        val provider = src.optString("provider")
+        var created = false
+        val entry = synchronized(streamCache) {
+            val old = streamCache[key]
+            if (!fresh && old != null && !old.future.isCompletedExceptionally &&
+                System.currentTimeMillis() - old.at < streamTtlMs(provider)
+            ) old
+            else StreamEntry(System.currentTimeMillis(), CompletableFuture()).also { streamCache[key] = it; created = true }
+        }
+        // Only the thread that made the entry looks the stream up; others wait on it.
+        if (created) {
+            try {
+                entry.future.complete(Resolvers.resolve(provider, src.optString("identifier"), src.optString("embed_url")))
+            } catch (e: Throwable) {
+                entry.future.completeExceptionally(e)
+            }
+        }
+        return try {
+            entry.future.get(45, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: ExecutionException) {
+            throw (e.cause as? Exception) ?: e
+        }
     }
 
     private fun mount(s: JSONObject, key: String, startAt: Long) {
@@ -393,7 +551,7 @@ class PlaybackDevice(
         // JSON null must not become the text "null".
         val artist = if (s.isNull("artist")) "" else s.optString("artist")
         // Fetched alongside the stream resolve; the lock screen shows it with the title.
-        val coverFetch = io.submit<ByteArray?> { Http.bytes("$server/api/entries/$entryId/cover") }
+        val coverFetch = io.submit<ByteArray?> { coverCache[entryId] ?: Http.bytes("$server/api/entries/$entryId/cover") }
         val autoplay = s.optBoolean("playing")
         io.execute {
             var failure = "no playable source"
@@ -420,7 +578,7 @@ class PlaybackDevice(
                         main.post { if (gen == generation) playSpotify(s, src, id, startAt, autoplay, title, artist, coverOf(coverFetch)) }
                         return@execute
                     }
-                    val stream = Resolvers.resolve(src.optString("provider"), src.optString("identifier"), src.optString("embed_url"))
+                    val stream = streamFor(src)
                     mark("resolved(${src.optString("provider")})")
                     Log.i(TAG, "entry $entryId: ${src.optString("provider")} resolved")
                     main.post { if (gen == generation) play(s, src, stream, startAt, autoplay, title, artist, coverOf(coverFetch)) }
@@ -482,6 +640,7 @@ class PlaybackDevice(
         player.playWhenReady = lastSnapPlaying
         ready = true
         failStreak = 0
+        lastSnapshot?.let { prefetchNext(it) }
         // What this device actually plays: the source switcher marks it.
         report(
             JSONObject().put("playing", lastSnapPlaying).put("position_ms", from).put(
@@ -514,6 +673,7 @@ class PlaybackDevice(
         spArtist = artist
         ready = true
         failStreak = 0
+        lastSnapshot?.let { prefetchNext(it) }
         spotifyForeground(title to artist)
         applyVolume(s)
         report(
@@ -607,6 +767,9 @@ class PlaybackDevice(
     private fun recover(error: PlaybackException) {
         val s = lastSnapshot ?: return
         val key = mountedKey ?: return
+        // The stream we had is what failed (an expired URL, say): look it up afresh.
+        streamCache.clear()
+        warmed.clear()
         if (retries++ < 2) {
             mount(JSONObject(s.toString()).put("playing", player.playWhenReady), key, player.currentPosition)
         } else if (!endedReported) {
