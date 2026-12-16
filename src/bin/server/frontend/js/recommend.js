@@ -247,7 +247,15 @@ export const Recommend = (() => {
       return tracks.map((t) => ({ ...t, origin: { path: names, detail: ShuffleMix.TIER_LABEL[t.mix] ?? null } }));
     }
     if (p.type === "blend") return blend(d, p, n, { ...ctx, path: [...ctx.path, id], names });
-    return radio(p, n, { ...ctx, names });
+    // A radio that can't answer (Soloist down, the edge without one) falls
+    // back to the shuffle mix, so the queue keeps going. Inside a blend the
+    // other parts take its share instead (`blend`).
+    return radio(p, n, { ...ctx, names }).catch((err) => {
+      const mix = ctx.path.length ? null : d.profiles.find((q) => q.type === "mix");
+      if (!mix) throw err;
+      console.warn(`Radio profile "${p.name}" failed; using "${mix.name}"`, err);
+      return produce(d, mix.id, n, ctx);
+    });
   }
 
   /// A blend's batch: each part's share of `n`, asked in order, each

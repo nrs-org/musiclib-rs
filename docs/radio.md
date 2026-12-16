@@ -149,6 +149,72 @@ The radio endpoints take `{"seeds", "skip", "limit", "options"}`; `options`
 When Soloist is unreachable or the station does not load, the endpoint answers
 `502` with the `soloist ctl` error.
 
+### One Soloist for the PC and the edge
+
+Spotify gives one login per Soloist data directory, and pairing needs a
+Spotify app on the same LAN, so a VPS can't be paired directly. Pair on the
+PC, then move the data directory:
+
+1. Pair as above. The login is stored in `~/.local/share/soloist`: `settings/`
+   **and `cache/`** (the stored session lives in `cache/`; without it the
+   daemon logs "No session to restore").
+2. Stop the PC daemon for good (`soloist.enable = false`). Two daemons with
+   one data directory share one device identity.
+3. Copy it to the VPS, without the crash reports and runtime files:
+
+   ```sh
+   rsync -a --exclude crashpad --exclude .lock --exclude 'ws.*' \
+     ~/.local/share/soloist/ vps:/var/lib/soloist/
+   ```
+
+4. Make the Soloist build a Nix GC root (`nix-store --realise <path>
+   --add-root /opt/soloist`) and run it as a system service. The key goes in
+   a root-only file; Soloist takes it only as an argument, so a wrapper reads
+   it. Bind the WebSocket API to the tailnet address, never a public one: it
+   has no login. Reading a station needs no audio device.
+
+   ```ini
+   # /etc/systemd/system/soloist.service
+   [Unit]
+   Description=Spotify Soloist (radio source)
+   After=network-online.target tailscaled.service
+   Wants=network-online.target
+
+   [Service]
+   User=soloist
+   StateDirectory=soloist
+   ProtectProc=invisible
+   ExecStart=/bin/sh -c 'exec /opt/soloist/bin/soloist --api-key "$(cat /etc/soloist/api-key)" --device-name vps-soloist --data-dir /var/lib/soloist --ws 100.x.y.z:9090'
+   Restart=on-failure
+   RestartSec=5
+   # 10 = expired build (90 days): restarting cannot help.
+   RestartPreventExitStatus=10
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+5. Tell the edge where it is (a drop-in for `musiclib-edge.service`), and the
+   PC server the same address if it should read from it:
+
+   ```ini
+   [Service]
+   Environment=SOLOIST_BIN=/opt/soloist/bin/soloist
+   Environment=SOLOIST_WS=100.x.y.z:9090
+   ```
+
+The edge answers `POST /api/radio/spotify` only when `SOLOIST_WS` or
+`SOLOIST_BIN` is set (otherwise it says "pc only", as for the other
+sources). It matches the station to the snapshot's library and never
+imports: a station track the library lacks is skipped (the edge database is
+replaced on every sync). YouTube radio stays on the PC. A single radio
+profile that fails (Soloist down) falls back to the shuffle mix; in a blend,
+the other parts take over its share.
+
+The PC server and the edge each serialize their own harvests, not each
+other's. Two stations read at the same moment on one daemon would collide;
+that needs both to be in use at once.
+
 ## Signing in to YouTube
 
 Signed in, YouTube personalizes both YouTube sources, and a batch with no

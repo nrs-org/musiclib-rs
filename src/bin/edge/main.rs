@@ -59,7 +59,7 @@ use musiclib_rs::{
         pool::Familiar,
         recommend_profiles::Store,
         respond::{self, HyperResponse, PING},
-        spotify_auth, youtube,
+        spotify_auth, spotify_radio, youtube,
     },
 };
 use serde::Deserialize;
@@ -588,8 +588,15 @@ async fn route_request(edge: Arc<Edge>, req: Request<Incoming>) -> Result<HyperR
     let Some(core) = core else {
         return Ok(unavailable());
     };
-    if let Some(response) = library::route(&core, &method, &path, &query, body, |_| {}).await {
+    if let Some(response) =
+        library::route(&core, &method, &path, &query, body.clone(), |_| {}).await
+    {
         return Ok(response);
+    }
+    // Spotify radio, read from the Soloist daemon beside the edge: matched
+    // to this snapshot only, never imported (the PC does that).
+    if path == spotify_radio::PATH && spotify_radio::configured() {
+        return Ok(spotify_radio::route_matching_only(&core.db, &method, &body).await);
     }
     // The NRS drawer reads a 404 from `/api/nrs/*` as "no NRS here" and
     // hides itself. Anything else the PC's server answers (importing, jobs,

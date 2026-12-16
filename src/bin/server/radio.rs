@@ -33,17 +33,16 @@ use std::{
 };
 
 use hyper::{Method, StatusCode};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::warn;
 
 use musiclib_rs::{
     pipeline::{ingest, state::StubInfo},
+    player::radio as player_radio,
     providers::types::EntryType,
 };
 
 use crate::{
-    entries::component_members,
     jobs::{JobMeta, Trigger},
     player::{fetch_options_dir, spawn_ingest_job},
     respond::{self, HyperResponse},
@@ -53,65 +52,14 @@ use crate::{
 /// Fetch options for importing radio tracks: the track, its album and
 /// artists as stubs, no discographies.
 const IMPORT_FETCH_OPTIONS: &str = "no_fetch_discography";
-const DEFAULT_LIMIT: usize = 20;
 
-#[derive(Deserialize)]
-pub struct RadioRequest {
-    pub seeds: Vec<i64>,
-    #[serde(default)]
-    pub skip: Vec<i64>,
-    #[serde(default)]
-    limit: Option<usize>,
-    #[serde(default)]
-    pub options: RadioOptions,
-}
-
-/// A profile's choices for its radio; see the module docs.
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(default)]
-pub struct RadioOptions {
-    pub signed_in: bool,
-    pub import: bool,
-    pub related: bool,
-    pub fallback: bool,
-}
-
-impl Default for RadioOptions {
-    fn default() -> Self {
-        Self {
-            signed_in: true,
-            import: true,
-            related: true,
-            fallback: true,
-        }
-    }
-}
-
-impl RadioRequest {
-    pub fn limit(&self) -> usize {
-        self.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, 100)
-    }
-}
+pub use musiclib_rs::player::radio::{RadioRequest, RadioTrack};
 
 /// A radio source: its tracks' provider (`entry_source.source`) and its
 /// name in job labels.
 pub struct Source {
     pub provider: &'static str,
     pub label: &'static str,
-}
-
-/// One radio track, by its canonical source URL.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct RadioTrack {
-    pub url: String,
-    pub name: Option<String>,
-    pub artists: Vec<String>,
-    pub album: Option<String>,
-    /// Whether to import it when the library lacks it. Off for tracks that
-    /// only count once in the library (youtube.com's related videos, which
-    /// aren't all music).
-    #[serde(skip)]
-    pub import: bool,
 }
 
 /// The POST handler around `recommend`, for source `name`.
@@ -137,32 +85,14 @@ where
 }
 
 /// The first of `seeds` with a live `source` identifier that `pick`
-/// accepts in its identity component, preferring the seed's own sources:
-/// `(entry, identifier, what pick returned)`.
+/// accepts in its identity component (`player::radio::find_seed`).
 pub async fn find_seed(
     state: &Arc<AppState>,
     seeds: &[i64],
     source: &str,
     pick: impl Fn(&str) -> Option<String>,
 ) -> anyhow::Result<Option<(i64, String, String)>> {
-    for &seed in seeds {
-        let members = component_members(&state.db, seed).await?;
-        let pairs: Vec<(String, String)> = state
-            .db
-            .pairs_by_entry_ids(&members)
-            .await?
-            .into_iter()
-            .filter(|(s, id)| s == source && pick(id).is_some())
-            .collect();
-        let mut rows = state.db.source_rows_for_pairs(&pairs).await?;
-        rows.retain(|r| r.gone_at.is_none());
-        rows.sort_by_key(|r| (r.entry_id != seed, r.identifier.clone()));
-        if let Some(row) = rows.into_iter().next() {
-            let picked = pick(&row.identifier).expect("filtered to accepted identifiers");
-            return Ok(Some((seed, row.identifier, picked)));
-        }
-    }
-    Ok(None)
+    musiclib_rs::player::radio::find_seed(&state.db, seeds, source, pick).await
 }
 
 /// Matches `tracks` (identifiers of `source`'s provider) to the library, picks the
@@ -177,18 +107,7 @@ pub async fn answer(
     req: &RadioRequest,
     extra: Value,
 ) -> anyhow::Result<Value> {
-    let pairs: Vec<(String, String)> = tracks
-        .iter()
-        .map(|t| (source.provider.to_string(), t.url.clone()))
-        .collect();
-    let mut in_library: HashMap<String, i64> = state
-        .db
-        .source_rows_for_pairs(&pairs)
-        .await?
-        .into_iter()
-        .filter(|r| r.gone_at.is_none())
-        .map(|r| (r.identifier, r.entry_id))
-        .collect();
+    let mut in_library = player_radio::in_library(&state.db, source.provider, tracks).await?;
 
     // Tracks the library lacks are saved as stubs at once, so this answer
     // can recommend them; the import below fills them in.
@@ -199,22 +118,8 @@ pub async fn answer(
     let stubbed = save_stubs(state, source.label, &missing).await;
     in_library.extend(stubbed.iter().map(|(url, &id)| (url.clone(), id)));
 
-    let mut ids: Vec<i64> = in_library.values().copied().collect();
-    ids.extend(&req.skip);
-    ids.extend(seed_entry);
-    let groups = state.db.display_groups(&ids).await?;
-    let mut taken: HashSet<i64> = req
-        .skip
-        .iter()
-        .chain(seed_entry.as_ref())
-        .map(|&id| groups.group_of(id))
-        .collect();
-    let entries: Vec<i64> = tracks
-        .iter()
-        .filter_map(|t| in_library.get(&t.url).copied())
-        .filter(|&id| taken.insert(groups.group_of(id)))
-        .take(req.limit())
-        .collect();
+    let entries =
+        player_radio::pick_entries(&state.db, tracks, &in_library, seed_entry, req).await?;
 
     let importing = import(state, source.label, &missing, seed_url).await;
 

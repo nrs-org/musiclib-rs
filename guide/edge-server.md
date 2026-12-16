@@ -11,7 +11,8 @@ smaller server, the **edge server**, on a cheap VPS. A free tier is enough.
 ## What it does
 
 - **Plays music.** Browse, search, shuffle, playlists and the play log all
-  work. No audio goes through the VPS: your browser plays it straight from
+  work. [Spotify radio](../docs/radio.md#one-soloist-for-the-pc-and-the-edge)
+  works too, if you run a Soloist next to the edge. No audio goes through the VPS: your browser plays it straight from
   YouTube, Spotify and the others.
 - **Keeps your PC as the main copy.** Edits you make on the edge (plays,
   playlists, preferred versions) are sent back to the PC.
@@ -20,8 +21,8 @@ smaller server, the **edge server**, on a cheap VPS. A free tier is enough.
 
 ## What it can't do
 
-Import, update, find sources, fix duplicates, or anything that needs the
-providers. Those only work on your PC. On the edge, they answer "pc only" and
+Import, update, find sources, fix duplicates, YouTube radio, or anything that
+needs the providers. Those only work on your PC. On the edge, they answer "pc only" and
 the player hides them.
 
 ## How it stays in step
