@@ -4,6 +4,10 @@ A self-hosted music library and player. musiclib-rs imports music metadata
 from MusicBrainz, Discogs, Spotify, YouTube and more, merges the duplicates,
 keeps it current, and plays it back in a web player.
 
+**Status**: *Experimental* experimental software. Expect to use an AI coding
+agent to aid with troubleshooting. You are probably the second person to touch
+this software anyway.
+
 ## Why
 
 There are N video sharing platforms and M music streaming services.
@@ -32,9 +36,12 @@ upstream APIs.
 - **Optionally connect to [NRS](guide/usage.md#with-or-without-nrs)**, a separate scoring app.
   musiclib-rs doesn't need it.
 
-## Documentation
+## Guide (AI-generated)
 
-Read these in order:
+New here? Start with the [tutorial](guide/tutorial.md): one artist imported
+and playing, in about an hour.
+
+The rest, in order:
 
 1. [How it fits together](guide/architecture.md): the pieces, and what each is for.
 2. [The ideas behind musiclib](guide/concepts.md): entries, sources, editions, and how duplicates are handled.
@@ -54,6 +61,9 @@ handoffs are in [`docs/`](docs/). They describe how things work and why;
 they aren't a user manual.
 
 ## Contributing
+
+Human-written docs are greatly appreciated, enhancements to the ML
+learned-matcher and the softmatch process are also valuable to us.
 
 See the [developer guide](docs/DEV.md) for building, testing and the
 workflow. `CLAUDE.md` describes the architecture for coding agents and is a
