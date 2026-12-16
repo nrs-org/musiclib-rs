@@ -664,6 +664,7 @@ export const Player = (() => {
   // `setStageMode`) — this overlay is the whole point.
   function syncStagePosition() {
     if (!stageMode || !stageMountEl || dockEl.hidden) return;
+    if (dockEl.classList.contains("docked")) return; // in the page flow: nothing to track
     // The placeholder is otherwise empty — give it the dock's height so
     // `#view-player` has real content to scroll when the full queue runs
     // past the viewport (the scroll listener below then moves the dock).
@@ -687,6 +688,31 @@ export const Player = (() => {
   // only overlaying keeps a live YouTube iframe or Spotify SDK session
   // running exactly like it already does across a Library-mode
   // navigation.
+  //
+  // Phones are the exception: there the dock really is moved into the stage
+  // (`placeDock`) and scrolls with the page. A fixed box follows the scroll
+  // through events that arrive after the compositor has already moved the
+  // page, so it trailed the content. A reparent reloads a cross-origin
+  // embed, which only costs the phone a restart of a web-mounted video when
+  // it enters or leaves Player mode (the native app mounts no embeds).
+  const phoneMq = matchMedia("(max-width: 760px)");
+  const dockHome = dockEl.parentNode;
+  function placeDock() {
+    const inFlow = stageMode && !!stageMountEl && phoneMq.matches;
+    if (inFlow) {
+      if (dockEl.parentNode !== stageMountEl) stageMountEl.appendChild(dockEl);
+      stageMountEl.style.height = "";
+      for (const k of ["left", "top", "width", "right", "bottom"]) dockEl.style[k] = "";
+    } else if (dockEl.parentNode !== dockHome) {
+      dockHome.appendChild(dockEl);
+    }
+    dockEl.classList.toggle("docked", inFlow);
+  }
+  phoneMq.addEventListener("change", () => {
+    placeDock();
+    syncStagePosition();
+  });
+
   function setStageMode(active, stageHost) {
     if (active === stageMode) return;
     if (!active && stageMountEl) stageMountEl.style.height = "";
@@ -694,6 +720,7 @@ export const Player = (() => {
     stageMountEl = active ? stageHost : null;
     document.body.classList.toggle("player-stage", active);
     dockEl.classList.toggle("stage", active);
+    placeDock();
     if (active) {
       expandedBeforeStage = expanded;
       setExpanded(true);

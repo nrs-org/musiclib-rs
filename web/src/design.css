@@ -113,6 +113,10 @@ html[data-server="edge"] [data-mode="add"] { display: none !important; }
      Now playing page (stage mode) gives it the page. It keeps playing. */#player-dock:not(.stage) { position: fixed; left: -200vw; top: 0; width: 320px; max-height: none; opacity: 0; pointer-events: none; }
 
   #view-player { padding-top: 12px; }
+
+  /* Phone stage: the dock sits inside the page (see `placeDock`), so it
+     scrolls with the content instead of being a fixed box that follows it. */
+  #player-dock.docked { position: static; width: auto; max-height: none; z-index: auto; box-shadow: none; opacity: 1; pointer-events: auto; }
   }
 
 
