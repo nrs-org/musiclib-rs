@@ -617,6 +617,7 @@ export const Playlists = (() => {
     showIndex,
     show,
     addButton,
+    pick,
     // The mode switcher: back to the playlist last shown, else the index.
     open: () =>
       shownId == null
