@@ -32,12 +32,21 @@ export async function viewEntry(entryId, opts = {}) {
     btn.setAttribute("aria-selected", "false");
   }
 
-  // A slow server: show a placeholder instead of the old page frozen in place.
-  const cancelSkeleton = afterDelay(() => {
+  // Another entry's page is on screen: replace it at once, so it never shows
+  // (and then swaps) while this one loads. Re-rendering the entry already
+  // shown (after an edit) keeps the old page up unless the server is slow.
+  const showSkeleton = () => {
     if (S.activeId !== entryId) return;
     S.cardEls = null;
     mainEl.replaceChildren(skeletonPage());
-  });
+  };
+  let cancelSkeleton;
+  if (S.detailsId !== entryId) {
+    showSkeleton();
+    cancelSkeleton = () => {};
+  } else {
+    cancelSkeleton = afterDelay(showSkeleton);
+  }
   let entry;
   try {
     entry = await api(`/api/entries/${entryId}`);

@@ -9,7 +9,11 @@ html {
   /* No pull-to-refresh or rubber-banding: a reload would cut the playing
      track in the installed app. */
   overscroll-behavior-y: none;
+  /* A stray wide element must never make the page scroll sideways. `clip`
+     (unlike `hidden`) leaves sticky headers working. */
+  overflow-x: clip;
 }
+body { overflow-x: clip; }
 
 /* No 300ms tap delay, no double-tap zoom on controls. */button, a, input, select, summary, label, [role="button"], [role="tab"], [role="option"] { touch-action: manipulation; }
 

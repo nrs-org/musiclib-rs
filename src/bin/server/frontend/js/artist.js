@@ -180,13 +180,13 @@ export function artistTrackRow(t, queue, { showDate = true } = {}) {
     el(
       "div",
       {
-        className: "manifest-row" + (playing ? " is-playing" : ""),
+        className: "manifest-row max-[760px]:grid max-[760px]:grid-cols-[24px_34px_minmax(0,1fr)_24px_24px] max-[760px]:gap-x-2 max-[760px]:gap-y-0 max-[760px]:items-center" + (playing ? " is-playing" : ""),
         "data-entry-id": String(t.entry_id),
         "data-dim": t.playable ? null : "",
       },
       [
         el("button", {
-          className: "manifest-play flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent [.manifest-row.is-playing_&]:text-secondary active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:hidden",
+          className: "manifest-play flex-none max-[760px]:col-start-1 max-[760px]:row-start-1 max-[760px]:row-span-2 flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent [.manifest-row.is-playing_&]:text-secondary active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:hidden",
           type: "button",
           disabled: !t.playable,
           "aria-label": playing ? "Pause" : "Play",
@@ -197,24 +197,24 @@ export function artistTrackRow(t, queue, { showDate = true } = {}) {
               }
             : null,
         }, [playIcon]),
-        artBox(t.entry_id, "track-thumb w-8.5 h-8.5 rounded-[3px] max-[760px]:[.playlist-row_&]:cursor-pointer max-[760px]:[.playlist-row_&]:w-13 max-[760px]:[.playlist-row_&]:h-13 max-[760px]:[.playlist-row_&]:rounded-[6px] max-[760px]:[.playlist-row_&]:flex-none", t.title),
+        artBox(t.entry_id, "track-thumb max-[760px]:col-start-2 max-[760px]:row-start-1 max-[760px]:row-span-2 w-8.5 h-8.5 rounded-[3px] max-[760px]:[.playlist-row_&]:cursor-pointer max-[760px]:[.playlist-row_&]:w-13 max-[760px]:[.playlist-row_&]:h-13 max-[760px]:[.playlist-row_&]:rounded-[6px] max-[760px]:[.playlist-row_&]:flex-none", t.title),
         el("button", {
-          className: "manifest-title flex-1 text-left bg-transparent border-0 p-1 -m-1 [font:inherit] text-inherit cursor-pointer [overflow-wrap:anywhere] hover:underline [.manifest-row.is-playing_&]:text-secondary [.manifest-row[data-dim]_&]:text-base-content/48 [.playlist-row-text_&]:flex-none [.playlist-row-text_&]:max-w-full [.manifest-row.is-playing_&]:font-medium max-[760px]:[.playlist-row_&]:text-[17px] max-[760px]:[.playlist-row_&]:leading-[1.25] max-[760px]:[.playlist-row_&]:font-[550] max-[760px]:[.playlist-row_&]:p-0.5 max-[760px]:[.playlist-row_&]:-m-0.5",
+          className: "manifest-title flex-1 max-[760px]:col-start-3 max-[760px]:row-start-1 max-[760px]:min-w-0 text-left bg-transparent border-0 p-1 -m-1 [font:inherit] text-inherit cursor-pointer [overflow-wrap:anywhere] hover:underline [.manifest-row.is-playing_&]:text-secondary [.manifest-row[data-dim]_&]:text-base-content/48 [.playlist-row-text_&]:flex-none [.playlist-row-text_&]:max-w-full [.manifest-row.is-playing_&]:font-medium max-[760px]:[.playlist-row_&]:text-[17px] max-[760px]:[.playlist-row_&]:leading-[1.25] max-[760px]:[.playlist-row_&]:font-[550] max-[760px]:[.playlist-row_&]:p-0.5 max-[760px]:[.playlist-row_&]:-m-0.5",
           type: "button",
           text: t.title || "(untitled)",
           onclick: () => viewEntry(t.entry_id),
         }),
-        !t.main && t.roles.length ? el("span", { className: "manifest-role flex-none font-sans text-[10px] text-base-content/48 border border-base-300 py-0 px-[5px]", text: t.roles.join(", ") }) : null,
+        !t.main && t.roles.length ? el("span", { className: "manifest-role flex-none max-[760px]:hidden font-sans text-[10px] text-base-content/48 border border-base-300 py-0 px-[5px]", text: t.roles.join(", ") }) : null,
         showDate ? el("span", { className: "manifest-date flex-none font-sans text-[11px] text-base-content/48 text-right min-w-[10ch] max-[560px]:hidden", text: friendlyDate(t.release_date) || "—" }) : null,
-        el("span", { className: "manifest-plays flex-none font-sans text-[11px] text-base-content/48 text-right min-w-[7ch]", text: t.plays ? plural(t.plays, "play") : "" }),
+        el("span", { className: "manifest-plays flex-none max-[760px]:col-start-3 max-[760px]:row-start-2 max-[760px]:text-left max-[760px]:min-w-0 font-sans text-[11px] text-base-content/48 text-right min-w-[7ch]", text: t.plays ? plural(t.plays, "play") : "" }),
         el("button", {
-          className: "manifest-queue flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent aria-expanded:bg-(--paper-deeper) aria-expanded:text-base-content active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-9 max-[760px]:[.playlist-row_&]:min-w-9 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:min-h-11 max-[760px]:[.playlist-row_&]:-mr-1.5",
+          className: "manifest-queue flex-none max-[760px]:col-start-4 max-[760px]:row-start-1 max-[760px]:row-span-2 flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent aria-expanded:bg-(--paper-deeper) aria-expanded:text-base-content active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-9 max-[760px]:[.playlist-row_&]:min-w-9 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:min-h-11 max-[760px]:[.playlist-row_&]:-mr-1.5",
           type: "button",
           disabled: !t.playable,
           "aria-label": "Add to queue",
           onclick: t.playable ? () => queueTrack(t.entry_id, t.title) : null,
         }, [queueIcon]),
-        Playlists.addButton("manifest-queue flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent aria-expanded:bg-(--paper-deeper) aria-expanded:text-base-content active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-9 max-[760px]:[.playlist-row_&]:min-w-9 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:min-h-11 max-[760px]:[.playlist-row_&]:-mr-1.5", `Add ${t.title || "track"} to a playlist`, () => [t.entry_id]),
+        Playlists.addButton("manifest-queue flex-none max-[760px]:col-start-5 max-[760px]:row-start-1 max-[760px]:row-span-2 flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent aria-expanded:bg-(--paper-deeper) aria-expanded:text-base-content active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-9 max-[760px]:[.playlist-row_&]:min-w-9 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:min-h-11 max-[760px]:[.playlist-row_&]:-mr-1.5", `Add ${t.title || "track"} to a playlist`, () => [t.entry_id]),
       ]
     ),
   ]);
