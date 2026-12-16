@@ -3,6 +3,7 @@
 # "One Soloist for the PC and the edge"). Uses the same SSH config as
 # ./deploy-edge.
 #
+#   scripts/edge-soloist.sh setup    once: make the VPS run Soloist as a service
 #   scripts/edge-soloist.sh status   is it running and logged in, which build
 #   scripts/edge-soloist.sh update   copy this PC's Soloist build to the VPS
 #                                    and restart (builds last 90 days)
@@ -25,7 +26,7 @@ root=/opt/soloist       # GC root of the running build on the VPS
 data=/var/lib/soloist   # its data directory on the VPS
 unit=soloist.service
 
-usage() { echo "Usage: $0 status|update|reauth" >&2; exit 2; }
+usage() { echo "Usage: $0 setup|status|update|reauth" >&2; exit 2; }
 [[ $# -eq 1 ]] || usage
 [[ -r "$config" ]] || { echo "Set up $config first (docs/plan-edge-server.md)." >&2; exit 1; }
 
@@ -48,12 +49,9 @@ status() {
   remote "$root/bin/soloist ctl -w $ws status" || echo "(daemon not reachable)"
 }
 
-update() {
-  local pkg=${SOLOIST_PKG:-}
-  if [[ -z $pkg ]]; then
-    echo "Building the current nixpkgs#soloist…"
-    pkg=$(nix build nixpkgs#soloist --no-link --print-out-paths)
-  fi
+# Puts `$1` (a Soloist store path) on the VPS and pins it at $root.
+push_pkg() {
+  local pkg=$1
   [[ $pkg =~ ^/nix/store/[a-z0-9]{32}-soloist-[0-9.]+$ && -x $pkg/bin/soloist ]] \
     || { echo "Not a Soloist store path: $pkg" >&2; exit 1; }
   echo "Deploying $pkg ($("$pkg/bin/soloist" -V 2>&1 | head -2 | tr '\n' ' '))"
@@ -62,9 +60,73 @@ update() {
     | remote 'xargs -r -n1 nix-store --realise >/dev/null || true'
   NIX_SSHOPTS="-F $config -S $socket" nix copy --no-check-sigs --substitute-on-destination \
     --to "ssh://$host?remote-program=sudo%20-n%20nix-store" "$pkg"
-  remote "sudo -n nix-store --realise $pkg --add-root $root >/dev/null && sudo -n systemctl restart $unit"
+  remote "sudo -n mkdir -p $(dirname "$root") && sudo -n nix-store --realise $pkg --add-root $root >/dev/null"
+}
+
+update() {
+  local pkg=${SOLOIST_PKG:-}
+  if [[ -z $pkg ]]; then
+    echo "Building the current nixpkgs#soloist…"
+    pkg=$(nix build nixpkgs#soloist --no-link --print-out-paths)
+  fi
+  push_pkg "$pkg"
+  remote "sudo -n systemctl restart $unit"
   sleep 5
   status
+}
+
+# Once: pin the build, run it as a system service with its own user, move the
+# login a hand-started daemon already holds, and point the edge at it.
+setup() {
+  [[ -r $key_file ]] || { echo "No API key at $key_file." >&2; exit 1; }
+  local pkg=${SOLOIST_PKG:-}
+  [[ -n $pkg ]] || pkg=$(dirname "$(dirname "$(readlink -f "$(command -v soloist)")")")
+  local ip=${ws%:*}
+  remote "tailscale ip -4" | grep -qx "$ip" \
+    || { echo "The VPS's tailnet address is not $ip (set SOLOIST_WS=ADDR:PORT)." >&2; exit 1; }
+  push_pkg "$pkg"
+
+  echo "== user, key, data"
+  remote "id soloist >/dev/null 2>&1 || sudo -n useradd --system --home-dir $data --shell /usr/sbin/nologin soloist"
+  remote "sudo -n install -d -m 755 /etc/soloist && sudo -n install -m 600 -o soloist -g soloist /dev/stdin /etc/soloist/api-key" < "$key_file"
+  # A daemon started by hand holds the login: stop it, take its directory.
+  remote "pkill -f '[s]oloist.*--ws' || true"
+  sleep 2
+  remote "if [ ! -e $data/cache ] && [ -d \$HOME/soloist-edge/cache ]; then
+      sudo -n mkdir -p $data && sudo -n cp -a \$HOME/soloist-edge/. $data/ &&
+      sudo -n rm -rf $data/crashpad $data/.lock $data/ws.addr $data/ws.port;
+    fi; sudo -n mkdir -p $data && sudo -n chown -R soloist: $data"
+
+  echo "== service"
+  remote "sudo -n tee /etc/systemd/system/$unit >/dev/null" <<UNIT
+[Unit]
+Description=Spotify Soloist (radio source for the edge)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=soloist
+StateDirectory=soloist
+ProtectProc=invisible
+ExecStart=/bin/sh -c 'exec $root/bin/soloist --api-key "\$(cat /etc/soloist/api-key)" --device-name $name --data-dir $data --ws $ws'
+Restart=on-failure
+RestartSec=5
+# 10 = expired build (90 days): restarting cannot help.
+RestartPreventExitStatus=10
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  remote "sudo -n install -d /etc/systemd/system/musiclib-edge.service.d && sudo -n tee /etc/systemd/system/musiclib-edge.service.d/soloist.conf >/dev/null" <<CONF
+[Service]
+Environment=SOLOIST_BIN=$root/bin/soloist
+Environment=SOLOIST_WS=$ws
+CONF
+  remote "sudo -n systemctl daemon-reload && sudo -n systemctl enable --now $unit"
+  sleep 5
+  status
+  echo
+  echo "The edge reads SOLOIST_* when it next restarts: run ./deploy-edge (the radio route is in the new build)."
 }
 
 reauth() {
@@ -89,6 +151,7 @@ reauth() {
 }
 
 case $1 in
+  setup) setup ;;
   status) status ;;
   update) update ;;
   reauth) reauth ;;
