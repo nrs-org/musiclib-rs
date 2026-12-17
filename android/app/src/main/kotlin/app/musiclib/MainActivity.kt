@@ -81,8 +81,48 @@ class MainActivity : ComponentActivity() {
         // The page calls the tailnet server itself: once the embedded node runs,
         // route only *.ts.net through it (the Workers origin and everything else
         // stay direct). Until then the page loads and its requests go the system way.
-        Tailnet.whenRunning { addr -> routeWebViewThrough(addr) }
-        web.loadUrl(APP_URL)
+        // The node needs a few seconds to join the tailnet; loading the page
+        // before that only shows "no connection". So with a node built in, hold
+        // the page back behind a spinner until it runs (or give up waiting, e.g.
+        // when it needs a sign-in, and load it the system way).
+        if (!TailnetBridge.built) {
+            web.loadUrl(APP_URL)
+            return
+        }
+        val splash = FrameLayout(this).apply {
+            setBackgroundColor(0xFF13111F.toInt())
+            addView(
+                android.widget.LinearLayout(this@MainActivity).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    gravity = android.view.Gravity.CENTER
+                    addView(android.widget.ProgressBar(this@MainActivity))
+                    addView(
+                        android.widget.TextView(this@MainActivity).apply {
+                            text = "Connecting to your tailnet…"
+                            setTextColor(0xFFCCCCCC.toInt())
+                            gravity = android.view.Gravity.CENTER
+                            setPadding(0, 32, 0, 0)
+                        },
+                    )
+                },
+                FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT),
+            )
+        }
+        frame.addView(splash, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        var loaded = false
+        val loadPage = {
+            if (!loaded) {
+                loaded = true
+                web.loadUrl(APP_URL)
+                // Let the first paint land before the spinner goes away.
+                web.postDelayed({ frame.removeView(splash) }, 600)
+            }
+        }
+        Tailnet.whenRunning { addr ->
+            routeWebViewThrough(addr)
+            loadPage()
+        }
+        web.postDelayed({ loadPage() }, NODE_WAIT_MS)
     }
 
     private fun routeWebViewThrough(addr: String) {
@@ -129,6 +169,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         // Milestone default; a settings screen comes later.
+        const val NODE_WAIT_MS = 20_000L
         const val APP_URL = "https://musiclib-rs.btmxh.workers.dev/"
     }
 }
