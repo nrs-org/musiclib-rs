@@ -27,12 +27,14 @@ Endpoints:
     A mix's tracks, in the /radio shape. <playlist_id> may be "supermix":
     the account's own Supermix (or else its first mix).
 
-  GET /youtube/next/<video_id>[?signed_out=1]
+  GET /youtube/next/<video_id>[?signed_out=1][&want=<n>]
     youtube.com's (not YouTube Music's) watch page for the video, read from
     the InnerTube API: {"playlist_id", "title", "personalized", "tracks",
     "related"}. "tracks" is the video's Mix (the RD<video_id> playlist the
     watch page autoplays), the seed left out; "related" is the "Up next"
-    sidebar's videos, which aren't all music. Tracks are in the /radio
+    sidebar's videos, which aren't all music. A Mix answers one window of
+    about 25 videos; with want, it is read deeper (the same Mix, window
+    after window, at most four calls) until n videos are in. Tracks are in the /radio
     shape, "artists" being the channel. Personalized when signed in with
     YouTube cookies (below).
 
@@ -608,26 +610,54 @@ def channel_name(name: "str | None") -> list:
     return [name[: -len(" - Topic")] if name.endswith(" - Topic") else name]
 
 
-def youtube_next(video_id: str, signed_out: bool = False) -> dict:
-    """youtube.com's watch-next answer for `video_id` in its Mix."""
+# How many `next` calls one Mix read makes at most (the first, plus pages).
+MIX_MAX_PAGES = 4
+
+
+def mix_track(v: dict) -> dict:
+    return {
+        "video_id": v["videoId"],
+        "title": text_of(v.get("title")),
+        "artists": channel_name(text_of(v.get("longBylineText")) or text_of(v.get("shortBylineText"))),
+        "album": None,
+        "video_type": None,
+    }
+
+
+def youtube_next(video_id: str, signed_out: bool = False, want: int = 0) -> dict:
+    """youtube.com's watch-next answer for `video_id` in its Mix. A single
+    answer holds one window of the Mix (about 25 videos); with `want`, the
+    Mix is read deeper, as the watch page does when it nears the window's
+    end: `next` again for the window's last video, in the same playlist (up
+    to `MIX_MAX_PAGES` calls, stopping once `want` videos are in or a page
+    brings nothing new)."""
     playlist_id = "RD" + video_id
     cookie = None if signed_out else fresh_cookie()
-    d = innertube("next", {"videoId": video_id, "playlistId": playlist_id}, cookie)
+    body = {"videoId": video_id, "playlistId": playlist_id}
+    d = innertube("next", body, cookie)
     watch = d.get("contents", {}).get("twoColumnWatchNextResults", {})
     mix = watch.get("playlist", {}).get("playlist", {})
     tracks, seen = [], {video_id}
-    for item in mix.get("contents") or []:
-        v = item.get("playlistPanelVideoRenderer")
-        if not v or not v.get("videoId") or v["videoId"] in seen:
-            continue
-        seen.add(v["videoId"])
-        tracks.append({
-            "video_id": v["videoId"],
-            "title": text_of(v.get("title")),
-            "artists": channel_name(text_of(v.get("longBylineText")) or text_of(v.get("shortBylineText"))),
-            "album": None,
-            "video_type": None,
-        })
+    page, last = d, None
+    for n in range(MIX_MAX_PAGES):
+        if n:
+            page = innertube("next", last, cookie)
+        panel = page.get("contents", {}).get("twoColumnWatchNextResults", {}).get("playlist", {}).get("playlist", {})
+        fresh, last = 0, None
+        for item in panel.get("contents") or []:
+            v = item.get("playlistPanelVideoRenderer")
+            if not v or not v.get("videoId"):
+                continue
+            end = v.get("navigationEndpoint", {}).get("watchEndpoint", {})
+            if end.get("videoId"):
+                last = {k: end[k] for k in ("videoId", "playlistId", "index", "params") if k in end}
+            if v["videoId"] in seen:
+                continue
+            seen.add(v["videoId"])
+            tracks.append(mix_track(v))
+            fresh += 1
+        if not want or len(tracks) >= want or not fresh or not last:
+            break
     related = []
     results = watch.get("secondaryResults", {}).get("secondaryResults", {}).get("results") or []
     for item in results:
@@ -952,7 +982,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 signed_out = bool(query.get("signed_out"))
-                self._send_json(200, json.dumps(youtube_next(video_id, signed_out)).encode())
+                want = int((query.get("want") or ["0"])[0])
+                self._send_json(200, json.dumps(youtube_next(video_id, signed_out, want)).encode())
             except Exception as exc:
                 self._send_error(500, str(exc))
         elif path.startswith("/radio/"):

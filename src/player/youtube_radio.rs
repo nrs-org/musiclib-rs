@@ -76,7 +76,7 @@ impl Flavor {
         let path = match (self, key) {
             (Self::Music, SUPERMIX) => format!("/mixes/{SUPERMIX}?limit={RADIO_LENGTH}"),
             (Self::Music, video) => format!("/radio/{video}?limit={RADIO_LENGTH}"),
-            (Self::Web, video) => format!("/youtube/next/{video}?"),
+            (Self::Web, video) => format!("/youtube/next/{video}?want={RADIO_LENGTH}"),
         };
         if signed_in {
             path
