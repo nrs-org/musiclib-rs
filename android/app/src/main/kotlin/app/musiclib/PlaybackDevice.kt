@@ -111,6 +111,8 @@ class PlaybackDevice(
     private var generation = 0
     private var lastSeekSeq = -1L
     private var lastSnapPlaying = false
+    /** The newest snapshot's `play_seq`, echoed in reports so the server can drop a stale "playing". */
+    @Volatile private var playSeq = 0L
     /** A seek that arrived while the stream was still resolving (nothing to seek yet). */
     private var pendingSeek: Long? = null
     private var ready = false          // the current track is loaded and may be reported on
@@ -263,7 +265,7 @@ class PlaybackDevice(
     }
 
     private fun report(fields: JSONObject) {
-        fields.put("device_id", deviceId).put("track_seq", trackSeq)
+        fields.put("device_id", deviceId).put("track_seq", trackSeq).put("play_seq", playSeq)
         if (fields.optBoolean("ended")) postReliably("/api/playback/report", fields) else post("/api/playback/report", fields)
     }
 
@@ -312,6 +314,7 @@ class PlaybackDevice(
 
     private fun onSnapshot(s: JSONObject) {
         lastSnapshot = s
+        playSeq = s.optLong("play_seq")
         val active = s.optString("active_device") == deviceId
         val current = s.optJSONObject("current")
         if (!active || current == null) {

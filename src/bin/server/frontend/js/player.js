@@ -178,7 +178,8 @@ export const Player = (() => {
 
   function report(fields) {
     if (!isActive() || mountedTrackSeq == null) return;
-    Remote.report({ track_seq: mountedTrackSeq, ...fields });
+    // `play_seq` lets the server drop a "playing" sent before this page heard of a pause.
+    Remote.report({ track_seq: mountedTrackSeq, play_seq: snap?.play_seq, ...fields });
   }
 
   // Natural end of track, or an unplayable source to skip past: the

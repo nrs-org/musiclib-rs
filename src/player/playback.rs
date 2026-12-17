@@ -457,6 +457,13 @@ struct Session {
     position_at: Option<Instant>,
     duration_ms: Option<u64>,
     seek_seq: u64,
+    /// Bumped whenever the server itself flips `playing` (a command, a
+    /// dropped connection, the queue running out). Devices echo the last
+    /// one they saw in their reports, so a `playing` that was sent before
+    /// the device heard about the flip is told apart from a real change
+    /// and dropped; otherwise a stale "playing" report undoes a pause and
+    /// the two keep overwriting each other.
+    play_seq: u64,
     /// `None` until some device seeds it from its old local settings.
     volume: Option<Volume>,
     active_device: Option<String>,
@@ -518,6 +525,9 @@ impl Session {
 
     fn set_playing(&mut self, playing: bool) {
         self.freeze();
+        if self.playing != playing {
+            self.play_seq += 1;
+        }
         self.playing = playing;
     }
 
@@ -572,6 +582,7 @@ impl Session {
             "position_ms": self.position_now(),
             "duration_ms": self.duration_ms,
             "seek_seq": self.seek_seq,
+            "play_seq": self.play_seq,
             "shuffled": self.queue.shuffled,
             "repeat": self.queue.repeat,
             "has_prev": self.queue.has_prev(),
@@ -1562,6 +1573,11 @@ struct Report {
     track_seq: u64,
     #[serde(default)]
     playing: Option<bool>,
+    /// The snapshot's `play_seq` the device had seen when it sent this;
+    /// older than the session's means `playing` predates a server-side
+    /// change and is ignored. Absent (older clients): always taken.
+    #[serde(default)]
+    play_seq: Option<u64>,
     #[serde(default)]
     position_ms: Option<u64>,
     #[serde(default)]
@@ -1639,13 +1655,17 @@ fn apply_report(s: &mut Session, r: Report) -> bool {
         changed = true;
     }
     let expected = s.position_now();
+    let fresh = r.play_seq.is_none_or(|q| q >= s.play_seq);
     if let Some(p) = r.playing
+        && fresh
         && p != s.playing
     {
         s.playing = p;
         changed = true;
     }
-    if let Some(pos) = r.position_ms {
+    if let Some(pos) = r.position_ms
+        && fresh
+    {
         changed |= pos.abs_diff(expected) > DRIFT_TOLERANCE_MS;
         s.position_ms = pos;
         s.position_at = Some(Instant::now());
@@ -1669,6 +1689,36 @@ mod tests {
             source: None,
             origin: None,
         }
+    }
+
+    #[test]
+    fn stale_playing_report_does_not_undo_a_pause() {
+        let (_dir, hub) = playing_hub();
+        let mut s = hub.lock();
+        let seen = s.play_seq;
+        s.set_playing(false);
+        let report = |playing, play_seq, track_seq| Report {
+            device_id: "a".into(),
+            track_seq,
+            play_seq,
+            playing: Some(playing),
+            position_ms: Some(1000),
+            duration_ms: None,
+            mounted: None,
+            ended: false,
+            next: None,
+        };
+        let seq = s.track_seq;
+        // Sent before the device heard of the pause.
+        apply_report(&mut s, report(true, Some(seen), seq));
+        assert!(!s.playing);
+        // Sent after: a real change by the device itself.
+        let now = s.play_seq;
+        apply_report(&mut s, report(true, Some(now), seq));
+        assert!(s.playing);
+        // Older clients don't send one.
+        apply_report(&mut s, report(false, None, seq));
+        assert!(!s.playing);
     }
 
     #[tokio::test]
@@ -2371,6 +2421,7 @@ mod tests {
         let ended = |seq| Report {
             device_id: "a".into(),
             track_seq: seq,
+            play_seq: None,
             playing: None,
             position_ms: None,
             duration_ms: None,
@@ -2462,6 +2513,7 @@ mod tests {
         let advanced = |seq, entry_id| Report {
             device_id: "a".into(),
             track_seq: seq,
+            play_seq: None,
             playing: None,
             position_ms: None,
             duration_ms: None,
@@ -2507,6 +2559,7 @@ mod tests {
             Report {
                 device_id: "a".into(),
                 track_seq: seq,
+                play_seq: None,
                 playing: None,
                 position_ms: None,
                 duration_ms: None,
@@ -2567,6 +2620,7 @@ mod tests {
         let progress = |pos| Report {
             device_id: "a".into(),
             track_seq: 1,
+            play_seq: None,
             playing: Some(true),
             position_ms: Some(pos),
             duration_ms: None,
