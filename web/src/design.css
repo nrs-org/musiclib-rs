@@ -21,7 +21,7 @@
 .bar-btn-badge { background: var(--color-accent); box-shadow: 0 0 0 2px var(--color-base-200); }
 .bar-range { --range-fill: var(--color-primary); }
 .bar-range:focus-visible { --range-fill: var(--color-secondary); }
-.bar-range::-webkit-slider-runnable-track, .bar-range::-moz-range-track { background: linear-gradient(to right, var(--range-fill) var(--fill), var(--color-base-300) var(--fill)); }
+.bar-range::-webkit-slider-runnable-track, .bar-range::-moz-range-track { background: var(--bar-bg); }
 .bar-range::-webkit-slider-thumb { background: var(--color-primary); }
 .bar-range::-moz-range-thumb { background: var(--color-primary); }
 .player-bar-title { font-family: var(--font-display); font-weight: 650; letter-spacing: -.01em; }

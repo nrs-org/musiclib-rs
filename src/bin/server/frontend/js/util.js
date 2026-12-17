@@ -42,6 +42,23 @@ function flattenRange(node) {
   paintRange(node);
 }
 
+// The hover preview on flat sliders (`--hover`, see pages.css): where the
+// pointer is along the bar, as the value it would set. The invisible
+// thumb is 12px, so the value runs between its centers.
+const THUMB_PX = 12;
+document.addEventListener("pointermove", (e) => {
+  const t = e.target;
+  if (!(t instanceof HTMLInputElement) || !t.classList.contains("bar-range") || t.disabled || e.pointerType === "touch") return;
+  const r = t.getBoundingClientRect();
+  const span = r.width - THUMB_PX;
+  if (span <= 0) return;
+  const pct = Math.min(1, Math.max(0, (e.clientX - r.left - THUMB_PX / 2) / span)) * 100;
+  t.style.setProperty("--hover", `${pct}%`);
+});
+document.addEventListener("pointerout", (e) => {
+  if (e.target instanceof HTMLInputElement && e.target.classList.contains("bar-range")) e.target.style.removeProperty("--hover");
+});
+
 function daisify(node) {
   if (node.hasAttribute("data-bare")) return;
   const tag = node.tagName.toLowerCase();

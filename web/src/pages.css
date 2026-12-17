@@ -1923,26 +1923,31 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
     background: transparent;
     cursor: pointer;
     --fill: 0%;
+    /* Where the pointer hovers (`util.js`): the stretch between it and the
+       value is drawn as a faint preview of the fill, since the thumb is
+       hidden. Without a pointer it equals the value, so the band is empty. */
+    --hover: var(--fill);
     --range-fill: var(--ink-soft);
+    --bar-bg: linear-gradient(to right,
+      var(--range-fill) min(var(--fill), var(--hover)),
+      color-mix(in oklab, color-mix(in oklab, var(--range-fill) 55%, white) 60%, transparent) min(var(--fill), var(--hover)) max(var(--fill), var(--hover)),
+      var(--rail) max(var(--fill), var(--hover)));
   }
 
-  .bar-range:active:not(:disabled),
-.bar-range:focus-visible { --range-fill: var(--verdigris); }
-  @media (hover: hover) {
-    .bar-range:hover:not(:disabled) { --range-fill: var(--verdigris); }}
+  .bar-range:focus-visible { --range-fill: var(--verdigris); }
 
   .bar-range:disabled { opacity: 0.35; cursor: default; }
 
   .bar-range::-webkit-slider-runnable-track {
     height: 4px;
     border-radius: 2px;
-    background: linear-gradient(to right, var(--range-fill) var(--fill), var(--rail) var(--fill));
+    background: var(--bar-bg);
   }
 
   .bar-range::-moz-range-track {
     height: 4px;
     border-radius: 2px;
-    background: linear-gradient(to right, var(--range-fill) var(--fill), var(--rail) var(--fill));
+    background: var(--bar-bg);
   }
 
   .bar-range::-webkit-slider-thumb {
