@@ -439,7 +439,7 @@ export function createGraphEditor() {
   let currentEntryId = null;
   let currentEntryType = null;
   let currentSoftLinkedIds = [];
-  const labelEl = el("p", { className: "merge-label font-sans text-[11px] text-secondary mt-0 mr-0 mb-2 ml-0", text: "Relations" });
+  const labelEl = el("p", { className: "merge-label font-sans text-[11px] text-secondary mt-0 mr-0 mb-2 ml-0 [#view-graph_&]:hidden", text: "Relations" });
   const hintEl = el("p", { className: "merge-picker-hint text-base-content/68 text-[12px] mt-0 mr-0 mb-2 ml-0" });
   // Song view draws the anchor's song as a tree: one node per recording
   // (duplicate uploads collapsed, see `expanded`), each version under
@@ -471,7 +471,7 @@ export function createGraphEditor() {
       if (!present(node.entry_id)) nodes.push({ ...node });
     }
   }
-  const graphHost = el("div", { className: "dedup-graph relative border border-base-300 bg-base-200 mb-2.5 w-full h-[320px] overflow-hidden [&.drag-over]:border-primary [&.drag-over]:[box-shadow:inset_0_0_0_1px_var(--brass)] [#view-graph_&]:flex-1 [#view-graph_&]:min-h-0 [#view-graph_&]:h-auto [#view-graph_&]:mb-0 [&.tool-cut]:cursor-crosshair" });
+  const graphHost = el("div", { className: "dedup-graph relative border border-base-300 bg-base-200 mb-2.5 w-full h-[60vh] min-h-[420px] overflow-hidden [&.drag-over]:border-primary [&.drag-over]:[box-shadow:inset_0_0_0_1px_var(--brass)] [#view-graph_&]:flex-1 [#view-graph_&]:min-h-[max(360px,calc(100vh-26rem))] [#view-graph_&]:h-auto [#view-graph_&]:mb-0 [&.tool-cut]:cursor-crosshair" });
   const detailPanel = el("div", { className: "graph-detail-panel [#view-graph_&]:absolute [#view-graph_&]:left-0 [#view-graph_&]:right-0 [#view-graph_&]:bottom-0 [#view-graph_&]:max-h-[28vh] [#view-graph_&]:overflow-y-auto [#view-graph_&]:[box-shadow:0_-6px_16px_rgba(0,_0,_0,_0.18)] border border-base-300 bg-base-200 p-2.5 mb-2.5" }, [
     el("p", { className: "graph-detail-empty text-base-content/48 text-[12px] m-0", text: "Click a node for details." }),
   ]);
@@ -523,11 +523,32 @@ export function createGraphEditor() {
   const stage = el("div", { className: "graph-stage [#view-graph_&]:relative [#view-graph_&]:flex [#view-graph_&]:flex-col [#view-graph_&]:flex-1 [#view-graph_&]:min-h-0" }, [graphHost, detailPanel]);
   const songLegend = buildSongLegend();
   const rawLegend = buildGraphLegend();
-  section.appendChild(labelEl);
-  section.appendChild(hintEl);
-  section.appendChild(songLegend);
-  section.appendChild(rawLegend);
-  section.appendChild(toolbar);
+  // Floats over the canvas corner in the Graph tab; a plain block elsewhere.
+  const controls = el("div", { className: "graph-controls" });
+  const backBtn = el("button", {
+    type: "button",
+    text: "← Details",
+    className: "btn btn-sm graph-back",
+    title: "Back to the entry's details",
+    onclick: () => document.querySelector('[data-entry-tab="details"]')?.click(),
+  });
+  section.appendChild(controls);
+  controls.appendChild(labelEl);
+  controls.appendChild(hintEl);
+  // The key takes a line or two of height the canvas needs: fold it away.
+  const legendPop = el("div", { className: "graph-legend-pop", hidden: true }, [songLegend, rawLegend]);
+  const legendBtn = el("button", {
+    className: "btn btn-sm",
+    type: "button",
+    text: "Legend",
+    onclick: () => {
+      legendPop.hidden = !legendPop.hidden;
+    },
+  });
+  const legendBox = el("div", { className: "graph-legend-box" }, [legendBtn, legendPop]);
+  toolbar.prepend(backBtn);
+  toolbar.appendChild(legendBox);
+  controls.appendChild(toolbar);
 
   const HINTS = {
     view: "Click a version for its details. Shift+click focuses the graph on it. Switch to Edit to change the song.",
@@ -550,11 +571,12 @@ export function createGraphEditor() {
     undoBtn.title = undoStack.length ? `Undo: ${undoStack[undoStack.length - 1].label} (Ctrl+Z)` : "Nothing to undo";
     redoBtn.title = redoStack.length ? `Redo: ${redoStack[redoStack.length - 1].label} (Ctrl+Shift+Z)` : "Nothing to redo";
     let hint = editing ? HINTS[tool] : HINTS.view;
-    if (editing && tool === "cut" && viewMode === "song") {
+    if (editing && tool === "cut" && renderedViewMode === "song") {
       hint = "Drag across lines to detach the versions at their ends. Middle-drag pans.";
     }
     if (pickParent) hint = "Click the version they were made from. Esc cancels.";
     hintEl.textContent = hint;
+    controls.classList.toggle("is-editing", editing);
     graphHost.classList.toggle("tool-cut", editing && tool === "cut");
     graphHost.classList.toggle("tool-connect", editing && tool === "connect");
   }
@@ -1077,6 +1099,9 @@ export function createGraphEditor() {
   // translate half depends on the node's (possibly still-moving)
   // position.
   let currentZoomK = 1;
+  // Set once the user pans or zooms; until then a resize of the canvas
+  // (the page laying out after the first fit) re-frames the graph.
+  let cameraMovedByUser = false;
   function labelTransform(d) {
     return `translate(${d.x},${d.y}) scale(${1 / currentZoomK})`;
   }
@@ -1087,6 +1112,7 @@ export function createGraphEditor() {
     // only the wheel and the middle button move the camera then.
     .filter((event) => event.type === "wheel" || event.button === 1 || !(editing && tool === "cut"))
     .on("zoom", (event) => {
+      if (event.sourceEvent) cameraMovedByUser = true;
       viewport.setAttribute("transform", event.transform.toString());
       currentZoomK = event.transform.k;
       d3.select(labelLayer).selectAll(".node-label").attr("transform", labelTransform);
@@ -1108,6 +1134,7 @@ export function createGraphEditor() {
   // positions and pan/scale to fit it, with a mild zoom-in cap so a
   // single-node graph doesn't fill the container edge-to-edge.
   function fitToContent() {
+    cameraMovedByUser = false;
     const nodes = Array.from(currentNodesById.values());
     if (!nodes.length) return;
     const minX = Math.min(...nodes.map((n) => n.x));
@@ -1124,10 +1151,13 @@ export function createGraphEditor() {
     // reserved in screen pixels: half a label's width beside the
     // outermost nodes, two lines below the lowest.
     const sidePad = 22 * LABEL_CHAR_WIDTH * 0.5 + 8;
-    const topPad = GRAPH_NODE_RADIUS + 12;
+    const floating = graphHost.closest("#view-graph") ? controls.offsetHeight + 12 : 0;
+    const topPad = GRAPH_NODE_RADIUS + 12 + floating;
     const bottomPad = LABEL_OFFSET_Y + LABEL_LINE_HEIGHT * 2 + 8;
+    // A few close nodes should fill the canvas (cap 2); a lone node
+    // keeps the mild cap so it isn't blown up edge to edge.
     const scale = Math.min(
-      1.5,
+      nodes.length > 1 ? 2 : 1.5,
       Math.max(w - 2 * sidePad, 50) / Math.max(maxX - minX, 1),
       Math.max(h - topPad - bottomPad, 50) / Math.max(maxY - minY, 1)
     );
@@ -1138,6 +1168,20 @@ export function createGraphEditor() {
       .duration(300)
       .call(zoomBehavior.transform, d3.zoomIdentity.translate(tx, ty).scale(scale));
   }
+
+  // The controls float over the canvas: re-frame when they change height.
+  new ResizeObserver(() => {
+    if (!cameraMovedByUser && graphHost.offsetParent) fitToContent();
+  }).observe(controls);
+
+  let observedSize = "";
+  new ResizeObserver(() => {
+    const r = graphHost.getBoundingClientRect();
+    const size = `${Math.round(r.width)}x${Math.round(r.height)}`;
+    if (size === observedSize || r.width < 50 || cameraMovedByUser) return;
+    observedSize = size;
+    fitToContent();
+  }).observe(graphHost);
 
   function showHoverLabel(d) {
     const t = d3.zoomTransform(svg);
@@ -1845,7 +1889,20 @@ export function createGraphEditor() {
     rememberLayout();
     if (!keepCamera) {
       if (savedCamera) {
-        d3.select(svg).call(zoomBehavior.transform, d3.zoomIdentity.translate(savedCamera.x, savedCamera.y).scale(savedCamera.k));
+        const saved = d3.zoomIdentity.translate(savedCamera.x, savedCamera.y).scale(savedCamera.k);
+        d3.select(svg).call(zoomBehavior.transform, saved);
+        // A camera saved under another canvas size can leave nodes
+        // off-screen; keep it only when everything is still in view.
+        const box = graphHost.getBoundingClientRect();
+        const cover = detailPanel.parentElement === stage ? detailPanel.offsetHeight : 0;
+        const inView = nodes.every((n) => {
+          const [x, y] = saved.apply([n.x, n.y]);
+          // The controls float over the top of the canvas in the Graph tab.
+          const under = graphHost.closest("#view-graph") ? (controls.offsetHeight || 60) + 16 : 0;
+          return x > 0 && y > under && x < box.width && y < box.height - cover;
+        });
+        if (box.width > 50 && !inView) fitToContent();
+        else cameraMovedByUser = true;
       } else {
         fitToContent();
       }
@@ -2572,12 +2629,14 @@ export function createGraphEditor() {
       return;
     }
     const identityRows = [];
-    if (viewMode === "song") {
+    // `viewMode` is the toggle; what's drawn is raw whenever the entry has no song.
+    if (renderedViewMode === "song") {
       const children = [...new Set(edges.filter((e) => e.edgeType === "tree").map((e) => e.child))];
       if (children.length) {
         detachNodes(children.map((id) => currentNodesById.get(String(id))).filter(Boolean));
       }
       for (const e of edges.filter((e) => e.edgeType === "identity")) separateUpload(e.target.entry_id);
+      if (!children.length && !edges.some((e) => e.edgeType === "identity")) flash("Nothing editable on those lines.");
       return;
     }
     const rows = [];

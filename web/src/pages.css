@@ -822,10 +822,13 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
   /* ---------- graph mode: the same editor, given a full screen instead of
      a 320px box inside the entry-detail card ---------- */#view-graph {
-    height: 100%;
+    /* Fills what's left of the entry page under its tabs. */
+    position: relative;
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: 24px 28px;
+    padding: 0;
     overflow: hidden;
   }
 
@@ -2277,3 +2280,52 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
 
 
     #player-dock { right: 10px; left: 10px; width: auto; }}
+
+/* Graph tab: the canvas fills #view-graph (see design.css); the controls
+   float over its top-left corner. */
+#view-graph .merge-section,
+#view-graph .graph-stage { flex: 1; min-height: 0; margin: 0; position: relative; display: flex; flex-direction: column; }
+#view-graph .dedup-graph { flex: 1; min-height: 0; height: auto; margin: 0; border: 0; }
+#view-graph .graph-controls {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  z-index: 6;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  padding: 6px 10px 2px;
+  border: 1px solid var(--color-base-300);
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--color-base-100) 90%, transparent);
+  backdrop-filter: blur(6px);
+}
+#view-graph .graph-controls .graph-toolbar { margin-bottom: 4px; }
+#view-graph .graph-controls .merge-picker-hint { margin-bottom: 4px; }
+#view-graph .graph-controls:not(.is-editing) .merge-picker-hint { display: none; }
+.graph-back { display: none; }
+#view-graph .graph-back { display: inline-flex; }
+/* The legend is a button in the toolbar row that opens a popover. */
+.graph-legend-box { position: relative; margin-left: auto; }
+.graph-legend-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 8;
+  min-width: max-content;
+  padding: 8px 10px;
+  border: 1px solid var(--color-base-300);
+  border-radius: 8px;
+  background: var(--color-base-100);
+}
+.graph-legend-pop[hidden] { display: none; }
+
+/* Graph tab: the entry page is one viewport tall; the tabs keep their row. */
+body[data-tab="graph"] #view-entry {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--topbar-h) - var(--tabbar-h) - var(--player-bar-h));
+  padding-bottom: 12px;
+}
+body[data-tab="graph"] #view-entry[hidden] { display: none; }
+body[data-tab="graph"] #view-entry > .tabs { flex: none; }

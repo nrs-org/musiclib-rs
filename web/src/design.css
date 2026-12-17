@@ -58,8 +58,6 @@ html[data-server="edge"] [data-mode="add"] { display: none !important; }
 .invite p.lede { font-size: clamp(26px, 4vw, 38px); }
 #view-entry { max-width: 1100px; }
 
-#view-graph { height: calc(100dvh - var(--topbar-h) - var(--bar-h) - 150px); min-height: 460px; padding: 0; }
-
 /* Player page */#view-player { height: auto; overflow: visible; padding-top: 24px; }
 
 /* Add: import and activity side by side */
@@ -89,7 +87,7 @@ html[data-server="edge"] [data-mode="add"] { display: none !important; }
   #view-search .results { grid-template-columns: 1fr; }
     #view-search #search { font-size: 16px; }
 
-  #view-graph { height: calc(100dvh - var(--topbar-h) - var(--tabbar-h) - var(--bar-h) - 90px); min-height: 360px; }
+
 
   /* Mini player: sits on the tab bar; tap it for the full Now playing page. */.player-bar {
     bottom: var(--tabbar-h); height: var(--player-bar-h);
