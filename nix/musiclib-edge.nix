@@ -3,22 +3,36 @@
 # libffi that the full server builds with.
 {
   lib,
+  runCommand,
   craneLib,
+  ui-css,
   pkg-config,
   openssl,
 }:
 
 let
+  # The player stylesheet is generated (nix/ui-css.nix), not committed:
+  # lay it into the source that `include_dir!` embeds.
+  src =
+    runCommand "musiclib-edge-src"
+      {
+        base = lib.fileset.toSource {
+          root = ../.;
+          fileset = lib.fileset.unions [
+            ../Cargo.toml
+            ../Cargo.lock
+            ../src
+          ];
+        };
+      }
+      ''
+        cp -r $base $out
+        chmod -R u+w $out
+        install -Dm644 ${ui-css}/ui.css $out/src/bin/server/frontend/css/ui.css
+      '';
   commonArgs = {
     pname = "musiclib-edge";
-    src = lib.fileset.toSource {
-      root = ../.;
-      fileset = lib.fileset.unions [
-        ../Cargo.toml
-        ../Cargo.lock
-        ../src
-      ];
-    };
+    inherit src;
     strictDeps = true;
     cargoExtraArgs = "--locked --no-default-features --bin edge";
     nativeBuildInputs = [ pkg-config ];

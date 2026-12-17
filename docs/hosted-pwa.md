@@ -35,7 +35,7 @@ redeploy, remove and re-add the installed app so Android registers it.
 ## Build and deploy
 
 ```sh
-npm --prefix web run build          # current ui.css
+npm --prefix web run build          # generate ui.css (gitignored; Nix builds it itself)
 python3 scripts/build-hosted.py     # writes dist/musiclib/
 cd dist/musiclib                    # the Worker name (musiclib-rs) is in cloudflare.config.ts
 cf auth login                       # once

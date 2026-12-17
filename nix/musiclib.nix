@@ -1,6 +1,8 @@
 {
   lib,
+  runCommand,
   craneLib,
+  ui-css,
   cacert,
   pkg-config,
   libffi,
@@ -8,17 +10,29 @@
 }:
 
 let
+  # The player stylesheet is generated (nix/ui-css.nix), not committed:
+  # lay it into the source that `include_dir!` embeds.
+  src =
+    runCommand "musiclib-src"
+      {
+        base = lib.fileset.toSource {
+          root = ../.;
+          fileset = lib.fileset.unions [
+            ../Cargo.toml
+            ../Cargo.lock
+            ../src
+            # Tests read the example match script.
+            ../config
+          ];
+        };
+      }
+      ''
+        cp -r $base $out
+        chmod -R u+w $out
+        install -Dm644 ${ui-css}/ui.css $out/src/bin/server/frontend/css/ui.css
+      '';
   commonArgs = {
-    src = lib.fileset.toSource {
-      root = ../.;
-      fileset = lib.fileset.unions [
-        ../Cargo.toml
-        ../Cargo.lock
-        ../src
-        # Tests read the example match script.
-        ../config
-      ];
-    };
+    inherit src;
     strictDeps = true;
     # match.rhai loads its matcher library through the ffi module.
     cargoExtraArgs = "--locked --features ffi-system";

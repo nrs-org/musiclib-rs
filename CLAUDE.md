@@ -7,6 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 # Build / test / lint
 cargo build
+# The player stylesheet is generated, not committed (Nix builds it itself):
+npm --prefix web install && npm --prefix web run build   # before cargo run on a fresh checkout
 cargo test
 cargo test <test_name>     # run a single test
 cargo clippy

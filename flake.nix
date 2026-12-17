@@ -30,10 +30,17 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         rec {
-          musiclib = pkgs.callPackage ./nix/musiclib.nix { craneLib = crane.mkLib pkgs; };
+          ui-css = pkgs.callPackage ./nix/ui-css.nix { };
+          musiclib = pkgs.callPackage ./nix/musiclib.nix {
+            craneLib = crane.mkLib pkgs;
+            inherit ui-css;
+          };
           ytdlp-server = pkgs.callPackage ./nix/ytdlp-server.nix { inherit musiclib; };
           ytmusicapi-server = pkgs.callPackage ./nix/ytmusicapi-server.nix { };
-          musiclib-edge = pkgs.callPackage ./nix/musiclib-edge.nix { craneLib = crane.mkLib pkgs; };
+          musiclib-edge = pkgs.callPackage ./nix/musiclib-edge.nix {
+            craneLib = crane.mkLib pkgs;
+            inherit ui-css;
+          };
           musiclib-edge-discord = pkgs.callPackage ./nix/edge-discord.nix { inherit musiclib-edge; };
           default = musiclib;
         }
