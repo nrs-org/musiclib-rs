@@ -13,6 +13,9 @@
 const LIST_KEY = "backends";
 const LAST_KEY = "backend_last";
 const PROBE_MS = 2500;
+// The first probe of a session may be the first packet over a fresh tailnet
+// path (the app's embedded node just started): that takes several seconds.
+const FIRST_PROBE_MS = 12_000;
 const WATCH_MS = 15_000;
 
 /** @typedef {{ name: string, url: string }} Server */
@@ -59,9 +62,9 @@ export const Backend = (() => {
     return active + path;
   }
 
-  async function probe(/** @type {string} */ base) {
+  async function probe(/** @type {string} */ base, ms = PROBE_MS) {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), PROBE_MS);
+    const timer = setTimeout(() => ctl.abort(), ms);
     try {
       const res = await fetch(base + "/api/capabilities", { signal: ctl.signal, cache: "no-store" });
       if (!res.ok) errors.set(base, `answered ${res.status}`);
@@ -94,7 +97,7 @@ export const Backend = (() => {
   /** Probes every server; moves to the first one up if the active one is not. */
   async function check() {
     if (!hosted || !servers.length) return;
-    const results = await Promise.all(servers.map(async (b) => [b.url, await probe(b.url)]));
+    const results = await Promise.all(servers.map(async (b) => [b.url, await probe(b.url, firstCheck ? FIRST_PROBE_MS : PROBE_MS)]));
     for (const [base, ok] of results) up.set(base, ok);
     const first = servers[0].url;
     if (!up.get(active)) {
