@@ -786,6 +786,13 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
     font-size: 11px;
     padding: 5px 10px;
     cursor: pointer;
+    /* Long titles wrap inside the strip instead of running off its edge. */
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    text-align: start;
+    justify-content: flex-start;
+    overflow-wrap: anywhere;
   }
 
   @media (hover: hover) {

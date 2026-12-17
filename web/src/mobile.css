@@ -108,7 +108,7 @@ main#main { padding-left: var(--safe-l); padding-right: var(--safe-r); }
 /* Narrow screens: small controls keep their look but get a ~40px hit area. */
 @media (max-width: 760px) {
   .move-btn { min-width: 40px; min-height: 40px; }
-  .prefer-toggle, .split-even, .player-dock-queue-remove { min-height: 40px; }
+  .prefer-toggle, .find-btn, .split-even, .player-dock-queue-remove { min-height: 40px; }
   .player-dock-queue-remove { min-width: 40px; }
   .chip-x, .player-bar-volume-mute, #player-bar-shuffle, #player-bar-repeat { position: relative; }
   .chip-x::after, .player-bar-volume-mute::after { content: ""; position: absolute; inset: -12px; }
