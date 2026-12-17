@@ -15,6 +15,33 @@ const CONTROL_CLASS = {
   password: "input input-sm",
   number: "input input-sm",
 };
+/// Sets the `--fill` the flat bar paints its filled part from.
+export function paintRange(input) {
+  const min = Number(input.min) || 0;
+  const span = (Number(input.max) || 100) - min;
+  const pct = span > 0 ? ((Number(input.value) - min) / span) * 100 : 0;
+  input.style.setProperty("--fill", `${pct}%`);
+}
+
+// Sliders are flat bars (`.bar-range`: the thumb is only the drag handle),
+// kept painted when the user drags and when code sets `.value`.
+function flattenRange(node) {
+  node.classList.add("bar-range");
+  const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  Object.defineProperty(node, "value", {
+    configurable: true,
+    get() {
+      return own.get.call(this);
+    },
+    set(v) {
+      own.set.call(this, v);
+      paintRange(this);
+    },
+  });
+  node.addEventListener("input", () => paintRange(node));
+  paintRange(node);
+}
+
 function daisify(node) {
   if (node.hasAttribute("data-bare")) return;
   const tag = node.tagName.toLowerCase();
@@ -22,6 +49,7 @@ function daisify(node) {
   const kind = tag === "input" ? node.type : tag;
   const cls = CONTROL_CLASS[kind];
   if (cls) node.className = `${cls} ${node.className}`.trim();
+  if (kind === "range") flattenRange(node);
 }
 
 // <details> becomes a daisyUI collapse: the summary is the title and every

@@ -1924,8 +1924,6 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
   @media (hover: hover) {
     .bar-range:hover:not(:disabled) { --range-fill: var(--verdigris); }}
 
-  .bar-range:focus-visible { outline: none; }
-
   .bar-range:disabled { opacity: 0.35; cursor: default; }
 
   .bar-range::-webkit-slider-runnable-track {
@@ -1961,18 +1959,13 @@ html[data-server="edge"] #mode-switcher [data-mode="jobs"] {
     opacity: 0;
   }
 
-  .bar-range:active:not(:disabled)::-webkit-slider-thumb,
-.bar-range:focus-visible::-webkit-slider-thumb { opacity: 1; }
-  @media (hover: hover) {
-    .bar-range:hover:not(:disabled)::-webkit-slider-thumb { opacity: 1; }}
+  /* A flat bar: the thumb stays invisible (still the drag handle) and
+     daisyUI's thumb shadow, which paints its own fill, is dropped. The
+     keyboard focus ring goes around the track instead. */
+  .bar-range::-webkit-slider-thumb,
+  .bar-range::-moz-range-thumb { opacity: 0; box-shadow: none; }
 
-  .bar-range:active:not(:disabled)::-moz-range-thumb,
-.bar-range:focus-visible::-moz-range-thumb { opacity: 1; }
-  @media (hover: hover) {
-    .bar-range:hover:not(:disabled)::-moz-range-thumb { opacity: 1; }}
-
-  .bar-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--brass); }
-  .bar-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--brass); }
+  .bar-range:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; border-radius: 2px; }
 
   .player-bar-seek {
     flex: 1;
