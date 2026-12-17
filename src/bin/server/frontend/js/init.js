@@ -1,5 +1,5 @@
 // @ts-check
-import { S } from "./state.js";
+import { S, setRecommendState } from "./state.js";
 import { api } from "./api.js";
 import { coverUrl } from "./art.js";
 import { resultsEl, searchEl, shuffleLibraryBtn, shuffleMixBtn, viewGraphEl } from "./dom.js";
@@ -56,7 +56,8 @@ Player.onChange(() => {
 Remote.subscribe(async (s) => {
   if (!s.wants_recommend || s.active_device !== Remote.playHereId) return;
   if (S.recommendInFlight || performance.now() - S.recommendFailedAt < RECOMMEND_RETRY_MS) return;
-  S.recommendInFlight = true;
+  setRecommendState({ recommendInFlight: true, recommendFailed: false });
+  let failed = false;
   try {
     const d = await Recommend.load();
     const skip = s.queue.map((r) => r.entry_id);
@@ -65,9 +66,13 @@ Remote.subscribe(async (s) => {
     await Remote.command({ type: "recommend", items: tracks.map(queueItem) });
   } catch (err) {
     console.warn("Auto-recommend failed", err);
-    S.recommendFailedAt = performance.now();
+    failed = true;
   } finally {
-    S.recommendInFlight = false;
+    setRecommendState({
+      recommendInFlight: false,
+      recommendFailed: failed,
+      ...(failed ? { recommendFailedAt: performance.now() } : {}),
+    });
   }
 });
 
@@ -78,6 +83,8 @@ Remote.subscribe((s) => {
 });
 
 Remote.connect();
+// A few mix tracks set aside, so "Shuffle all" has something to play at once.
+setTimeout(() => Recommend.warm(), 3000);
 
 // ---------- search ----------
 

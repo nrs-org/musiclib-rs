@@ -2049,7 +2049,9 @@ export const Player = (() => {
     const rows = snap?.queue || [];
     const pos = rows.findIndex((r) => r.is_current);
     const items = stageMode ? rows : rows.slice(pos + 1);
-    const key = [stageMode, hasTrack(), JSON.stringify(items)].join("|");
+    const finding = !!snap?.wants_recommend || S.recommendInFlight;
+    const failed = finding && !S.recommendInFlight && S.recommendFailed;
+    const key = [stageMode, hasTrack(), finding, failed, JSON.stringify(items)].join("|");
     if (key === lastQueueKey) return;
     lastQueueKey = key;
     dockQueueEl.innerHTML = "";
@@ -2059,7 +2061,7 @@ export const Player = (() => {
     }
     dockQueueEl.hidden = false;
     dockQueueEl.appendChild(el("p", { className: "player-dock-queue-label m-0 pt-2 pr-2.5 pb-1 pl-2.5 font-sans text-[10px] tracking-[0] normal-case text-base-content/68", text: stageMode ? "Queue" : "Up next" }));
-    if (!items.length) {
+    if (!items.length && !finding) {
       dockQueueEl.appendChild(el("p", { className: "player-dock-queue-empty m-0 pt-0 pr-2.5 pb-2.5 pl-2.5 text-[11px] text-base-content/68", text: "Nothing queued." }));
       return;
     }
@@ -2101,7 +2103,18 @@ export const Player = (() => {
         ])
       );
     }
+    if (finding) dockQueueEl.appendChild(recommendRow(failed));
   }
+
+  // The queue is running low and a top-up is on its way (or just failed).
+  function recommendRow(failed) {
+    return el("div", { className: "player-dock-queue-recommend flex items-center gap-2 py-2 px-2.5 font-sans text-[11px] text-base-content/68 border-t border-t-base-300", role: "status" }, [
+      failed ? null : el("span", { className: "loading loading-spinner loading-xs text-primary", "aria-hidden": "true" }),
+      el("span", { text: failed ? "Couldn't find more tracks. Trying again soon…" : "Finding more tracks…" }),
+    ]);
+  }
+
+  document.addEventListener("recommend-state", () => renderDockQueue());
 
   function renderDevices() {
     devicesBtn.classList.toggle("is-remote", !!snap?.active_device && !isActive() && !isHere());

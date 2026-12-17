@@ -788,7 +788,49 @@ export const Recommend = (() => {
   shuffleMixBtn.innerHTML = svgIcon("sliders", 13);
   load().catch(() => {});
 
-  return { load, generate, section };
+  // ---------- starter ----------
+
+  // "Shuffle all" starts with a few tracks of the shuffle mix, which
+  // need no network, while the full batch (radios, imports) is made. `warm`
+  // sets some aside ahead of time so even that is instant.
+  const STARTER_BATCH = 3;
+  const STARTER_MAX_AGE_MS = 10 * 60 * 1000;
+  let warmed = null; // { tracks, at }
+  let warming = null;
+
+  async function mixProfile() {
+    const d = await load();
+    const chosen = byId(d, d.shuffle);
+    return chosen?.type === "mix" ? chosen : (d.profiles.find((p) => p.type === "mix") ?? null);
+  }
+
+  /// A few tracks of the shuffle mix: the ones set aside by `warm` when
+  /// they're fresh, else made now.
+  async function starter(n = STARTER_BATCH) {
+    let tracks = warmed && Date.now() - warmed.at < STARTER_MAX_AGE_MS ? warmed.tracks : [];
+    warmed = null;
+    if (tracks.length < n) {
+      const p = await mixProfile();
+      if (!p) return [];
+      tracks = await generate(p.id, n, { use: "Shuffle all" });
+    }
+    return tracks.slice(0, n);
+  }
+
+  /// Sets a starter aside for the next "Shuffle all".
+  function warm() {
+    warming ??= (async () => {
+      const p = await mixProfile();
+      if (p) warmed = { tracks: await generate(p.id, STARTER_BATCH, { use: "Shuffle all" }), at: Date.now() };
+    })()
+      .catch(() => {})
+      .finally(() => {
+        warming = null;
+      });
+    return warming;
+  }
+
+  return { load, generate, starter, warm, section };
 })();
 
 // Auto-recommend: the server flags `wants_recommend` when fewer than a

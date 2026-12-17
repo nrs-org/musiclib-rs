@@ -8,6 +8,9 @@ export const S = {
   currentMode: "library",
   recommendInFlight: false,
   recommendFailedAt: -Infinity,
+  // The last top-up failed (cleared when one starts or lands): the queue
+  // says so instead of "finding more tracks".
+  recommendFailed: false,
   dupePanels: 0,
   debounceHandle: undefined,
   // The entry whose details are rendered in the Details tab.
@@ -15,3 +18,10 @@ export const S = {
   keepScroll: false,
   coverRev: Date.now().toString(36),
 };
+
+/// Sets the auto-recommend state and tells the queue to redraw its
+/// "finding more tracks" row (`recommend-state`).
+export function setRecommendState(patch) {
+  Object.assign(S, patch);
+  document.dispatchEvent(new CustomEvent("recommend-state"));
+}

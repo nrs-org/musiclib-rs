@@ -1,5 +1,6 @@
 // @ts-check
 import { setStatus } from "./api.js";
+import { setRecommendState } from "./state.js";
 import { Player } from "./player.js";
 import { Recommend } from "./recommend.js";
 import { Remote } from "./remote.js";
@@ -63,21 +64,53 @@ export async function queueTrack(entryId, title) {
 /// this is the closest equivalent to Spotify's Liked-Songs shuffle: a
 /// batch from the "Shuffle all" profile (see `Recommend`; the rail's
 /// dropdown picks it), played on the shared session in its order.
+///
+/// In two steps, as the full batch (radios, imports) can take a while,
+/// longer on the edge: a few tracks of the shuffle mix play at once, and
+/// the full batch is added behind them when it's ready (as the
+/// auto-recommend top-up, which it stands in for meanwhile).
+let shuffleSeq = 0;
 export async function shuffleLibrary() {
+  const seq = ++shuffleSeq;
   setStatus("Shuffling your library…");
-  let tracks = [];
+  let quick = [];
+  try {
+    quick = await Recommend.starter();
+  } catch (err) {
+    console.warn("Shuffle starter failed", err);
+  }
+  if (seq !== shuffleSeq) return;
+  if (quick.length && !(await playMixBatch(quick))) return;
+  if (quick.length) setStatus("");
+
+  setRecommendState({ recommendInFlight: true, recommendFailed: false });
+  let full = [];
+  let failure = null;
   try {
     const d = await Recommend.load();
-    tracks = await Recommend.generate(d.shuffle, d.shuffleBatch, { use: "Shuffle all" });
+    full = await Recommend.generate(d.shuffle, d.shuffleBatch, {
+      use: "Shuffle all",
+      skip: quick.map((t) => t.entry_id),
+    });
   } catch (err) {
-    setStatus(`Couldn't shuffle the library: ${err.message}`);
+    failure = err;
+  }
+  if (seq !== shuffleSeq) return; // another shuffle took over
+  setRecommendState({ recommendInFlight: false, recommendFailed: false });
+  Recommend.warm();
+  if (failure) {
+    console.warn("Shuffle all failed", failure);
+    setStatus(quick.length ? "" : `Couldn't shuffle the library: ${failure.message}`);
     return;
   }
-  if (!tracks.length) {
-    setStatus("No playable tracks found to shuffle.");
+  if (!quick.length) {
+    if (!full.length) setStatus("No playable tracks found to shuffle.");
+    else if (await playMixBatch(full)) setStatus("");
     return;
   }
-  if (await playMixBatch(tracks)) setStatus("");
+  // Dropped by the server when enough has been queued since: the
+  // auto-recommend top-up fills in later.
+  if (full.length) await playbackCommand({ type: "recommend", items: full.map(queueItem) });
 }
 
 /// Plays a `ShuffleMix` batch ("Shuffle all", or the settings preview) on
