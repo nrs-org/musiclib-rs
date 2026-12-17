@@ -1235,8 +1235,10 @@ export const Player = (() => {
       reportMounted();
     };
     surfaceEl.className =
-      "player-dock-surface relative overflow-hidden [&_iframe]:absolute [&_iframe]:inset-0 [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:border-0 [&_iframe]:block" +
-      (isSpotify ? "compact" : "video") +
+      "player-dock-surface relative overflow-hidden [&_iframe]:absolute [&_iframe]:inset-0 [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:border-0 [&_iframe]:block " +
+      (isSpotify
+        ? "compact [&.player-dock-surface]:py-5 [&.player-dock-surface]:px-4 [&.player-dock-surface]:bg-base-200 [&.player-dock-surface]:text-base-content"
+        : "video [&.player-dock-surface]:aspect-[16_/_9] [&.player-dock-surface.soundcloud]:aspect-[auto] [&.player-dock-surface.soundcloud]:h-[120px]") +
       (source.provider === "soundcloud" ? " soundcloud" : "");
     if (isSpotify) {
       provider = "spotify";
@@ -1633,7 +1635,7 @@ export const Player = (() => {
       switcherKey = key;
       switchEl.innerHTML = "";
       const findBtn = el("button", {
-        className: "btn btn-sm find-btn [.player-dock-switch_&]:ml-auto [.player-dock-switch_&]:border-dashed [.player-dock-switch_&]:bg-transparent [.player-dock-switch_&]:text-base-content/68 [.player-dock-switch_&]:font-sans [.player-dock-switch_&]:text-[11px] [.player-dock-switch_&[aria-expanded=true]]:border-solid [.player-dock-switch_&[aria-expanded=true]]:text-base-content",
+        className: "btn btn-xs find-btn [.player-dock-switch_&]:ml-auto [.player-dock-switch_&]:border [.player-dock-switch_&]:border-dashed [.player-dock-switch_&]:border-base-300 [.player-dock-switch_&]:py-1 [.player-dock-switch_&]:px-2.5 [.player-dock-switch_&]:cursor-pointer [.player-dock-switch_&]:bg-transparent [.player-dock-switch_&]:text-base-content/68 [.player-dock-switch_&]:font-sans [.player-dock-switch_&]:text-[11px] [.player-dock-switch_&[aria-expanded=true]]:border-solid [.player-dock-switch_&[aria-expanded=true]]:text-base-content",
         type: "button",
         text: "Find source",
         title: "Search YouTube Music and Spotify for this track",
