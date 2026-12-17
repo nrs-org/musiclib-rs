@@ -32,13 +32,25 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # tailscale.com needs a newer Go than the Nix shell has; use the version
-      # its go.mod asks for.
-      - uses: actions/setup-go@v5
+      # The tailnet library only changes with android/tsnet-bridge, so build it
+      # once per source state and restore it afterwards. Bump the `v1` to force
+      # a rebuild after changing the gomobile flags below.
+      - name: Restore the tailnet library
+        id: bridge
         if: matrix.variant == 'tailnet'
+        uses: actions/cache@v4
+        with:
+          path: android/app/libs/tailnet.aar
+          key: tailnet-aar-v1-${{ hashFiles('android/tsnet-bridge/**') }}
+
+      # tailscale.com needs a newer Go than the Nix shell has; use the version
+      # its go.mod asks for. Its module and build caches only matter when the
+      # library is rebuilt.
+      - uses: actions/setup-go@v5
+        if: matrix.variant == 'tailnet' && steps.bridge.outputs.cache-hit != 'true'
         with:
           go-version-file: android/tsnet-bridge/go.mod
-          cache: false
+          cache-dependency-path: android/tsnet-bridge/go.sum
 
       - uses: android-actions/setup-android@v3
         with:
@@ -51,7 +63,7 @@ jobs:
       # go.mod/go.sum pin the node and gomobile; the library lands in
       # android/app/libs, which switches the app to the real bridge.
       - name: Build the tailnet library (gomobile)
-        if: matrix.variant == 'tailnet'
+        if: matrix.variant == 'tailnet' && steps.bridge.outputs.cache-hit != 'true'
         working-directory: android/tsnet-bridge
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
@@ -66,7 +78,15 @@ jobs:
 
       # Spotify's App Remote SDK is linked, not committed (see
       # android/app/build.gradle.kts): fetch the release it names.
+      - name: Restore Spotify App Remote SDK
+        id: spotify
+        uses: actions/cache@v4
+        with:
+          path: android/app/libs/spotify-app-remote-release-0.8.0.aar
+          key: spotify-app-remote-0.8.0
+
       - name: Fetch Spotify App Remote SDK
+        if: steps.spotify.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
