@@ -12,7 +12,9 @@
 // `MUSICLIB_CORS_ORIGINS`.
 const LIST_KEY = "backends";
 const LAST_KEY = "backend_last";
-const PROBE_MS = 2500;
+// A probe over the app's embedded tailnet node costs ~5 round trips (proxy auth,
+// TCP, TLS, HTTP) at ~250 ms each on mobile data: 2.5 s was too tight.
+const PROBE_MS = 8000;
 // The first probe of a session may be the first packet over a fresh tailnet
 // path (the app's embedded node just started): that takes several seconds.
 const FIRST_PROBE_MS = 12_000;
