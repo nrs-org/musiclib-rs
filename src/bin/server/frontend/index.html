@@ -129,10 +129,15 @@
       <section id="view-playlists" class="page" hidden></section>
       <section id="view-add" class="page" hidden>
         <div class="page-head flex items-center justify-between gap-4 flex-wrap mb-4.5 max-[760px]:mb-3.5"><h1 class="page-title font-(family-name:--font-display) text-[clamp(26px,_4vw,_36px)] font-bold tracking-[-.03em] leading-[1.05] m-0 max-[760px]:text-[28px] mt-0 [.settings-view>&]:col-span-full [.page>&]:mb-4.5 [.page_.playlists-index>&]:mb-4.5 [.servers-card_&]:mb-2">Add</h1></div>
-        <div class="add-grid grid grid-cols-[minmax(0,_1fr)_minmax(0,_1fr)] gap-10 [align-items:start] max-[760px]:grid-cols-[1fr] max-[760px]:gap-7">
+        <div class="tabs tabs-box mb-5 w-fit max-[760px]:flex max-[760px]:w-full" role="tablist" aria-label="Add sections">
+          <button type="button" class="tab tab-active max-[760px]:flex-1" role="tab" data-add-tab="import" aria-selected="true">Import</button>
+          <button type="button" class="tab max-[760px]:flex-1" role="tab" data-add-tab="roots" aria-selected="false">Update roots <span id="add-roots-count" class="badge badge-sm badge-ghost ml-1.5 empty:hidden"></span></button>
+        </div>
+        <div id="add-import-panel" class="add-grid grid grid-cols-[minmax(0,_1fr)_minmax(0,_1fr)] gap-10 [align-items:start] max-[760px]:grid-cols-[1fr] max-[760px]:gap-7">
           <div id="view-import"></div>
           <div id="view-jobs"></div>
         </div>
+        <div id="view-roots" hidden></div>
       </section>
       <section id="view-settings" class="page" hidden></section>
     </main>

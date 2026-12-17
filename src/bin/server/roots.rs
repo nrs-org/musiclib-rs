@@ -1,15 +1,33 @@
 //! Update roots (`musicdb`'s `update_root`): the URLs the library update
 //! walks, each with its fetch options. See docs/plan-update-roots.md.
 //!
+//! Roots carry free-form tags (`"tags": ["Vocaloid", "Utaite"]`, sorted, up
+//! to 32). Tags exist only as the ones roots carry; dropping the last use
+//! removes one.
+//!
 //! - `GET /api/roots`: `{"roots": [...]}` in the order added, each with the
 //!   library entry its URL resolved to (`entry_id`, `title`; `null` until
-//!   it's been imported) and the outcome of its last update.
+//!   it's been imported), `search_ids` (the ids library search reports that
+//!   entry under, to match search hits to roots) and the outcome of its last
+//!   update.
 //! - `POST /api/roots` `{"url", "fetch_options": {"file", "entry_point"?},
-//!   "label"?}` adds one: the new root. The URL is canonicalized; a second
+//!   "tags"?}` adds one: the new root. The URL is canonicalized; a second
 //!   root for the same canonical URL is refused.
-//! - `PATCH /api/roots/{id}` `{"fetch_options"?, "label"?, "enabled"?}`
-//!   edits (`"label": null` clears it); `DELETE` removes. Removing a root
-//!   only stops updating it: what it imported stays in the library.
+//! - `PATCH /api/roots/{id}` `{"fetch_options"?, "tags"?, "enabled"?}`
+//!   edits (`"tags"` replaces the whole set);
+//!   `DELETE` removes. Removing a root only stops updating it: what it
+//!   imported stays in the library.
+//! - `POST /api/roots/tags/rename` `{"from", "to"}` renames a tag on every
+//!   root with it, merging into `to` where a root already has that: `{"roots":
+//!   n}` changed.
+//! - `POST /api/roots/tags/delete` `{"tag"}` removes a tag from every root
+//!   with it, and its implications: `{"roots": n}` changed.
+//! - Tag implications work like Hydrus's tag parents: with `Aqours` implying
+//!   `Love Live!`, a root tagged `Aqours` also counts as `Love Live!`
+//!   (transitively; loops are refused). `GET /api/roots` returns them as
+//!   `"implications": [{"tag", "implies"}]`, and each root's `implied_tags`
+//!   are the ones it gets that way. `POST /api/roots/tags/implications`
+//!   `{"tag", "implies"}` adds one; `POST .../implications/remove` removes it.
 //!
 //! - `POST /api/roots/preview` `{"url", "fetch_options", "fetch_children"?}`:
 //!   what those fetch options decide for each of the URL's direct children
@@ -64,6 +82,17 @@ pub async fn route(
         (&Method::GET, []) => list(state).await,
         (&Method::POST, []) => create(state, &body).await,
         (_, []) => respond::method_not_allowed(),
+        (&Method::POST, ["tags", "implications"]) => implication(state, &body, true).await,
+        (&Method::POST, ["tags", "implications", "remove"]) => {
+            implication(state, &body, false).await
+        }
+        (_, ["tags", "implications"] | ["tags", "implications", "remove"]) => {
+            respond::method_not_allowed()
+        }
+        (&Method::POST, ["tags", "delete"]) => delete_tag(state, &body).await,
+        (_, ["tags", "delete"]) => respond::method_not_allowed(),
+        (&Method::POST, ["tags", "rename"]) => rename_tag(state, &body).await,
+        (_, ["tags", "rename"]) => respond::method_not_allowed(),
         (&Method::POST, ["preview"]) => preview(state, &body).await,
         (_, ["preview"]) => respond::method_not_allowed(),
         (_, [id]) => {
@@ -124,7 +153,10 @@ async fn checked_fetch_options(fo: FetchOptionsBody) -> Result<(String, String),
     }
 }
 
-fn root_json(r: &UpdateRootRow, title: Option<&str>) -> Value {
+/// `search_ids`: the ids library search reports the root's entry under (its
+/// identity canonical, edition group and default member), so a search hit can
+/// be matched to the root.
+fn root_json(r: &UpdateRootRow, title: Option<&str>, search_ids: &[i64]) -> Value {
     let last_stats = r
         .last_stats
         .as_deref()
@@ -135,10 +167,12 @@ fn root_json(r: &UpdateRootRow, title: Option<&str>) -> Value {
         "source": r.source,
         "identifier": r.identifier,
         "fetch_options": { "file": r.fetch_options_file, "entry_point": r.entry_point },
-        "label": r.label,
+        "tags": r.tags,
+        "implied_tags": r.implied_tags,
         "enabled": r.enabled,
         "added_at": r.added_at,
         "entry_id": r.entry_id,
+        "search_ids": search_ids,
         "title": title,
         "last_run": r.last_run_at.map(|at| json!({
             "at": at,
@@ -158,6 +192,11 @@ async fn roots_json(
     let summaries = entry_summaries(&state.db, &ids)
         .await
         .map_err(|e| internal(&e.to_string()))?;
+    let groups = state
+        .db
+        .display_groups(&ids)
+        .await
+        .map_err(|e| internal(&e.to_string()))?;
     Ok(roots
         .iter()
         .map(|r| {
@@ -165,7 +204,20 @@ async fn roots_json(
                 .entry_id
                 .and_then(|id| summaries.get(&id))
                 .and_then(|s| s.title.as_deref());
-            root_json(r, title)
+            let mut search_ids: Vec<i64> = r
+                .entry_id
+                .map(|id| {
+                    vec![
+                        id,
+                        groups.component_of(id),
+                        groups.group_of(id),
+                        groups.default_of(id),
+                    ]
+                })
+                .unwrap_or_default();
+            search_ids.sort_unstable();
+            search_ids.dedup();
+            root_json(r, title, &search_ids)
         })
         .collect())
 }
@@ -181,13 +233,82 @@ async fn one_json(state: &Arc<AppState>, id: i64, status: StatusCode) -> HyperRe
     }
 }
 
+#[derive(Deserialize)]
+struct RenameTagBody {
+    from: String,
+    to: String,
+}
+
+async fn rename_tag(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
+    let req: RenameTagBody = match serde_json::from_slice(body) {
+        Ok(req) => req,
+        Err(e) => return bad_request(&e.to_string()),
+    };
+    match state.db.rename_update_root_tag(&req.from, &req.to).await {
+        Ok(roots) => respond::json(StatusCode::OK, json!({ "roots": roots })),
+        Err(e) => db_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct DeleteTagBody {
+    tag: String,
+}
+
+async fn delete_tag(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
+    let req: DeleteTagBody = match serde_json::from_slice(body) {
+        Ok(req) => req,
+        Err(e) => return bad_request(&e.to_string()),
+    };
+    match state.db.delete_update_root_tag(&req.tag).await {
+        Ok(roots) => respond::json(StatusCode::OK, json!({ "roots": roots })),
+        Err(e) => db_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct ImplicationBody {
+    tag: String,
+    implies: String,
+}
+
+async fn implication(state: &Arc<AppState>, body: &[u8], add: bool) -> HyperResponse {
+    let req: ImplicationBody = match serde_json::from_slice(body) {
+        Ok(req) => req,
+        Err(e) => return bad_request(&e.to_string()),
+    };
+    let result = if add {
+        state.db.add_tag_implication(&req.tag, &req.implies).await
+    } else {
+        state
+            .db
+            .remove_tag_implication(&req.tag, &req.implies)
+            .await
+            .map(drop)
+    };
+    match result {
+        Ok(()) => list(state).await,
+        Err(e) => db_error(e),
+    }
+}
+
 async fn list(state: &Arc<AppState>) -> HyperResponse {
     let roots = match state.db.update_roots().await {
         Ok(roots) => roots,
         Err(e) => return db_error(e),
     };
+    let implications = match state.db.tag_implications().await {
+        Ok(pairs) => pairs
+            .into_iter()
+            .map(|(tag, implies)| json!({ "tag": tag, "implies": implies }))
+            .collect::<Vec<_>>(),
+        Err(e) => return db_error(e),
+    };
     match roots_json(state, &roots).await {
-        Ok(roots) => respond::json(StatusCode::OK, json!({ "roots": roots })),
+        Ok(roots) => respond::json(
+            StatusCode::OK,
+            json!({ "roots": roots, "implications": implications }),
+        ),
         Err(response) => response,
     }
 }
@@ -197,7 +318,7 @@ struct CreateBody {
     url: String,
     fetch_options: FetchOptionsBody,
     #[serde(default)]
-    label: Option<String>,
+    tags: Vec<String>,
 }
 
 async fn create(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
@@ -219,7 +340,7 @@ async fn create(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
         identifier: canonical.canonical_identifier,
         fetch_options_file,
         entry_point,
-        label: req.label,
+        tags: req.tags,
     };
     match state.db.add_update_root(&root, now()).await {
         Ok(id) => one_json(state, id, StatusCode::CREATED).await,
@@ -227,22 +348,13 @@ async fn create(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
     }
 }
 
-/// A field that can be absent (leave it), `null` (clear it) or a value.
-fn double_option<'de, D, T>(de: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(de).map(Some)
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EditBody {
     #[serde(default)]
     fetch_options: Option<FetchOptionsBody>,
-    #[serde(default, deserialize_with = "double_option")]
-    label: Option<Option<String>>,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
     #[serde(default)]
     enabled: Option<bool>,
 }
@@ -261,7 +373,7 @@ async fn edit(state: &Arc<AppState>, id: i64, body: &[u8]) -> HyperResponse {
     };
     let edit = UpdateRootEdit {
         fetch_options,
-        label: req.label,
+        tags: req.tags,
         enabled: req.enabled,
     };
     match state.db.edit_update_root(id, &edit).await {

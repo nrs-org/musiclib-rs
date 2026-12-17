@@ -7,10 +7,32 @@ them as a **root**. The [daily update](usage.md#keeping-it-up-to-date) then
 checks every root for new releases.
 
 Press **Add as root** on an artist's page, or on the **Add** page after pasting
-a link. Roots are listed on the Add page. Each one has **Update** (check it
-now), **Preview** (what it would fetch), **Options** (change its preset),
-**Disable** and **Remove**. Removing a root doesn't delete what it already
-imported.
+a link. Roots are listed on the Add page's **Update roots** tab, a table you
+can search and sort. Each root has **Update** (check it now) and a **⋯** menu:
+**Preview** (what it would fetch), **Edit** (preset, tags),
+**Disable** and **Remove**. Tick rows to tag, update, disable or remove many
+at once. Removing a root doesn't delete what it already imported.
+
+Give roots **tags** (`scene:vtuber`, `type:solo`) when you add them or under
+**Edit**, or in bulk with **Add tag…** on selected rows. Click a tag, or
+search for one in **Filter by tag**, to show only roots that have it. Pick
+several to narrow down, then **Update these** checks just that set.
+**Manage tags** lists every tag with its root count: rename it everywhere
+(or merge it into another tag) or delete it.
+
+Tags are `namespace:value`, any number from each namespace, and the tag list
+groups them: `scene` (the musical ecosystem: `scene:vocaloid`,
+`scene:anison`…), `franchise` (`franchise:love-live`), `project`
+(`project:aqours`), `affiliation` (an agency or collective:
+`affiliation:hololive`), `type` (what the artist is: `type:band`,
+`type:vtuber`) and `role` (`role:composer`). Others are fine too: hololive roots
+also use `region` (`region:jp`) and `generation` (`generation:jp-1`), and
+`artist` groups an artist's roots. Plain tags work too.
+
+A tag can **imply** another: in **Manage tags**, under Implications, add `project:aqours → franchise:love-live`
+and every `project:aqours` root counts as `franchise:love-live` too, so filtering by the
+bigger tag finds them without tagging each one twice. Implied tags show on a
+root with a dashed outline.
 
 ## Fetch presets
 

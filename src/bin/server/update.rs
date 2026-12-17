@@ -188,7 +188,7 @@ async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
     let job_state = Arc::clone(state);
     let meta = crate::jobs::JobMeta {
         label: match roots.as_slice() {
-            [root] => format!("Update {}", root.label.as_deref().unwrap_or(&root.url)),
+            [root] => format!("Update {}", root.url),
             _ => format!("Library update: {} roots", roots.len()),
         },
         trigger: crate::jobs::Trigger::Manual,

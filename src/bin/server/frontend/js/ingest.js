@@ -1,9 +1,9 @@
 // @ts-check
-import { api, del, patchJson, postJson } from "./api.js";
+import { api, postJson } from "./api.js";
 import { plural } from "./artist.js";
-import { viewEntry } from "./entry-view.js";
 import { Jobs } from "./jobs.js";
 import { goToMode } from "./modes.js";
+import { Roots } from "./roots.js";
 import { el } from "./util.js";
 
 export const Ingest = (() => {
@@ -24,29 +24,14 @@ export const Ingest = (() => {
   let submitting = null;
   let submitError = null;
 
-  // Update roots (GET /api/roots): the URLs the library update walks.
-  let roots = [];
-  let rootsError = null;
-  let rootsQuery = "";
-  let rootsShown = 20;
+  // The tags new roots get (the Add form's field, comma-separated).
+  let newRootTags = "";
   // The filtering preview of the URL in the form:
   // { url, loading } | { url, data } | { url, error }.
   let preview = null;
-  // The root whose Remove was clicked once (a second click removes it).
-  let armedRemove = null;
-  // The root whose fetch options are being edited:
-  // { id, preset }.
-  let editing = null;
 
   function render() {
-    const focused = document.activeElement?.id === "roots-search";
     viewEl.innerHTML = "";
-    queueMicrotask(() => {
-      if (!focused) return;
-      const input = document.getElementById("roots-search");
-      input?.focus();
-      input?.setSelectionRange(input.value.length, input.value.length);
-    });
 
     const urlInput = el("input", {
       className: "import-url-input",
@@ -116,6 +101,9 @@ export const Ingest = (() => {
         el("div", { className: "import-form flex flex-wrap gap-2 mt-1 mr-0 mb-1.5 ml-0" }, [
           urlInput,
           fetchPreset,
+          reimport ? null : tagsInput(newRootTags, (v) => {
+            newRootTags = v;
+          }),
           submitBtn,
           previewBtn,
           reimport ? null : addRootBtn,
@@ -124,7 +112,6 @@ export const Ingest = (() => {
         submitError ? el("p", { className: "rail-foot-error mt-2 mr-0 mb-0 ml-0 text-error text-[12px]", text: submitError }) : null,
         renderPreview(),
         jobsHost,
-        ...renderRoots(),
       ])
     );
   }
@@ -163,11 +150,7 @@ export const Ingest = (() => {
     }
   }
 
-  // An update ending changes the roots' last-run columns.
-  Jobs.subscribe((view) => {
-    renderRecentJobs();
-    if (view && view.op === "update" && !["pending", "running"].includes(view.status)) loadRoots();
-  });
+  Jobs.subscribe(() => renderRecentJobs());
 
   const fetchOptions = ({ file, entry_point } = selectedPreset) => ({ file, entry_point: entry_point || "main" });
   const presetKey = (options) => JSON.stringify(fetchOptions(options));
@@ -197,18 +180,22 @@ export const Ingest = (() => {
     return select;
   }
 
-  const rootName = (r) => r.label || r.title || r.url;
-  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-  async function loadRoots() {
-    try {
-      roots = (await api("/api/roots")).roots || [];
-      rootsError = null;
-    } catch (e) {
-      rootsError = e.message;
-    }
-    render();
+  // A text field for comma-separated tags (`Vocaloid, Utaite`), suggesting
+  // the tags roots already use.
+  function tagsInput(value, onInput) {
+    return el("input", {
+      className: "import-url-input max-w-[16rem]",
+      type: "text",
+      list: "root-tags",
+      placeholder: "Tags (optional), e.g. scene:vtuber, type:solo",
+      "aria-label": "Tags",
+      title: "Separate tags with commas. Roots can be filtered and updated by tag.",
+      value,
+      oninput: (e) => onInput(e.target.value),
+    });
   }
+
+  const parseTags = (text) => [...new Set(text.split(",").map((t) => t.trim()).filter(Boolean))];
 
   // `fetchChildren`: fetch the items whose deciding rule needs their own
   // data instead of leaving them undecided.
@@ -235,185 +222,6 @@ export const Ingest = (() => {
   }
 
   // Every enabled root, or just `root` (even a disabled one).
-  async function startUpdate(root) {
-    submitError = null;
-    try {
-      await postJson("/api/update", root ? { root_ids: [root.id] } : {});
-    } catch (e) {
-      submitError = e.message;
-    }
-    render();
-  }
-
-  async function editRoot(root, change) {
-    try {
-      await patchJson(`/api/roots/${root.id}`, change);
-      rootsError = null;
-    } catch (e) {
-      rootsError = e.message;
-    }
-    editing = null;
-    await loadRoots();
-  }
-
-  async function removeRoot(root) {
-    if (armedRemove !== root.id) {
-      armedRemove = root.id;
-      render();
-      return;
-    }
-    armedRemove = null;
-    try {
-      await del(`/api/roots/${root.id}`);
-      rootsError = null;
-    } catch (e) {
-      rootsError = e.message;
-    }
-    await loadRoots();
-  }
-
-  function startEditing(root) {
-    editing = { id: root.id, preset: root.fetch_options };
-    render();
-  }
-
-  function renderRootEdit(root) {
-    return el("div", { className: "root-edit flex flex-wrap gap-1.5 basis-[100%]" }, [
-      presetSelect(editing.preset, (preset) => {
-        editing.preset = preset;
-      }),
-      el("button", {
-        className: "btn btn-sm",
-        type: "button",
-        text: "Save",
-        onclick: () => editRoot(root, { fetch_options: fetchOptions(editing.preset) }),
-      }),
-      el("button", {
-        className: "btn btn-sm",
-        type: "button",
-        text: "Cancel",
-        onclick: () => {
-          editing = null;
-          render();
-        },
-      }),
-    ]);
-  }
-
-  function renderRoot(root) {
-    const last = root.last_run;
-    const meta = [el("span", { text: presetLabel(root.fetch_options) })];
-    if (last) {
-      meta.push(el("span", { text: " · " }));
-      meta.push(
-        el("span", {
-          className: last.status === "ok" ? "ok" : "failed",
-          text: `${last.status === "ok" ? "updated" : "failed"} ${new Date(last.at * 1000).toLocaleString()}`,
-          title: last.error || "",
-        })
-      );
-    } else {
-      meta.push(el("span", { text: " · never updated" }));
-    }
-    const main = el("div", { className: "root-main flex-[1_1_240px] min-w-0" }, [
-      root.entry_id
-        ? el("a", {
-            className: "root-title [.root-row.disabled_&]:text-base-content/68 [.root-row.disabled_&]:line-through text-[14px] [overflow-wrap:anywhere]",
-            href: "#",
-            text: rootName(root),
-            onclick: (e) => {
-              e.preventDefault();
-              viewEntry(root.entry_id);
-            },
-          })
-        : el("span", { className: "root-title [.root-row.disabled_&]:text-base-content/68 [.root-row.disabled_&]:line-through text-[14px] [overflow-wrap:anywhere]", text: rootName(root) }),
-      el("div", { className: "root-meta" }, [el("span", { text: root.url })]),
-      el("div", { className: "root-meta" }, meta),
-      last?.error ? el("div", { className: "root-meta failed", text: last.error }) : null,
-    ]);
-    const btn = (text, onclick, extra = {}) => el("button", { className: "btn btn-sm", type: "button", text, onclick, ...extra });
-    const actions = el("div", { className: "root-actions flex flex-wrap gap-1.5 [.entry-import_.root-actions+&]:mt-1.5 [.entry-import_&[hidden]]:hidden [.entry-import_&]:gap-1.5" }, [
-      btn("Update", () => startUpdate(root), { title: "Update just this root now" }),
-      btn("Preview", () => {
-        inputValue = root.url;
-        selectedPreset = root.fetch_options;
-        window.scrollTo({ top: 0, behavior: "smooth" });
-        previewUrl();
-      }),
-      btn("Options", () => startEditing(root), { title: "Change this root's fetch options" }),
-      btn(root.enabled ? "Disable" : "Enable", () => editRoot(root, { enabled: !root.enabled }), {
-        title: root.enabled ? "Skip this root in library updates" : "Include this root in library updates",
-      }),
-      btn(armedRemove === root.id ? "Remove?" : "Remove", () => removeRoot(root), {
-        className: `btn btn-sm btn-soft btn-error${armedRemove === root.id ? " btn-active" : ""}`,
-        title: "Stop updating this root. What it imported stays in the library.",
-      }),
-    ]);
-    return el("li", { className: `root-row${root.enabled ? "" : " disabled"} flex flex-wrap items-baseline gap-y-1 gap-x-2.5 py-[9px] px-0 border-t border-t-base-300 first:border-t-0` }, [
-      main,
-      actions,
-      editing?.id === root.id ? renderRootEdit(root) : null,
-    ]);
-  }
-
-  function renderRoots() {
-    const enabled = roots.filter((r) => r.enabled).length;
-    const updating = Jobs.isUpdating();
-    const needle = rootsQuery.trim().toLowerCase();
-    const shownRoots = needle
-      ? roots.filter((r) => `${rootName(r)} ${r.url}`.toLowerCase().includes(needle))
-      : roots;
-    return [
-      el("div", { className: "roots-head flex items-baseline justify-between gap-2 mt-7" }, [
-        el("p", {
-          className: "manifest-label [.roots-head_&]:flex-1 font-sans text-[13px] text-base-content mt-4.5 mr-0 mb-1.5 ml-0 pt-2.5 border-t border-t-base-300 font-semibold",
-          text: roots.length
-            ? `Update roots · ${enabled} of ${roots.length} enabled`
-            : "No update roots yet: preview a URL above, then add it as a root",
-        }),
-        roots.length
-          ? el("button", {
-              className: "btn btn-sm",
-              type: "button",
-              text: updating ? "Updating…" : "Update all",
-              disabled: updating || !enabled,
-              title: "Sync the MusicBrainz mirror, then refresh every enabled root's listings within today's YouTube budget",
-              onclick: () => startUpdate(null),
-            })
-          : null,
-      ]),
-      rootsError ? el("p", { className: "rail-foot-error mt-2 mr-0 mb-0 ml-0 text-error text-[12px]", text: rootsError }) : null,
-      roots.length > 8
-        ? el("input", {
-            id: "roots-search",
-            className: "list-search",
-            type: "search",
-            placeholder: "Search roots by name or URL",
-            "aria-label": "Search update roots",
-            value: rootsQuery,
-            oninput: (e) => {
-              rootsQuery = e.target.value;
-              rootsShown = 20;
-              render();
-            },
-          })
-        : null,
-      shownRoots.length ? el("ul", { className: "roots-list list-none m-0 p-0" }, shownRoots.slice(0, rootsShown).map(renderRoot)) : null,
-      roots.length && !shownRoots.length ? el("p", { className: "preview-note text-[13.5px] text-base-content/68 my-1 mx-0 leading-[1.5]", text: `No roots match "${rootsQuery}".` }) : null,
-      shownRoots.length > rootsShown
-        ? el("button", {
-            className: "btn btn-sm",
-            type: "button",
-            text: `Show ${Math.min(20, shownRoots.length - rootsShown)} more · ${shownRoots.length - rootsShown} left`,
-            onclick: () => {
-              rootsShown += 20;
-              render();
-            },
-          })
-        : null,
-    ];
-  }
-
   // How a child fares, from its decision and whether its listing is a
   // discography (where children not fetched are dropped) or structural
   // (they're kept as stubs).
@@ -558,7 +366,7 @@ export const Ingest = (() => {
     render();
     try {
       if (action !== "import") {
-        await postJson("/api/roots", { url: query, fetch_options: options });
+        await postJson("/api/roots", { url: query, fetch_options: options, tags: parseTags(newRootTags) });
         rootAdded = true;
       }
       if (action !== "root") {
@@ -575,7 +383,7 @@ export const Ingest = (() => {
         : e.message;
     } finally {
       submitting = null;
-      if (rootAdded) await loadRoots();
+      if (rootAdded) await Roots.reload();
       else render();
     }
   }
@@ -610,13 +418,23 @@ export const Ingest = (() => {
     submitError = null;
     render();
     goToMode("add");
+    Roots.show("import");
     viewEl.querySelector(".import-select")?.focus();
+  }
+
+  // Preview of an existing root, from the Roots tab: its URL and preset in
+  // the form, and the filtering preview of it.
+  function previewRoot(root) {
+    inputValue = root.url;
+    selectedPreset = root.fetch_options;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    previewUrl();
   }
 
   function init() {
     render();
     loadPresets();
-    loadRoots();
+    Roots.init({ presets: () => presets, preview: previewRoot });
   }
 
   return { render: init, openForEntry };

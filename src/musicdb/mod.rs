@@ -566,7 +566,7 @@ pub use discography::{CreditFact, ListingFact, SourceFact};
 pub use display_groups::DisplayGroups;
 pub use jobs::JobRunRow;
 pub use playlists::{NewPlaylistItem, PlaylistItemRow, PlaylistRow};
-pub use roots::{NewUpdateRoot, UpdateRootEdit, UpdateRootRow};
+pub use roots::{NewUpdateRoot, UpdateRootEdit, UpdateRootRow, implied_tags};
 pub use songs::{RowImage, RowState, SongEdit};
 
 mod entry_relation {
@@ -2158,6 +2158,7 @@ impl MusicDb {
 
     pub async fn new(db_url: &str) -> Result<Self, Error> {
         let db = Self::connect(db_url, 32).await?;
+        roots::migrate_folders_to_tags(&db).await?;
         db.get_schema_registry("musiclib_rs::musicdb::*")
             .sync(&db)
             .await?;

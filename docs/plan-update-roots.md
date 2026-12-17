@@ -39,10 +39,21 @@ The library update is driven from the web UI:
 | `id` | |
 | `url` | as entered; canonicalized on save, the canonical pair stored too and unique: one root per pair, with one set of fetch options. Roots may share a library entry (an artist's two channels both need walking), so a channel's `@handle` and `/channel/` URLs, which canonicalize apart without an API call, can both be added |
 | `fetch_options_file`, `entry_point` | the ids the ingest form already uses |
-| `label` | optional; defaults to the root entry's display name after its first run |
 | `enabled` | disabled roots are kept but skipped by updates |
 | `added_at` | |
 | `last_run_at`, `last_status`, `last_stats` | outcome of the last update that ran it: ok / failed, error, and a small JSON (entries added, listings refreshed, new items, YouTube units) |
+
+**Tags.** A root carries free-form tags (`update_root_tag(root_id, tag)`,
+up to 32, set whole with `tags` on `POST`/`PATCH /api/roots`;
+`POST /api/roots/tags/rename` renames or merges one across roots). The
+roots list filters by tags (a root must have all selected) and updates the
+filtered set. A tag can **imply** another (`update_root_tag_implication`,
+like Hydrus's tag parents): `Aqours → Love Live!` makes every `Aqours` root
+count as `Love Live!` too, transitively, loops refused. Roots store only
+their own tags; `implied_tags` are computed on read and filters use both.
+Tags replaced folders (`update_root.folder`, `/` paths, never
+released): the startup migration turned each path segment into a tag, so
+`hololive/EN/Advent` became `hololive`, `EN` and `Advent`.
 
 Fetch options stay files, referenced by name, as everywhere else. If a file
 or entry point disappears, the root shows as broken and updates skip it.
