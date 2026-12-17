@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
@@ -44,11 +46,18 @@ class MainActivity : ComponentActivity() {
             }
             addJavascriptInterface(Bridge(), "MusiclibNative")
         }
-        setContentView(web)
+        // The insets go on this parent, not on the WebView: a WebView ignores
+        // its own padding, so the page would still draw under the bars. Its
+        // background shows in the bar areas (the night theme's page color).
+        val frame = FrameLayout(this).apply {
+            setBackgroundColor(0xFF13111F.toInt())
+            addView(web, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        setContentView(frame)
         // Android 15 draws apps edge-to-edge: without this the page runs under
         // the system bars (3-button/gesture bar over the player bar and the
         // volume slider) and the keyboard covers inputs.
-        ViewCompat.setOnApplyWindowInsetsListener(web) { v, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { v, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout() or
