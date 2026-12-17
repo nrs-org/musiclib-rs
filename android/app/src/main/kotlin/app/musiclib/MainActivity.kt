@@ -118,18 +118,19 @@ class MainActivity : ComponentActivity() {
                 web.postDelayed({ frame.removeView(splash) }, 600)
             }
         }
-        Tailnet.whenRunning { addr ->
-            routeWebViewThrough(addr)
-            loadPage()
-        }
+        // The proxy override applies asynchronously: load only once it is in
+        // force, or the page's first requests (the server probes) go direct
+        // and hang until they time out.
+        Tailnet.whenRunning { addr -> routeWebViewThrough(addr, loadPage) }
         web.postDelayed({ loadPage() }, NODE_WAIT_MS)
     }
 
-    private fun routeWebViewThrough(addr: String) {
+    private fun routeWebViewThrough(addr: String, then: () -> Unit = {}) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS)
         ) {
             android.util.Log.w("tailnet", "this WebView cannot route by host; the page keeps using the system network")
+            then()
             return
         }
         val config = ProxyConfig.Builder()
@@ -139,6 +140,7 @@ class MainActivity : ComponentActivity() {
             .build()
         ProxyController.getInstance().setProxyOverride(config, { it.run() }) {
             android.util.Log.i("tailnet", "WebView routes *.ts.net through $addr")
+            then()
         }
     }
 
