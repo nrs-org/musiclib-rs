@@ -3854,9 +3854,11 @@ async fn score_candidates(
                         }
                         *metadata = member_metadata.clone();
                         member_direction += 1;
-                    } else if let Some(serde_json::Value::Object(m)) = metadata {
-                        m.remove("derived_side");
                     }
+                    // When the single member pair did not reach `Relate` (e.g.
+                    // `Defer` because one unmerged pair scored below the relate
+                    // cutoff), keep the merged view's `derived_side` rather
+                    // than stripping it into an undirected `slot_child` row.
                 }
                 proposals.push((va, vb, nominee.channels, scored));
                 continue;
@@ -5140,6 +5142,93 @@ mod tests {
             "the member pair's direction"
         );
         assert_eq!(extra["reason"], "view");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn edition_pass_keeps_merged_direction_when_member_defers() {
+        use crate::musicdb::DERIVED_FROM;
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let inst = insert_track(&db, "musicbrainz", "i", "Song (instrumental)", 200_000).await;
+        let song = insert_track(&db, "spotify", "a", "Song", 200_000).await;
+        let upload = insert_track(&db, "youtube", "b", "Song", 201_000).await;
+
+        let dir = std::env::temp_dir().join(format!("two-pass-defer-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("match.rhai");
+        std::fs::write(
+            &path,
+            r#"
+            fn init() { #{} }
+            fn decide(ctx, a, b) {
+                if ctx.phase == "identity" {
+                    if a.title == b.title { return merge(0.99, "same"); }
+                    return defer(0.5, "nominate");
+                }
+                // Merged view crosses the relate bar with clear direction.
+                if a.pairs.len() + b.pairs.len() == 3 {
+                    let side = if a.title == "Song (instrumental)" { "a" } else { "b" };
+                    return relate("derived_from", 0.91, "view", #{ derived_side: side, transformation: "instrumental" });
+                }
+                // Single unmerged member pair falls slightly below the relate bar.
+                defer(0.82, "below relate threshold")
+            }
+            "#,
+        )
+        .unwrap();
+        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+            .await
+            .unwrap();
+        let known = KnownRelations::load(&db).await.unwrap();
+        let ids = [inst, song, upload];
+        let entries = entry_infos_by_ids(&db, &ids).await.unwrap();
+        let channels: CandidateChannels = [(song, upload), (inst, song), (inst, upload)]
+            .into_iter()
+            .map(|pair| (pair, ChannelMask(1)))
+            .collect();
+        let config = SoftMatchConfig {
+            script_path: path.display().to_string(),
+            apply_relates: true,
+            embed_db_path: None,
+            embed_dim: 256,
+            embed_k: 20,
+            embed_sim_threshold: 0.45,
+            embed_max_pages: 1,
+            candidate_max_block: 50,
+            candidate_ngram_k: 30,
+            verbose_decisions: false,
+            http_client: None,
+            progress: None,
+        };
+        score_candidates(
+            &db,
+            entries,
+            None,
+            &ctx,
+            &known,
+            &HashMap::new(),
+            &[],
+            &config,
+            None,
+            Some(channels),
+        )
+        .await
+        .unwrap();
+
+        let rows: Vec<_> = db
+            .relations_around(inst)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.enabled && r.kind == DERIVED_FROM)
+            .collect();
+        assert_eq!(rows.len(), 1);
+        let extra: serde_json::Value =
+            serde_json::from_str(rows[0].extra.as_deref().unwrap()).unwrap();
+        assert_eq!(extra["derived_entry"], serde_json::json!(inst));
+        assert_eq!(extra["source_entry"], serde_json::json!(song.min(upload)));
+        assert!(extra.get("slot_child").is_none());
         std::fs::remove_dir_all(dir).ok();
     }
 
