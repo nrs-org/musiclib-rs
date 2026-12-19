@@ -185,16 +185,36 @@ class SpotifyController(private val server: String, private val context: Context
     // Pause, resume and seek go to the Spotify app next door through App
     // Remote when it is connected (a local call: tens of ms), and only
     // otherwise through the Web API (a new connection to Spotify's servers,
-    // which on a slow link is most of a second).
-    private inline fun viaRemote(block: (SpotifyAppRemote) -> Unit): Boolean {
-        val r = remote?.takeIf { it.isConnected } ?: return false
-        return try { block(r); true } catch (e: Exception) { false }
+    // which on a slow link is most of a second). Both paths are checked: when
+    // neither works (the Spotify app went to sleep, the device id is stale) the
+    // app is woken and the command is sent once more. [wake] is false for a
+    // pause: a Spotify that isn't running has nothing to pause.
+    private fun control(what: String, wake: Boolean, app: (SpotifyAppRemote) -> Boolean, web: () -> HttpResult) {
+        fun attempt(): Boolean {
+            val r = remote?.takeIf { it.isConnected }
+            if (r != null && try { app(r) } catch (e: Exception) { false }) return true
+            val res = web()
+            if (res.status in 200..204) return true
+            Log.w("musiclib", "spotify $what: HTTP ${res.status} ${res.text.take(120)}")
+            return false
+        }
+        if (attempt()) return
+        // The device may be gone; look it up again (and wake the app) before the retry.
+        deviceId = null
+        if (wake) {
+            if (remote?.isConnected != true && wakeAndFind() == null) throw SpotifyException("Spotify app not found")
+        } else if (findPhone() == null) return
+        if (!attempt()) throw SpotifyException("Spotify $what failed")
     }
 
-    fun pause() { if (!viaRemote { it.playerApi.pause() }) api("PUT", "/me/player/pause${deviceQuery()}") }
-    fun resume() { if (!viaRemote { it.playerApi.resume() }) api("PUT", "/me/player/play${deviceQuery()}", "{}") }
-    fun seek(positionMs: Long) {
-        if (!viaRemote { it.playerApi.seekTo(positionMs) }) api("PUT", "/me/player/seek?position_ms=$positionMs${deviceQuery("&")}")
+    fun pause() = control("pause", false, { it.playerApi.pause().await(3, TimeUnit.SECONDS).isSuccessful }) {
+        api("PUT", "/me/player/pause${deviceQuery()}")
+    }
+    fun resume() = control("resume", true, { it.playerApi.resume().await(3, TimeUnit.SECONDS).isSuccessful }) {
+        api("PUT", "/me/player/play${deviceQuery()}", "{}")
+    }
+    fun seek(positionMs: Long) = control("seek", false, { it.playerApi.seekTo(positionMs).await(3, TimeUnit.SECONDS).isSuccessful }) {
+        api("PUT", "/me/player/seek?position_ms=$positionMs${deviceQuery("&")}")
     }
     fun setVolume(percent: Int) { api("PUT", "/me/player/volume?volume_percent=${percent.coerceIn(0, 100)}${deviceQuery("&")}") }
 
