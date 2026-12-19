@@ -164,15 +164,11 @@ class SpotifyController(private val server: String, private val context: Context
                 Thread.sleep(100)
             }
         }
-        // With App Remote the answer above is already reliable: the Web API
-        // only has to catch a regional equivalent, so a couple of looks do.
-        repeat(if (r != null) 2 else 6) {
+        repeat(8) {
             val st = state()
             if (st != null && st.playing && (st.trackId == trackId || st.linkedFromId == trackId)) return true
-            Thread.sleep(400)
+            Thread.sleep(600)
         }
-        // A definite "no" (App Remote was watching): don't try this id again soon.
-        if (r != null) unavailable[trackId] = System.currentTimeMillis()
         return false
     }
 
@@ -242,16 +238,6 @@ class SpotifyController(private val server: String, private val context: Context
     }
 
     companion object {
-        /** Track ids Spotify would not start, with when: skipped for [UNAVAILABLE_FOR_MS]. */
-        private val unavailable = java.util.concurrent.ConcurrentHashMap<String, Long>()
-        private const val UNAVAILABLE_FOR_MS = 3_600_000L
-        fun knownUnavailable(trackId: String): Boolean {
-            val at = unavailable[trackId] ?: return false
-            if (System.currentTimeMillis() - at < UNAVAILABLE_FOR_MS) return true
-            unavailable.remove(trackId)
-            return false
-        }
-
         const val REDIRECT = "musiclib://spotify-callback"
         private val TRACK = Regex("open\\.spotify\\.com/(?:intl-[a-z]+/)?track/([A-Za-z0-9]{22})")
         fun trackId(identifier: String): String? = TRACK.find(identifier)?.groupValues?.get(1)
