@@ -572,6 +572,12 @@ class PlaybackDevice(
                 try {
                     if (src.optString("provider") == "spotify") {
                         val id = SpotifyController.trackId(src.optString("identifier"))!!
+                        // Not playable a moment ago: don't spend seconds finding out again
+                        // (the last source is always tried).
+                        if (src !== sources.last() && SpotifyController.knownUnavailable(id)) {
+                            Log.i(TAG, "entry $entryId: spotify $id skipped (unavailable earlier)")
+                            continue
+                        }
                         // Spotify has no "load paused": a paused session starts it on play.
                         // Same queue as the pause above, so a late pause can't hit the new track.
                         if (autoplay) {
