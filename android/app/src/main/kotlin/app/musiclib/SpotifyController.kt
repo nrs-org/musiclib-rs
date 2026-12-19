@@ -149,9 +149,12 @@ class SpotifyController(private val server: String, private val context: Context
         if (res.status !in 200..204) throw SpotifyException("Spotify play: HTTP ${res.status} ${res.text.take(120)}")
     }
 
-    /** Waits until Spotify really plays [trackId] (or its regional equivalent).
+    /** Waits until Spotify really plays [trackId], or another id of the same recording
+     *  ([siblings], the entry's other Spotify ids: Spotify often plays one of those
+     *  instead, without saying so). Returns the id that plays, null if none does.
      *  A play request can be accepted and still not start: an unavailable track. */
-    fun confirmPlaying(trackId: String): Boolean {
+    fun confirmPlaying(trackId: String, siblings: Set<String> = emptySet()): String? {
+        val wanted = siblings + trackId
         // The Spotify app next door answers in milliseconds: ask it first. A
         // regional equivalent has another uri, so after a short wait the Web
         // API (which names the id it replaced) decides.
@@ -160,7 +163,8 @@ class SpotifyController(private val server: String, private val context: Context
             val until = System.currentTimeMillis() + 1500
             while (System.currentTimeMillis() < until) {
                 val ps = try { r.playerApi.playerState.await(1, TimeUnit.SECONDS).data } catch (e: Exception) { null }
-                if (ps != null && !ps.isPaused && ps.track?.uri == "spotify:track:$trackId") return true
+                val id = ps?.track?.uri?.removePrefix("spotify:track:")
+                if (ps != null && !ps.isPaused && id != null && id in wanted) return id
                 Thread.sleep(100)
             }
         }
@@ -168,10 +172,13 @@ class SpotifyController(private val server: String, private val context: Context
         repeat(8) {
             val st = state()
             Log.i("MLSP", "confirm want=$trackId +${System.currentTimeMillis() - t0}ms remote=${r != null} got=${st?.trackId} linked=${st?.linkedFromId} playing=${st?.playing} pos=${st?.positionMs}")
-            if (st != null && st.playing && (st.trackId == trackId || st.linkedFromId == trackId)) return true
+            if (st != null && st.playing) {
+                if (st.linkedFromId == trackId) return st.trackId ?: trackId
+                st.trackId?.takeIf { it in wanted }?.let { return it }
+            }
             Thread.sleep(600)
         }
-        return false
+        return null
     }
 
     private fun wakeAndFind(): String? {

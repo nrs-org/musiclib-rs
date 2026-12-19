@@ -574,19 +574,29 @@ class PlaybackDevice(
                         val id = SpotifyController.trackId(src.optString("identifier"))!!
                         // Spotify has no "load paused": a paused session starts it on play.
                         // Same queue as the pause above, so a late pause can't hit the new track.
+                        var playedId = id
+                        var playedSrc = src
                         if (autoplay) {
                             try { spotifyIo.submit { sp.play(id, startAt) }.get() }
                             catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
                             // Accepted is not started: an unavailable track just doesn't play.
-                            // The next source is tried then.
-                            val started = try { spotifyIo.submit<Boolean> { sp.confirmPlaying(id) }.get() }
+                            // The next source is tried then. Spotify may play another id of
+                            // the same recording (the entry's other Spotify sources): that
+                            // is the one the poll and the source switcher must follow.
+                            val siblings = sources.mapNotNull { SpotifyController.trackId(it.optString("identifier")) }.toSet()
+                            val actual = try { spotifyIo.submit<String?> { sp.confirmPlaying(id, siblings) }.get() }
                                 catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
-                            if (!started) throw SpotifyException("Spotify did not start $id (unavailable?)")
+                                ?: throw SpotifyException("Spotify did not start $id (unavailable?)")
+                            if (actual != id) {
+                                Log.i(TAG, "entry $entryId: spotify plays $actual instead of $id")
+                                playedId = actual
+                                playedSrc = sources.firstOrNull { SpotifyController.trackId(it.optString("identifier")) == actual } ?: src
+                            }
                         }
                         mark("spotify-started")
                         Log.i(TAG, "entry $entryId: spotify started")
                         main.post { firstSound() }
-                        main.post { if (gen == generation) playSpotify(s, src, id, startAt, autoplay, title, artist, coverOf(coverFetch)) }
+                        main.post { if (gen == generation) playSpotify(s, playedSrc, playedId, startAt, autoplay, title, artist, coverOf(coverFetch)) }
                         return@execute
                     }
                     val stream = streamFor(src)
