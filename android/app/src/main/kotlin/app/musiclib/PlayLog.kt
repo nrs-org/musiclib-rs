@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * The play log of this device: a port of js/playlog.js, which the page ran
@@ -49,7 +50,7 @@ class PlayLog(
         val body = JSONObject().put("entry_id", entryId)
         if (!sessionKey.isNullOrEmpty()) body.put("session_key", sessionKey)
         if (youtubeList != null) body.put("youtube_list", youtubeList)
-        io.execute {
+        submit {
             val res = runCatching {
                 Http.request("$server/api/plays", "POST", mapOf("Content-Type" to "application/json"), body.toString())
             }.getOrNull()
@@ -113,6 +114,14 @@ class PlayLog(
         cur = null
     }
 
+    /** The device may be stopped (executor shut down) while a reply is still on its way to the main thread. */
+    private fun submit(task: () -> Unit) {
+        try {
+            io.execute(task)
+        } catch (_: RejectedExecutionException) {
+        }
+    }
+
     private fun report(play: Play, final: Boolean) {
         val id = play.playId ?: return
         if ((play.listened <= play.reported && !final) || play.sentFinal) return
@@ -135,7 +144,7 @@ class PlayLog(
         val previous = play.reported
         play.reported = play.listened
         if (final) play.sentFinal = true
-        io.execute {
+        submit {
             val ok = runCatching {
                 Http.request("$server/api/plays/$id", "POST", mapOf("Content-Type" to "application/json"), body.toString())
                     .status in 200..299
