@@ -106,11 +106,9 @@ export const Backend = (() => {
       const next = servers.find((b) => up.get(b.url));
       if (next) use(next.url);
     } else if (active !== first && up.get(first)) {
-      // The preferred server is up while another one serves. At start-up,
-      // or with nothing loaded in the player, move back to it; otherwise
-      // offer it, and don't take over mid-song.
-      if (firstCheck || !document.body.classList.contains("has-player")) use(first);
-      else preferredBack = true;
+      // The preferred server is up while another one serves: offer it, but
+      // stay where the user was (the last one that worked), also at start-up.
+      preferredBack = true;
     } else {
       preferredBack = false;
     }

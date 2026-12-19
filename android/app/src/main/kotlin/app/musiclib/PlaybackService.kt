@@ -81,11 +81,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            prefs().edit().remove(KEY_DEVICE).apply()
-            device?.stop()
-            device = null
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            shutDown()
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_CONFIGURE) {
@@ -103,6 +99,21 @@ class PlaybackService : MediaSessionService() {
             }
         }
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    /** Silences everything (ExoPlayer and Spotify) and ends the service. */
+    private fun shutDown() {
+        prefs().edit().remove(KEY_DEVICE).apply()
+        player.pause()
+        device?.stop()
+        device = null
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** The app was swiped away from the recents list: stop playing, as the app is closed. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        shutDown()
     }
 
     private fun startDevice(server: String, id: String) {

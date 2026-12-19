@@ -14,7 +14,7 @@ function renderNote() {
   if (Backend.preferredBack) {
     const first = Backend.servers[0];
     note.replaceChildren(
-      document.createTextNode(`${first.name} is reachable again. `),
+      document.createTextNode(`${first.name} is reachable. `),
       el("button", { type: "button", className: "btn btn-sm", text: `Switch to ${first.name}`, onclick: () => Backend.use(first.url) })
     );
     note.hidden = false;
