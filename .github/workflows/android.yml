@@ -117,18 +117,23 @@ jobs:
         run: |
           v="${GITHUB_REF_NAME#v}"
           if [[ "$GITHUB_REF" != refs/tags/v* ]]; then v="0.0.0-dev.${GITHUB_RUN_NUMBER}"; fi
-          gradle assembleRelease --no-daemon -PappVersion="$v"
+          gradle assembleDebug assembleRelease --no-daemon -PappVersion="$v"
 
       - name: Show signing fingerprint
         run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs \
-            android/app/build/outputs/apk/release/app-release.apk | grep -i "SHA-1"
-          ls -la android/app/build/outputs/apk/release/app-release.apk
+          for t in debug release; do
+            apk=android/app/build/outputs/apk/$t/app-$t.apk
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep -i "SHA-1"
+            ls -la "$apk"
+          done
 
-      - name: Name the APK
+      # musiclib-<tag>[-tailnet]-release.apk (the fast one) and ...-debug.apk.
+      - name: Name the APKs
         run: |
           suffix=""; [ "${{ matrix.variant }}" = tailnet ] && suffix="-tailnet"
-          cp android/app/build/outputs/apk/release/app-release.apk "musiclib-${GITHUB_REF_NAME//\//-}$suffix.apk"
+          for t in debug release; do
+            cp android/app/build/outputs/apk/$t/app-$t.apk "musiclib-${GITHUB_REF_NAME//\//-}$suffix-$t.apk"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
@@ -144,7 +149,7 @@ jobs:
         with:
           pattern: musiclib-*-apk
           merge-multiple: true
-      - name: Attach both APKs to the release
+      - name: Attach the APKs to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
