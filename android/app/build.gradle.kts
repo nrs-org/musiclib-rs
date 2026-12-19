@@ -38,6 +38,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // Release = not debuggable (the debug build is much slower: no JIT-friendly
+    // flags, debug checks). It is signed with the same key as debug, so a
+    // release APK installs over a debug one and the fingerprint stays the same.
+    buildTypes {
+        release {
+            isDebuggable = false
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
     // CI signs with a fixed key (the one registered with Spotify): its
     // fingerprint must not change between builds. Locally the default debug
     // key is used.
