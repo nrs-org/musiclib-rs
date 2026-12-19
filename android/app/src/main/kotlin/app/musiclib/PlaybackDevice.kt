@@ -54,6 +54,9 @@ class PlaybackDevice(
     val server = server.trimEnd('/')
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
+    // Resolving a track's sources and stream runs here, not on [io]: a slow or
+    // abandoned resolve must not hold up the next mount or the play reports.
+    private val mountIo = Executors.newCachedThreadPool()
     // Play-log requests get their own thread: a slow resolve must not hold
     // up a report, and the last (final) report outlives `stop()`.
     private val logIo = Executors.newSingleThreadExecutor()
@@ -108,7 +111,8 @@ class PlaybackDevice(
     /** This device is the one playing and has a track: the service must stay foreground. */
     val holdsTrack: Boolean get() = mountedKey != null
     private var trackSeq = 0L
-    private var generation = 0
+    // Bumped by every mount and by leaving: mount tasks on other threads compare against it.
+    @Volatile private var generation = 0
     private var lastSeekSeq = -1L
     private var lastSnapPlaying = false
     /** The newest snapshot's `play_seq`, echoed in reports so the server can drop a stale "playing". */
@@ -200,6 +204,7 @@ class PlaybackDevice(
 
     fun stop() {
         running = false
+        generation++ // in-flight mounts must not start anything now
         sse?.interrupt()
         relay.stop()
         main.removeCallbacksAndMessages(null)
@@ -213,6 +218,7 @@ class PlaybackDevice(
         releaseForeground()
         holdAwake(false)
         io.shutdownNow()
+        mountIo.shutdownNow()
         prefetchIo.shutdownNow()
         spotifyIo.execute { runCatching { sp.disconnect() } }
         spotifyIo.shutdown()
@@ -369,7 +375,9 @@ class PlaybackDevice(
         val want = s.optBoolean("playing")
         if (want != lastSnapPlaying) {
             lastSnapPlaying = want
-            if (want != player.playWhenReady) player.playWhenReady = want
+            // While the next stream resolves, the player still holds the old item:
+            // the wish is kept (play() applies it) but must not resume that.
+            if (ready && want != player.playWhenReady) player.playWhenReady = want
         }
         applyVolume(s)
     }
@@ -529,6 +537,7 @@ class PlaybackDevice(
     }
 
     private fun mount(s: JSONObject, key: String, startAt: Long) {
+        if (!running || mountIo.isShutdown) return // a snapshot that was already queued when the device stopped
         mountedKey = key
         startT0 = System.currentTimeMillis()
         startMarks = StringBuilder()
@@ -562,13 +571,16 @@ class PlaybackDevice(
         // JSON null must not become the text "null".
         val artist = if (s.isNull("artist")) "" else s.optString("artist")
         // Fetched alongside the stream resolve; the lock screen shows it with the title.
-        val coverFetch = io.submit<ByteArray?> { coverCache[entryId] ?: Http.bytes("$server/api/entries/$entryId/cover") }
+        val coverFetch = mountIo.submit<ByteArray?> { coverCache[entryId] ?: Http.bytes("$server/api/entries/$entryId/cover") }
         val autoplay = s.optBoolean("playing")
-        io.execute {
+        mountIo.execute {
             var failure = "no playable source"
             val sources = runCatching { candidates(entryId, picked) }.getOrElse { failure = "sources: ${it.message}"; emptyList() }
             mark("sources")
             for (src in sources) {
+                // Another track or source took over (or the device was left): this
+                // mount is stale and must not start anything.
+                if (gen != generation) return@execute
                 try {
                     if (src.optString("provider") == "spotify") {
                         val id = SpotifyController.trackId(src.optString("identifier"))!!
@@ -577,6 +589,7 @@ class PlaybackDevice(
                         var playedId = id
                         var playedSrc = src
                         if (autoplay) {
+                            if (gen != generation) return@execute
                             try { spotifyIo.submit { sp.play(id, startAt) }.get() }
                             catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
                             // Accepted is not started: an unavailable track just doesn't play.
@@ -593,6 +606,13 @@ class PlaybackDevice(
                                 playedSrc = sources.firstOrNull { SpotifyController.trackId(it.optString("identifier")) == actual } ?: src
                             }
                         }
+                        if (gen != generation) {
+                            // Spotify started for a mount that was replaced meanwhile: nobody
+                            // is watching it, so silence it (unless a newer Spotify track
+                            // already runs: that one's own play replaced this).
+                            main.post { if (!spotifyMode && gen != generation) spotifyIo.execute { runCatching { sp.pause() } } }
+                            return@execute
+                        }
                         mark("spotify-started")
                         Log.i(TAG, "entry $entryId: spotify started")
                         main.post { firstSound() }
@@ -600,6 +620,7 @@ class PlaybackDevice(
                         return@execute
                     }
                     val stream = streamFor(src)
+                    if (gen != generation) return@execute
                     mark("resolved(${src.optString("provider")})")
                     Log.i(TAG, "entry $entryId: ${src.optString("provider")} resolved")
                     main.post { if (gen == generation) play(s, src, stream, startAt, autoplay, title, artist, coverOf(coverFetch)) }
