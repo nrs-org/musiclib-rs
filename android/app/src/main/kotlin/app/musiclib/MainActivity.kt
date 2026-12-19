@@ -7,7 +7,11 @@ import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebViewClient
+import android.net.Uri
+import android.os.Message
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import androidx.webkit.ProxyConfig
@@ -36,7 +40,36 @@ class MainActivity : ComponentActivity() {
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            // target="_blank" links ask for a new window; without this (and
+            // onCreateWindow) the click does nothing at all.
+            settings.setSupportMultipleWindows(true)
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                    // A throwaway WebView only learns the target URL; the link opens outside.
+                    val temp = WebView(this@MainActivity)
+                    temp.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                            openExternal(request.url)
+                            v.post { v.destroy() }
+                            return true
+                        }
+                    }
+                    (resultMsg.obj as WebView.WebViewTransport).webView = temp
+                    resultMsg.sendToTarget()
+                    return true
+                }
+            }
             webViewClient = object : WebViewClient() {
+                // Pages of the player stay in the WebView; any other site opens in the browser.
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val uri = request.url
+                    val appHost = Uri.parse(APP_URL).host
+                    if (uri.host == appHost || uri.scheme == "about" || uri.scheme == "blob") return false
+                    if (uri.host?.endsWith(".ts.net") == true) return false // the tailnet server's own pages
+                    openExternal(uri)
+                    return true
+                }
                 // The proxy's own 407: answer it, and only it (host is the proxy, not a page).
                 override fun onReceivedHttpAuthRequest(view: WebView, handler: android.webkit.HttpAuthHandler, host: String?, realm: String?) {
                     val proxyPort = Tailnet.proxyAddress?.substringAfter(":")?.toIntOrNull()
@@ -123,6 +156,10 @@ class MainActivity : ComponentActivity() {
         // and hang until they time out.
         Tailnet.whenRunning { addr -> routeWebViewThrough(addr, loadPage) }
         web.postDelayed({ loadPage() }, NODE_WAIT_MS)
+    }
+
+    private fun openExternal(uri: Uri) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     private fun routeWebViewThrough(addr: String, then: () -> Unit = {}) {
