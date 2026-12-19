@@ -13,6 +13,7 @@ import { LibraryChanges } from "./library-changes.js";
 import { setMode } from "./modes.js";
 import { TRANSFORMATIONS } from "./now-playing.js";
 import { el } from "./util.js";
+import { svgIcon } from "./icons.js";
 
 // ---------- relations graph (dedup calibration + structure browsing) ----------
 //
@@ -490,11 +491,29 @@ export function createGraphEditor() {
   });
   const removedLabel = el("label", { className: "graph-removed-toggle [.graph-toolbar_&[hidden]]:hidden" }, [removedToggle, removedToggleText]);
 
+  // Icon-only button content; the words stay as tooltip and accessible name.
+  function iconize(btn, label, icon) {
+    if (!icon) {
+      btn.textContent = label;
+      return;
+    }
+    btn.innerHTML = svgIcon(icon, 16);
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+  }
+  function iconBtn(label, icon, onclick) {
+    const b = el("button", { className: "btn btn-sm", type: "button", onclick });
+    iconize(b, label, icon);
+    return b;
+  }
+
   // A row of mutually exclusive buttons (`aria-pressed`).
   function segmented(name, options, onPick) {
-    const buttons = options.map(([value, text]) =>
-      el("button", { type: "button", className: "btn btn-sm join-item graph-seg-btn", text, "data-value": value, onclick: () => onPick(value) })
-    );
+    const buttons = options.map(([value, text, icon]) => {
+      const b = el("button", { type: "button", className: "btn btn-sm join-item graph-seg-btn", "data-value": value, onclick: () => onPick(value) });
+      iconize(b, text, icon);
+      return b;
+    });
     const group = el("div", { className: "join graph-seg [&[hidden]]:hidden", role: "group", "aria-label": name }, buttons);
     group.sync = (current) => {
       for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.value === current));
@@ -502,51 +521,43 @@ export function createGraphEditor() {
     return group;
   }
   // Edit only adds tools and panel actions: the graph stays as drawn.
-  const modeSeg = segmented("Mode", [["view", "View"], ["edit", "Edit"]], (value) => {
+  const modeSeg = segmented("Mode", [["view", "View", "eye"], ["edit", "Edit", "pencil"]], (value) => {
     editing = value === "edit";
     tool = "select";
     resetSelection();
   });
-  const viewSeg = segmented("Show", [["song", "Song"], ["raw", "All relations"]], (value) => {
+  const viewSeg = segmented("Show", [["song", "Song", "music"], ["raw", "All relations", "network"]], (value) => {
     viewMode = value;
     resetSelection();
     if (lastData) buildGraph(lastData);
   });
-  const toolSeg = segmented("Tool", [["select", "Select"], ["connect", "Connect"], ["cut", "Cut"]], (value) => {
+  const toolSeg = segmented("Tool", [["select", "Select", "pointer"], ["connect", "Connect", "link"], ["cut", "Cut", "scissors"]], (value) => {
     tool = value;
     resetSelection();
   });
-  const undoBtn = el("button", { className: "btn btn-sm", type: "button", text: "Undo", onclick: () => undo() });
-  const redoBtn = el("button", { className: "btn btn-sm", type: "button", text: "Redo", onclick: () => redo() });
-  const fitBtn = el("button", { className: "btn btn-sm", type: "button", text: "Fit view", onclick: () => fitToContent() });
+  const undoBtn = iconBtn("Undo", "undo", () => undo());
+  const redoBtn = iconBtn("Redo", "redo", () => redo());
+  const fitBtn = iconBtn("Fit view", "fit", () => fitToContent());
   const toolbar = el("div", { className: "graph-toolbar flex flex-wrap items-center gap-y-1.5 gap-x-3 mb-2.5 [&_label]:inline-flex [&_label]:items-center [&_label]:gap-1.5 [&_label]:mr-auto [&_label]:font-sans [&_label]:text-[11px] [&_label]:text-base-content/68 [&_label]:cursor-pointer" }, [modeSeg, viewSeg, toolSeg, undoBtn, redoBtn, fitBtn, removedLabel]);
   const stage = el("div", { className: "graph-stage [#view-graph_&]:relative [#view-graph_&]:flex [#view-graph_&]:flex-col [#view-graph_&]:flex-1 [#view-graph_&]:min-h-0" }, [graphHost, detailPanel]);
   const songLegend = buildSongLegend();
   const rawLegend = buildGraphLegend();
   // Floats over the canvas corner in the Graph tab; a plain block elsewhere.
   const controls = el("div", { className: "graph-controls" });
-  const backBtn = el("button", {
-    type: "button",
-    text: "← Details",
-    className: "btn btn-sm graph-back",
-    title: "Back to the entry's details",
-    onclick: () => document.querySelector('[data-entry-tab="details"]')?.click(),
-  });
   section.appendChild(controls);
   controls.appendChild(labelEl);
   controls.appendChild(hintEl);
   // The key takes a line or two of height the canvas needs: fold it away.
   const legendPop = el("div", { className: "graph-legend-pop", hidden: true }, [songLegend, rawLegend]);
-  const legendBtn = el("button", {
-    className: "btn btn-sm",
-    type: "button",
-    text: "Legend",
-    onclick: () => {
-      legendPop.hidden = !legendPop.hidden;
-    },
+  const legendBtn = iconBtn("Legend", "info", () => {
+    legendPop.hidden = !legendPop.hidden;
   });
+  // The full hint lives in this tooltip; the Graph tab only prints it while
+  // a "made from" pick is waiting for a click.
+  const helpBtn = iconBtn("Help", "help");
+  helpBtn.classList.add("graph-help");
   const legendBox = el("div", { className: "graph-legend-box" }, [legendBtn, legendPop]);
-  toolbar.prepend(backBtn);
+  toolbar.appendChild(helpBtn);
   toolbar.appendChild(legendBox);
   controls.appendChild(toolbar);
 
@@ -576,6 +587,9 @@ export function createGraphEditor() {
     }
     if (pickParent) hint = "Click the version they were made from. Esc cancels.";
     hintEl.textContent = hint;
+    helpBtn.title = hint;
+    helpBtn.setAttribute("aria-label", hint);
+    controls.classList.toggle("is-picking", !!pickParent);
     controls.classList.toggle("is-editing", editing);
     graphHost.classList.toggle("tool-cut", editing && tool === "cut");
     graphHost.classList.toggle("tool-connect", editing && tool === "connect");
@@ -2711,7 +2725,7 @@ export function createGraphEditor() {
 
   // "Add to graph": search the library here and drag a result onto the
   // graph, or click it to drop it in beside the anchor.
-  const addBtn = el("button", { className: "btn btn-sm", type: "button", text: "Add to graph…" });
+  const addBtn = iconBtn("Add to graph…", "plus");
   const addPanel = el("div", { className: "graph-add relative z-30 my-2.5 mx-0 p-3 border border-base-300 rounded-box bg-base-200 [&_input]:w-full", hidden: true });
   const addInput = el("input", { type: "search", placeholder: "Search the library to add an entry", "aria-label": "Search the library to add an entry", autocomplete: "off" });
   const addStatus = el("p", { className: "graph-add-status mt-2 mr-0.5 mb-0 ml-0.5 text-base-content/68", hidden: true });
@@ -2747,9 +2761,9 @@ export function createGraphEditor() {
     if (!addPanel.hidden) addInput.focus();
   });
   toolbar.appendChild(addBtn);
-  section.appendChild(addPanel);
+  controls.appendChild(addPanel);
 
-  const mergeBtn = el("button", { className: "btn btn-sm", type: "button", text: "Merge with…" });
+  const mergeBtn = iconBtn("Merge with…", "merge");
   const pickerHost = el("div", { className: "merge-picker mt-2.5 border border-base-300 bg-base-200 p-2.5", hidden: true });
   mergeBtn.addEventListener("click", () => {
     pickerHost.hidden = !pickerHost.hidden;
@@ -2758,9 +2772,9 @@ export function createGraphEditor() {
     }
   });
   toolbar.appendChild(mergeBtn);
-  section.appendChild(pickerHost);
+  controls.appendChild(pickerHost);
 
-  const relateBtn = el("button", { className: "btn btn-sm", type: "button", text: "Relate as…" });
+  const relateBtn = iconBtn("Relate as…", "relate");
   const relatePickerHost = el("div", { className: "merge-picker mt-2.5 border border-base-300 bg-base-200 p-2.5", hidden: true });
   relateBtn.addEventListener("click", () => {
     relatePickerHost.hidden = !relatePickerHost.hidden;
@@ -2769,7 +2783,7 @@ export function createGraphEditor() {
     }
   });
   toolbar.appendChild(relateBtn);
-  section.appendChild(relatePickerHost);
+  controls.appendChild(relatePickerHost);
 
   section.appendChild(errorEl);
   section.appendChild(stage);
