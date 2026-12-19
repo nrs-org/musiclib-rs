@@ -164,8 +164,10 @@ class SpotifyController(private val server: String, private val context: Context
                 Thread.sleep(100)
             }
         }
+        val t0 = System.currentTimeMillis()
         repeat(8) {
             val st = state()
+            Log.i("MLSP", "confirm want=$trackId +${System.currentTimeMillis() - t0}ms remote=${r != null} got=${st?.trackId} linked=${st?.linkedFromId} playing=${st?.playing} pos=${st?.positionMs}")
             if (st != null && st.playing && (st.trackId == trackId || st.linkedFromId == trackId)) return true
             Thread.sleep(600)
         }
@@ -195,6 +197,8 @@ class SpotifyController(private val server: String, private val context: Context
             if (r != null && try { app(r) } catch (e: Exception) { false }) return true
             val res = web()
             if (res.status in 200..204) return true
+            // Pausing what is paused (or resuming what plays) is refused this way: the goal is met.
+            if (res.status == 403 && res.text.contains("Restriction violated")) return true
             Log.w("musiclib", "spotify $what: HTTP ${res.status} ${res.text.take(120)}")
             return false
         }
