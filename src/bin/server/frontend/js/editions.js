@@ -107,7 +107,7 @@ export const MAX_PREFER_WEIGHT = 99;
 // preferred plays when the track comes up; several take turns at random,
 // in proportion to their weights (`preferences::resolve`).
 export function preferPill({ className, label, title, current, playability = null, weight, editing, onPick, setWeight }) {
-  const star = weight > 0 ? el("span", { className: "prefer-star text-primary mr-1.5", text: weight > 1 ? `★${weight}` : "★" }) : null;
+  const star = weight > 0 ? el("span", { className: "prefer-star text-primary mr-1.5 leading-none", text: weight > 1 ? `★${weight}` : "★" }) : null;
   if (!editing) {
     return el(
       "button",
@@ -122,7 +122,7 @@ export function preferPill({ className, label, title, current, playability = nul
         title: title || null,
         onclick: onPick,
       },
-      [star, el("span", { text: label })]
+      [el("span", { className: "inline-flex items-center" }, [star, label instanceof Node ? label : el("span", { text: label })])]
     );
   }
   const step = (delta) => setWeight(Math.max(0, Math.min(MAX_PREFER_WEIGHT, weight + delta)));
@@ -136,7 +136,7 @@ export function preferPill({ className, label, title, current, playability = nul
         title: weight > 0 ? "Stop preferring" : "Prefer",
         onclick: () => setWeight(weight > 0 ? 0 : 1),
       },
-      [star, el("span", { text: label })]
+      [el("span", { className: "inline-flex items-center" }, [star, label instanceof Node ? label : el("span", { text: label })])]
     ),
     el("button", {
       className: "btn btn-xs btn-square btn-ghost prefer-step [.player-dock-switch_.prefer-edit_&]:py-1 [.player-dock-switch_.prefer-edit_&]:px-[7px] [.player-dock-switch_.prefer-edit_&]:border-l [.player-dock-switch_.prefer-edit_&]:border-l-base-300 [.prefer-edit_&]:py-1 [.prefer-edit_&]:px-[7px] [.prefer-edit_&]:border-l [.prefer-edit_&]:border-l-base-300 [.prefer-edit_&:disabled]:opacity-35 [.prefer-edit_&:disabled]:cursor-default",
@@ -253,7 +253,7 @@ export function editionRow(ed, originalTitle, showArtists) {
     el("span", { className: "edition-who [overflow-wrap:anywhere] [.edition-row[aria-current=true]_&]:text-secondary" }, [
       preferred
         ? el("span", {
-            className: "prefer-star text-primary mr-1.5",
+            className: "prefer-star text-primary mr-1.5 leading-none",
             text: ed.preferred_weight > 1 ? `★${ed.preferred_weight}` : "★",
             title: "Preferred: plays when this track comes up",
           })

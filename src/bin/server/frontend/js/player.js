@@ -7,7 +7,15 @@ import { playerStageEmptyEl, playerStageWrapEl } from "./dom.js";
 import { editionKind, fillEditions, preferPill, preferToggle } from "./editions.js";
 import { entryLink } from "./entry-edit.js";
 import { viewEntry } from "./entry-view.js";
-import { svgIcon } from "./icons.js";
+import { ICON_PATHS, svgIcon } from "./icons.js";
+
+// A provider as its icon (name on hover/for screen readers); unknown ones stay text.
+function providerBadge(provider) {
+  if (!ICON_PATHS[provider]) return provider;
+  const b = el("span", { className: "inline-flex items-center align-middle", title: providerLabel(provider), "aria-label": providerLabel(provider), role: "img" });
+  b.innerHTML = svgIcon(provider, 16);
+  return b;
+}
 import { LibraryChanges } from "./library-changes.js";
 import { Native } from "./native-bridge.js";
 import { Playlists } from "./playlists.js";
@@ -1650,7 +1658,8 @@ export const Player = (() => {
         switchEl.appendChild(
           preferPill({
             className: "",
-            label: src.provider,
+            label: providerBadge(src.provider),
+            title: providerLabel(src.provider),
             current: src.identifier === picked,
             weight: src.preferred_weight || 0,
             editing: preferEditing,
@@ -2179,7 +2188,7 @@ export const Player = (() => {
     const text = originText(origin);
     if (!text) return null;
     const leaf = origin.path.filter(Boolean).at(-1);
-    return el("span", { className: "badge badge-sm badge-ghost queue-origin flex-none max-w-[9em] overflow-hidden text-ellipsis whitespace-nowrap", text: leaf, title: text, "aria-label": text });
+    return el("span", { className: "badge badge-sm badge-ghost queue-origin flex-none max-w-[9em] justify-start", title: text, "aria-label": text }, [el("span", { className: "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap", text: leaf })]);
   }
   let originKey = null;
   function showOrigin(origin) {
