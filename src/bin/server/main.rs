@@ -223,6 +223,10 @@ async fn route_request(
         return Ok(spotify_auth::route(&state.spotify, &method, &path, body).await);
     }
     #[cfg(feature = "player")]
+    if radio::handles_flush(&path) {
+        return Ok(radio::route_flush(&state, &method, &body).await);
+    }
+    #[cfg(feature = "player")]
     if spotify_radio::handles(&path) {
         return Ok(spotify_radio::route(&state, &method, body).await);
     }

@@ -121,7 +121,14 @@ pub async fn answer(
     let entries =
         player_radio::pick_entries(&state.db, tracks, &in_library, seed_entry, req).await?;
 
-    let importing = import(state, source.label, &missing, seed_url).await;
+    let importing = import(
+        state,
+        source.label,
+        &missing,
+        seed_url,
+        req.batch.as_deref(),
+    )
+    .await;
 
     let tracks: Vec<Value> = tracks
         .iter()
@@ -194,13 +201,50 @@ static IMPORTS: LazyLock<Imports> = LazyLock::new(|| Imports {
     gate: Arc::new(tokio::sync::Semaphore::new(1)),
 });
 
-/// Sends the `tracks` not imported before to one ingest job (one run for
-/// all of them); returns how many it sent. `label` names the radio in the jobs' labels.
+/// How long a batch waits for its `flush` before going out anyway.
+const BATCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[derive(Default)]
+struct Pending {
+    /// (url, name) of tracks waiting for the flush.
+    tracks: Vec<(String, String)>,
+    labels: Vec<String>,
+    seed_url: String,
+}
+
+static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> = LazyLock::new(Default::default);
+
+pub fn handles_flush(path: &str) -> bool {
+    path == "/api/radio/flush"
+}
+
+/// `POST /api/radio/flush {"batch": id}`: sends a batch's queued imports.
+pub async fn route_flush(state: &Arc<AppState>, method: &Method, body: &[u8]) -> HyperResponse {
+    if *method != Method::POST {
+        return respond::method_not_allowed();
+    }
+    #[derive(serde::Deserialize)]
+    struct Flush {
+        batch: String,
+    }
+    let req: Flush = match serde_json::from_slice(body) {
+        Ok(r) => r,
+        Err(e) => return respond::error(StatusCode::BAD_REQUEST, "invalid_input", &e.to_string()),
+    };
+    let importing = flush_batch(state, &req.batch).await;
+    respond::json(StatusCode::OK, json!({ "importing": importing }))
+}
+
+/// Queues the `tracks` not imported before. With a `batch`, they wait for
+/// its flush and go out with the other radios' of that batch as one ingest
+/// job; without, they go out at once. Returns how many it queued.
+/// `label` names the radio in the job's label.
 async fn import(
     state: &Arc<AppState>,
     label: &str,
     tracks: &[&RadioTrack],
     seed_url: &str,
+    batch: Option<&str>,
 ) -> usize {
     let fresh: Vec<&RadioTrack> = {
         let mut sent = IMPORTS.sent.lock().unwrap();
@@ -213,44 +257,81 @@ async fn import(
     if fresh.is_empty() {
         return 0;
     }
+    let key = batch.unwrap_or_default().to_string();
+    let first = {
+        let mut map = PENDING.lock().unwrap();
+        let first = !map.contains_key(&key);
+        let p = map.entry(key.clone()).or_default();
+        p.tracks.extend(fresh.iter().map(|t| {
+            (
+                t.url.clone(),
+                t.name.clone().unwrap_or_else(|| t.url.clone()),
+            )
+        }));
+        if !p.labels.iter().any(|l| l == label) {
+            p.labels.push(label.to_string());
+        }
+        if p.seed_url.is_empty() {
+            p.seed_url = seed_url.to_string();
+        }
+        first
+    };
+    if batch.is_none() {
+        flush_batch(state, &key).await;
+    } else if first {
+        let state = Arc::clone(state);
+        tokio::spawn(async move {
+            tokio::time::sleep(BATCH_TIMEOUT).await;
+            flush_batch(&state, &key).await;
+        });
+    }
+    fresh.len()
+}
+
+/// Sends a batch's queued tracks to one ingest job; returns how many.
+async fn flush_batch(state: &Arc<AppState>, key: &str) -> usize {
+    let Some(p) = PENDING.lock().unwrap().remove(key) else {
+        return 0;
+    };
+    if p.tracks.is_empty() {
+        return 0;
+    }
     let Some((pool, options_id)) =
         musiclib_rs::fetch_presets::resolve(&fetch_options_dir(), IMPORT_FETCH_OPTIONS, "main")
             .await
     else {
-        warn!("{label}: fetch options {IMPORT_FETCH_OPTIONS:?} missing; not importing");
+        warn!("fetch options {IMPORT_FETCH_OPTIONS:?} missing; not importing");
         let mut sent = IMPORTS.sent.lock().unwrap();
-        for t in &fresh {
-            sent.remove(&t.url);
+        for (url, _) in &p.tracks {
+            sent.remove(url);
         }
         return 0;
     };
-    let names: Vec<String> = fresh
-        .iter()
-        .map(|t| t.name.clone().unwrap_or_else(|| t.url.clone()))
-        .collect();
+    let n = p.tracks.len();
+    let names: Vec<&str> = p.tracks.iter().map(|(_, name)| name.as_str()).collect();
     let meta = JobMeta {
         label: format!(
-            "Import {} {label} track{}: {}",
-            fresh.len(),
-            if fresh.len() == 1 { "" } else { "s" },
+            "Import {n} {} radio track{}: {}",
+            p.labels.join(" + "),
+            if n == 1 { "" } else { "s" },
             names.join(", ")
         ),
         trigger: Trigger::Manual,
         params: json!({
-            "queries": fresh.iter().map(|t| &t.url).collect::<Vec<_>>(),
+            "queries": p.tracks.iter().map(|(u, _)| u).collect::<Vec<_>>(),
             "fetch_options": { "file": IMPORT_FETCH_OPTIONS, "entry_point": "main" },
             "refresh": false,
-            "radio_seed": seed_url,
+            "radio_seed": p.seed_url,
         }),
     };
     spawn_ingest_job(
         state,
-        fresh.iter().map(|t| t.url.clone()).collect(),
+        p.tracks.iter().map(|(u, _)| u.clone()).collect(),
         pool,
         options_id,
         Arc::clone(&state.providers),
         meta,
         Some(Arc::clone(&IMPORTS.gate)),
     );
-    fresh.len()
+    n
 }

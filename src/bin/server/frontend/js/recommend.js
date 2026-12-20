@@ -235,7 +235,14 @@ export const Recommend = (() => {
   /// tier, the radio's seed), which the player view shows.
   async function generate(id, n, { s = Remote.snapshot, skip = [], use = null } = {}) {
     const d = await load();
-    return produce(d, id, n, { s, skip: [...skip], path: [], names: use ? [use] : [] });
+    // Every radio of this run imports through one job (`batch`), sent
+    // once the run is done.
+    const batch = crypto.randomUUID();
+    try {
+      return await produce(d, id, n, { s, skip: [...skip], path: [], names: use ? [use] : [], batch });
+    } finally {
+      postJson("/api/radio/flush", { batch }).catch(() => {});
+    }
   }
 
   async function produce(d, id, n, ctx) {
@@ -292,7 +299,7 @@ export const Recommend = (() => {
 
   /// A radio profile's batch, as `{entry_id}`s: none when nothing seeds
   /// it (only YouTube Music, with its Supermix fallback, goes without).
-  async function radio(p, n, { s, skip, names }) {
+  async function radio(p, n, { s, skip, names, batch }) {
     const seeds = s ? radioSeeds(s) : [];
     if (!seeds.length && !(p.type === "ytmusic" && p.settings.fallback)) return [];
     const recent = await ShuffleMix.playedSince(p.settings.skipHours).catch(() => []);
@@ -300,6 +307,7 @@ export const Recommend = (() => {
       seeds,
       skip: [...new Set([...skip, ...recent])].slice(0, 400),
       limit: n,
+      batch,
       options: {
         signed_in: p.settings.signedIn ?? true,
         import: p.settings.import,

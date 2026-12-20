@@ -21,6 +21,11 @@ pub struct RadioRequest {
     pub limit: Option<usize>,
     #[serde(default)]
     pub options: RadioOptions,
+    /// A client-chosen id: the imports of every radio request sharing it
+    /// go out as one ingest job, when the client posts `/api/radio/flush`
+    /// with it (or a minute after the first one). None: imported at once.
+    #[serde(default)]
+    pub batch: Option<String>,
 }
 
 /// A profile's choices for its radio; see the module docs.
