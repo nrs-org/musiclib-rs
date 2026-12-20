@@ -3951,7 +3951,14 @@ impl MusicDb {
         &self,
         same_kinds: &[&str],
     ) -> Result<SoftIdentityProjection, Error> {
-        let entries = entry::Entity::find().all(&self.db).await?;
+        // Only the columns the projection reads: whole models (with every
+        // `extra` payload) cost most of the load on a large library.
+        let entry_ids: Vec<i64> = entry::Entity::find()
+            .select_only()
+            .column(entry::Column::Id)
+            .into_tuple()
+            .all(&self.db)
+            .await?;
         let mut kind_filter = Condition::any()
             .add(entry_relation::Column::Kind.eq(DIFFERENT_IDENTITY))
             .add(
@@ -3963,17 +3970,32 @@ impl MusicDb {
             kind_filter = kind_filter.add(entry_relation::Column::Kind.eq(*kind));
         }
         let relations = entry_relation::Entity::find()
+            .select_only()
+            .columns([
+                entry_relation::Column::EntryA,
+                entry_relation::Column::EntryB,
+                entry_relation::Column::Kind,
+                entry_relation::Column::Confidence,
+                entry_relation::Column::Origin,
+            ])
             .filter(entry_relation::Column::Enabled.eq(true))
             .filter(kind_filter)
+            .into_tuple::<(i64, i64, String, f64, String)>()
             .all(&self.db)
             .await?
             .into_iter()
-            .map(RelationRow::from)
+            .map(|(entry_a, entry_b, kind, confidence, origin)| RelationRow {
+                entry_a,
+                entry_b,
+                kind,
+                confidence,
+                origin,
+                enabled: true,
+                extra: None,
+            })
             .collect::<Vec<_>>();
         Ok(build_soft_identity_projection(
-            entries.into_iter().map(|entry| entry.id),
-            relations,
-            same_kinds,
+            entry_ids, relations, same_kinds,
         ))
     }
 

@@ -361,10 +361,14 @@ fn get_or_compile(
     Ok(re)
 }
 
+/// The embedding cache `semantic_sim` reads, set once the run's embedding
+/// phase has brought it up to date (see [`embed_stale`]).
+type SemanticSlot = Arc<RwLock<Option<Arc<EmbeddingCache>>>>;
+
 fn build_rhai_engine(
     script_dir: &Path,
     regex_cache: RegexCache,
-    embed_cache: Option<Arc<EmbeddingCache>>,
+    semantic: Option<SemanticSlot>,
     http_client: Option<Arc<dyn HttpClient>>,
     facts: Option<Arc<PairFactsSource>>,
     known: Option<Arc<KnownRelations>>,
@@ -564,10 +568,14 @@ fn build_rhai_engine(
 
     // semantic_sim(a_entry_id, b_entry_id) → f64
     // Returns cosine similarity [0, 1] between two cached embeddings.
-    // Returns 0.0 when either entry has no stored embedding or no cache is configured.
-    if let Some(cache) = embed_cache {
+    // Returns 0.0 when either entry has no stored embedding or no usable
+    // cache is configured.
+    if let Some(slot) = semantic {
         engine.register_fn("semantic_sim", move |a: i64, b: i64| -> f64 {
-            cache.cosine_similarity(a, b).unwrap_or(0.0).max(0.0)
+            match &*slot.read().unwrap() {
+                Some(cache) => cache.cosine_similarity(a, b).unwrap_or(0.0).max(0.0),
+                None => 0.0,
+            }
         });
     } else {
         engine.register_fn("semantic_sim", |_a: i64, _b: i64| -> f64 { 0.0 });
@@ -2478,7 +2486,9 @@ async fn generate_focused_candidates(
     };
     let focus_set: HashSet<i64> = focus_entries.keys().copied().collect();
     step("indexing", 0);
+    let mut lap = Lap::new();
     reindex_block_keys(db, focus_entries).await?;
+    lap.mark("candidates/reindex block keys");
 
     let mut output = CandidateChannels::new();
     let mut candidate_ids: HashSet<i64> = focus_set.clone();
@@ -2568,6 +2578,7 @@ async fn generate_focused_candidates(
         }
     }
 
+    lap.mark("candidates/name, token, duration blocks");
     // char_ngram: rank by shared-trigram count, same as the in-memory blocker,
     // but only among entries that actually share a trigram with this one.
     for (i, entry) in focus_entries.values().enumerate() {
@@ -2605,6 +2616,7 @@ async fn generate_focused_candidates(
         }
     }
 
+    lap.mark("candidates/trigrams");
     // tracklist_overlap: candidates found via shared child tracks, confirmed by
     // Jaccard ratio once full child lists are available (after the batched fetch below).
     let mut overlap_pending: Vec<(i64, i64, usize)> = Vec::new();
@@ -2633,6 +2645,7 @@ async fn generate_focused_candidates(
 
     // Compute exact neighbours for the focus in parallel. Repeating SQLite's
     // full vector scan per entry dominates bulk imports, even with a warm cache.
+    lap.mark("candidates/tracklists");
     let mut semantic_pending: Vec<(i64, i64)> = Vec::new();
     if let Some(cache) = embed_cache {
         step("embeddings", 0);
@@ -2666,6 +2679,7 @@ async fn generate_focused_candidates(
         }
     }
 
+    lap.mark("candidates/semantic knn");
     let all_ids: Vec<i64> = candidate_ids.into_iter().collect();
     report(
         progress,
@@ -2676,6 +2690,7 @@ async fn generate_focused_candidates(
         },
     );
     let entries = entry_infos_by_ids(db, &all_ids).await?;
+    lap.mark("candidates/load entry infos");
 
     for (a, b, shared) in overlap_pending {
         let (Some(ea), Some(eb)) = (entries.get(&a), entries.get(&b)) else {
@@ -2727,6 +2742,8 @@ struct ScriptCtx<'a> {
     /// The softmatch pass the host is in, set on the script's context as
     /// `ctx.phase` (see `call_ctx`).
     phase: RwLock<Option<&'static str>>,
+    /// The embedding cache behind the script's `semantic_sim`.
+    semantic: SemanticSlot,
 }
 
 impl ScriptCtx<'_> {
@@ -2785,7 +2802,6 @@ fn call_destroy(engine: &Engine, scope: &mut Scope, ast: &AST, ctx: Dynamic) {
 
 async fn load_script(
     path: &str,
-    embed_cache: Option<Arc<EmbeddingCache>>,
     http_client: Option<Arc<dyn HttpClient>>,
     facts: Option<Arc<PairFactsSource>>,
     known: Option<Arc<KnownRelations>>,
@@ -2798,10 +2814,11 @@ async fn load_script(
         .unwrap_or_else(|| Path::new("."))
         .to_owned();
     let regex_cache: RegexCache = Arc::new(Mutex::new(HashMap::new()));
+    let semantic = SemanticSlot::default();
     let engine = build_rhai_engine(
         &script_dir,
         regex_cache,
-        embed_cache,
+        Some(Arc::clone(&semantic)),
         http_client,
         facts,
         known,
@@ -2836,6 +2853,7 @@ async fn load_script(
         prepared: RwLock::new(HashMap::new()),
         view_prepared: RwLock::new(HashMap::new()),
         phase: RwLock::new(None),
+        semantic,
     })
 }
 
@@ -2886,7 +2904,9 @@ pub(crate) struct KnownRelations {
 
 impl KnownRelations {
     async fn load(db: &MusicDb) -> anyhow::Result<Self> {
+        let mut lap = Lap::new();
         let identity = db.soft_identity_projection().await?;
+        lap.mark("known/soft identity projection");
         if !identity.conflicts.is_empty() {
             warn!(
                 conflicts = identity.conflicts.len(),
@@ -2894,7 +2914,10 @@ impl KnownRelations {
             );
         }
         let rows = db.song_relations().await?;
-        Ok(Self::build(identity, rows))
+        lap.mark("known/song relations");
+        let out = Self::build(identity, rows);
+        lap.mark("known/build");
+        Ok(out)
     }
 
     fn build(identity: SoftIdentityProjection, rows: Vec<RelationRow>) -> Self {
@@ -4216,19 +4239,11 @@ pub async fn match_db(
     let t_dedup = t1.elapsed();
     info!("Compiled dedup barrier in {t_dedup:.2?}");
 
-    let t2 = Instant::now();
-    let entries_slice: Vec<EntryInfo> = entries.values().cloned().collect();
-    let facts = pair_facts_source(db).await;
-    let embed_cache: Option<Arc<EmbeddingCache>> =
-        open_embed_cache(config, &entries_slice, facts.clone(), true).await;
-    let t_embed = t2.elapsed();
-    info!("Embedding phase in {t_embed:.2?}");
-
     let t3 = Instant::now();
+    let facts = pair_facts_source(db).await;
     let known = Arc::new(KnownRelations::load(db).await?);
     let ctx = load_script(
         &config.script_path,
-        embed_cache.clone(),
         config.http_client.clone(),
         facts,
         Some(Arc::clone(&known)),
@@ -4236,6 +4251,12 @@ pub async fn match_db(
     .await?;
     let t_script = t3.elapsed();
     info!("Script loaded in {t_script:.2?}");
+
+    let t2 = Instant::now();
+    let entries_slice: Vec<EntryInfo> = entries.values().cloned().collect();
+    let embed_cache = embed_stale(config, &entries_slice, &ctx, true);
+    let t_embed = t2.elapsed();
+    info!("Embedding phase in {t_embed:.2?}");
 
     let t4 = Instant::now();
     let stats = score_candidates(
@@ -4350,22 +4371,26 @@ async fn match_focus(
     config: &SoftMatchConfig,
 ) -> anyhow::Result<HashMap<String, [usize; 4]>> {
     let new_entry_ids: &HashSet<i64> = &focus_entries.keys().copied().collect();
+    let mut lap = Lap::new();
     let (barrier, _) = dedup.compile(providers).await;
+    lap.mark("compile barrier");
     let entries_slice: Vec<EntryInfo> = focus_entries.values().cloned().collect();
     let facts = pair_facts_source(db).await;
+    lap.mark("open pair facts");
     let progress = config.progress.as_deref();
-    report(progress, ImportPhase::Embedding);
-    let embed_cache: Option<Arc<EmbeddingCache>> =
-        open_embed_cache(config, &entries_slice, facts.clone(), false).await;
     let known = Arc::new(KnownRelations::load(db).await?);
+    lap.mark("known relations");
     let ctx = load_script(
         &config.script_path,
-        embed_cache.clone(),
         config.http_client.clone(),
         facts,
         Some(Arc::clone(&known)),
     )
     .await?;
+    lap.mark("load script");
+    report(progress, ImportPhase::Embedding);
+    let embed_cache = embed_stale(config, &entries_slice, &ctx, false);
+    lap.mark("embedding cache");
     let (candidate_channels, entries) = generate_focused_candidates(
         db,
         &focus_entries,
@@ -4378,7 +4403,8 @@ async fn match_focus(
         progress,
     )
     .await?;
-    score_candidates(
+    lap.mark("candidates");
+    let stats = score_candidates(
         db,
         entries,
         Some(new_entry_ids),
@@ -4390,7 +4416,23 @@ async fn match_focus(
         embed_cache.as_deref(),
         Some(candidate_channels),
     )
-    .await
+    .await;
+    lap.mark("score");
+    stats
+}
+
+/// Wall-clock laps for the soft-dedup phases, logged at debug level.
+struct Lap(Instant);
+
+impl Lap {
+    fn new() -> Self {
+        Self(Instant::now())
+    }
+
+    fn mark(&mut self, phase: &str) {
+        tracing::debug!("softmatch timing: {phase} in {:.2?}", self.0.elapsed());
+        self.0 = Instant::now();
+    }
 }
 
 /// Runs [`match_changed_entries`] on a dedicated OS thread with its own
@@ -4446,16 +4488,16 @@ pub async fn match_changed_entries_offloaded(
 
 // ── Embedding cache helper ────────────────────────────────────────────────────
 
-/// Open the embedding cache (if configured), run `embed()` for stale entries,
-/// and return an `Arc<EmbeddingCache>` ready for KNN queries.
-/// Returns `None` if embedding is disabled or fails to open.
-/// Open the embedding cache and embed `entries` that are missing or stale.
-/// `full` means `entries` is the whole library, so a model change may rebuild
-/// the cache; otherwise a model change disables semantic blocking (`None`).
-async fn open_embed_cache(
+/// Open the embedding cache (if configured) and embed `entries` that are
+/// missing or stale with the run's loaded script, then bind the cache to the
+/// script's `semantic_sim` and return it for KNN queries. `full` means
+/// `entries` is the whole library, so a model change may rebuild the cache;
+/// otherwise a model change disables semantic blocking (`None`), as does a
+/// cache that fails to open.
+fn embed_stale(
     config: &SoftMatchConfig,
     entries: &[EntryInfo],
-    facts: Option<Arc<PairFactsSource>>,
+    ctx: &ScriptCtx,
     full: bool,
 ) -> Option<Arc<EmbeddingCache>> {
     let path = config.embed_db_path.as_deref()?;
@@ -4466,63 +4508,22 @@ async fn open_embed_cache(
             return None;
         }
     };
-
-    // Load or compile the Rhai script just to call embed() — we build a temporary
-    // engine with HTTP support. The main script is re-loaded afterward with the
-    // populated cache bound into semantic_sim.
-    let embed_script = match tokio::fs::read_to_string(&config.script_path).await {
-        Ok(s) => s,
-        Err(e) => {
-            warn!("Could not read script for embed phase: {e}");
-            return Some(cache);
-        }
-    };
-    let embed_script_dir = Path::new(&config.script_path)
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .to_owned();
-    let tmp_engine = build_rhai_engine(
-        &embed_script_dir,
-        Arc::new(Mutex::new(HashMap::new())),
-        None,
-        None,
-        facts,
-        None,
-    );
-    let tmp_ast = match tmp_engine.compile(&embed_script) {
-        Ok(a) => a,
-        Err(e) => {
-            warn!("Script compile error (embed phase): {e}");
-            return Some(cache);
-        }
-    };
-    let mut tmp_scope = Scope::new();
-    if let Err(e) = tmp_engine.run_ast_with_scope(&mut tmp_scope, &tmp_ast) {
-        warn!("Script init error (embed phase): {e}");
-    }
-    // init()'s return is the context object threaded into embed_batch/embed; the
-    // embed phase holds it for the whole pass so an ffi-opened library (if any)
-    // stays mapped and loads its model only once.
-    let user_ctx = tmp_engine
-        .call_fn::<Dynamic>(&mut tmp_scope, &tmp_ast, "init", ())
-        .unwrap_or(Dynamic::UNIT);
-
-    let cache_clone = cache.clone();
-    let entries_ref = entries;
     let usable = run_blocking(|| {
         embed_stale_entries(
-            entries_ref,
-            &tmp_engine,
-            &tmp_ast,
-            &tmp_scope,
-            &user_ctx,
-            &cache_clone,
+            entries,
+            &ctx.engine,
+            &ctx.ast,
+            &ctx.base_scope,
+            &ctx.user_ctx,
+            &cache,
             full,
         )
     });
-    call_destroy(&tmp_engine, &mut tmp_scope, &tmp_ast, user_ctx);
-
-    usable.then_some(cache)
+    if !usable {
+        return None;
+    }
+    *ctx.semantic.write().unwrap() = Some(Arc::clone(&cache));
+    Some(cache)
 }
 
 #[cfg(test)]
@@ -4981,7 +4982,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+        let ctx = load_script(path.to_str().unwrap(), None, None, None)
             .await
             .unwrap();
         let known = KnownRelations::load(&db).await.unwrap();
@@ -5076,7 +5077,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+        let ctx = load_script(path.to_str().unwrap(), None, None, None)
             .await
             .unwrap();
         let known = KnownRelations::load(&db).await.unwrap();
@@ -5177,7 +5178,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+        let ctx = load_script(path.to_str().unwrap(), None, None, None)
             .await
             .unwrap();
         let known = KnownRelations::load(&db).await.unwrap();
@@ -5491,7 +5492,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+        let ctx = load_script(path.to_str().unwrap(), None, None, None)
             .await
             .unwrap();
         let pair = |n: i64, t: &str| {
@@ -5543,7 +5544,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+        let ctx = load_script(path.to_str().unwrap(), None, None, None)
             .await
             .unwrap();
         let pair = |n: i64, t: &str| {
@@ -5621,7 +5622,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+        let ctx = load_script(path.to_str().unwrap(), None, None, None)
             .await
             .unwrap();
         let entry = |id: i64, title: &str| Arc::new(titled_entry(id, title, "youtube", vec![]));
@@ -5700,7 +5701,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+        let ctx = load_script(path.to_str().unwrap(), None, None, None)
             .await
             .unwrap();
         let call = |f: &str, arg: Dynamic| -> Dynamic {
@@ -5819,7 +5820,7 @@ mod tests {
         let load = |name: &str, body: &str| {
             let path = dir.join(name);
             std::fs::write(&path, body).unwrap();
-            async move { load_script(path.to_str().unwrap(), None, None, None, None).await }
+            async move { load_script(path.to_str().unwrap(), None, None, None).await }
         };
         let ctx = load("none.rhai", "fn decide(a, b) { () }").await.unwrap();
         assert!(ctx.user_ctx.is_unit());
@@ -5851,7 +5852,7 @@ mod tests {
             }"#,
         )
         .unwrap();
-        let ctx = load_script(path.to_str().unwrap(), None, None, None, None)
+        let ctx = load_script(path.to_str().unwrap(), None, None, None)
             .await
             .unwrap();
         let row: String = ctx

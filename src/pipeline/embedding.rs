@@ -207,6 +207,129 @@ fn nearest_rows_cpu(flat: &[f32], dim: usize, k: usize, queries: &[usize]) -> Ve
     blocks.sort_unstable_by_key(|b| b.0);
     blocks.into_iter().flat_map(|b| b.1).collect()
 }
+/// One entry type's vectors: `ids[i]` owns `flat[i * dim..(i + 1) * dim]`.
+#[derive(Debug, Default, PartialEq)]
+struct TypeVectors {
+    ids: Vec<i64>,
+    flat: Vec<f32>,
+}
+
+/// Read a vec0 table through its virtual-table interface. sqlite-vec reads
+/// each row's vector separately, which takes over a second for a library of
+/// ~170k tracks; [`read_vec0_chunks`] is the fast path.
+fn read_vec0_rows(conn: &Connection, table: &str, dim: usize) -> anyhow::Result<TypeVectors> {
+    let mut statement = conn.prepare(&format!(
+        "SELECT entry_id, embedding FROM {table} ORDER BY entry_id"
+    ))?;
+    let mut rows = statement.query([])?;
+    let mut output = TypeVectors::default();
+    while let Some(row) = rows.next()? {
+        let entry_id: i64 = row.get(0)?;
+        let bytes = row.get_ref(1)?.as_blob()?;
+        if bytes.len() != dim * std::mem::size_of::<f32>() {
+            anyhow::bail!(
+                "embedding {entry_id} has {} bytes, expected {}",
+                bytes.len(),
+                dim * std::mem::size_of::<f32>()
+            );
+        }
+        output.ids.push(entry_id);
+        extend_f32s(&mut output.flat, bytes);
+    }
+    Ok(output)
+}
+
+/// Append the little-endian `f32`s in `bytes` (a multiple of four long). A
+/// bulk copy: converting value by value takes seconds for the whole library
+/// in unoptimized builds.
+fn extend_f32s(out: &mut Vec<f32>, bytes: &[u8]) {
+    debug_assert!(bytes.len().is_multiple_of(4));
+    let start = out.len();
+    out.resize(start + bytes.len() / 4, 0.0);
+    let dest = &mut out[start..];
+    // SAFETY: `dest` holds exactly `bytes.len()` bytes, the two do not
+    // overlap, and every bit pattern is a valid `f32`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), dest.as_mut_ptr().cast::<u8>(), bytes.len());
+    }
+    if cfg!(target_endian = "big") {
+        for v in dest {
+            *v = f32::from_bits(v.to_bits().swap_bytes());
+        }
+    }
+}
+
+/// Read a vec0 table's vectors in bulk from its shadow tables, as sqlite-vec
+/// 0.1 lays them out: `{table}_chunks` holds per chunk a validity bitmap and
+/// the rowid (here the entry id) of each slot, `{table}_vector_chunks00` the
+/// chunk's vectors, slot after slot. Returns `None` for a table created by
+/// another sqlite-vec version or whose valid slots disagree with
+/// `{table}_rowids`, so the caller reads it row by row instead.
+fn read_vec0_chunks(
+    conn: &Connection,
+    table: &str,
+    dim: usize,
+) -> anyhow::Result<Option<TypeVectors>> {
+    let version: (i64, i64) = conn.query_row(
+        &format!(
+            "SELECT (SELECT value FROM {table}_info WHERE key = 'CREATE_VERSION_MAJOR'), \
+                    (SELECT value FROM {table}_info WHERE key = 'CREATE_VERSION_MINOR')"
+        ),
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if version != (0, 1) {
+        return Ok(None);
+    }
+    let vector_bytes = dim * std::mem::size_of::<f32>();
+    let mut statement = conn.prepare(&format!(
+        "SELECT c.size, c.validity, c.rowids, v.vectors \
+         FROM {table}_chunks c JOIN {table}_vector_chunks00 v ON v.rowid = c.chunk_id"
+    ))?;
+    let mut rows = statement.query([])?;
+    let mut slots: Vec<(i64, usize, usize)> = Vec::new();
+    let mut chunks: Vec<Vec<u8>> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let size = usize::try_from(row.get::<_, i64>(0)?)?;
+        let validity = row.get_ref(1)?.as_blob()?;
+        let rowids = row.get_ref(2)?.as_blob()?;
+        let vectors = row.get_ref(3)?.as_blob()?;
+        if validity.len() * 8 < size
+            || rowids.len() != size * 8
+            || vectors.len() != size * vector_bytes
+        {
+            return Ok(None);
+        }
+        let chunk = chunks.len();
+        for slot in 0..size {
+            if validity[slot / 8] >> (slot % 8) & 1 == 1 {
+                let id = i64::from_le_bytes(rowids[slot * 8..slot * 8 + 8].try_into()?);
+                slots.push((id, chunk, slot));
+            }
+        }
+        chunks.push(vectors.to_vec());
+    }
+    let stored: i64 = conn.query_row(&format!("SELECT count(*) FROM {table}_rowids"), [], |r| {
+        r.get(0)
+    })?;
+    if usize::try_from(stored)? != slots.len() {
+        return Ok(None);
+    }
+    slots.sort_unstable_by_key(|s| s.0);
+    let mut output = TypeVectors {
+        ids: Vec::with_capacity(slots.len()),
+        flat: Vec::with_capacity(slots.len() * dim),
+    };
+    for (id, chunk, slot) in slots {
+        output.ids.push(id);
+        extend_f32s(
+            &mut output.flat,
+            &chunks[chunk][slot * vector_bytes..(slot + 1) * vector_bytes],
+        );
+    }
+    Ok(Some(output))
+}
+
 impl EmbeddingKnn {
     /// Compute the `k` nearest same-type neighbours of every cached vector.
     pub fn build(cache: &EmbeddingCache, k: usize) -> anyhow::Result<Self> {
@@ -230,12 +353,20 @@ impl EmbeddingKnn {
     ) -> anyhow::Result<Self> {
         let mut by_type = HashMap::new();
         for entry_type in KNOWN_TYPES {
-            let rows = cache.all_vectors(entry_type)?;
-            if rows.is_empty() || k == 0 {
+            let t_read = std::time::Instant::now();
+            let TypeVectors {
+                ids: entry_ids,
+                flat,
+            } = cache.all_vectors(entry_type)?;
+            tracing::debug!(
+                "softmatch timing: read {} {entry_type} vectors in {:.2?}",
+                entry_ids.len(),
+                t_read.elapsed()
+            );
+            if entry_ids.is_empty() || k == 0 {
                 continue;
             }
             let started = std::time::Instant::now();
-            let entry_ids: Vec<i64> = rows.iter().map(|(id, _)| *id).collect();
             let queries: Vec<usize> = entry_ids
                 .iter()
                 .enumerate()
@@ -246,7 +377,6 @@ impl EmbeddingKnn {
                 continue;
             }
             let query_ids: Vec<i64> = queries.iter().map(|&i| entry_ids[i]).collect();
-            let flat: Vec<f32> = rows.into_iter().flat_map(|(_, v)| v).collect();
             let neighbors = nearest_rows(&flat, cache.dim, k, &queries)
                 .into_iter()
                 .map(|best| {
@@ -485,36 +615,18 @@ impl EmbeddingCache {
         Ok(())
     }
 
-    fn all_vectors(&self, entry_type: &str) -> anyhow::Result<Vec<(i64, Vec<f32>)>> {
+    /// Every stored vector of `entry_type`, ordered by entry id.
+    fn all_vectors(&self, entry_type: &str) -> anyhow::Result<TypeVectors> {
         let Some(table) = table_for_type(entry_type) else {
-            return Ok(vec![]);
+            return Ok(TypeVectors::default());
         };
         let conn = self.conn.lock().unwrap();
-        let mut statement = conn.prepare(&format!(
-            "SELECT entry_id, embedding FROM {table} ORDER BY entry_id"
-        ))?;
-        let rows = statement.query_map([], |row| {
-            let entry_id = row.get::<_, i64>(0)?;
-            let bytes = row.get::<_, Vec<u8>>(1)?;
-            Ok((entry_id, bytes))
-        })?;
-        let mut output = Vec::new();
-        for row in rows {
-            let (entry_id, bytes) = row?;
-            if bytes.len() != self.dim * std::mem::size_of::<f32>() {
-                anyhow::bail!(
-                    "embedding {entry_id} has {} bytes, expected {}",
-                    bytes.len(),
-                    self.dim * std::mem::size_of::<f32>()
-                );
-            }
-            let vector = bytes
-                .chunks_exact(4)
-                .map(|chunk| f32::from_le_bytes(chunk.try_into().expect("four-byte chunk")))
-                .collect();
-            output.push((entry_id, vector));
+        match read_vec0_chunks(&conn, table, self.dim) {
+            Ok(Some(vectors)) => return Ok(vectors),
+            Ok(None) => {}
+            Err(e) => warn!("Reading {table} chunks failed ({e}); reading row by row"),
         }
-        Ok(output)
+        read_vec0_rows(&conn, table, self.dim)
     }
 
     /// KNN search: up to `k` nearest neighbours of `entry_id` within the same
@@ -1125,9 +1237,56 @@ mod tests {
         cache.upsert(1, "uno", "track", &[0.0, 1.0]).unwrap();
         cache.upsert(2, "two", "release", &[0.0, 1.0]).unwrap();
 
-        assert_eq!(cache.all_vectors("track").unwrap().len(), 1);
-        assert_eq!(cache.all_vectors("release").unwrap().len(), 1);
-        let (_, v) = &cache.all_vectors("track").unwrap()[0];
-        assert!(v[1] > 0.99);
+        assert_eq!(cache.all_vectors("track").unwrap().ids, [1]);
+        assert_eq!(cache.all_vectors("release").unwrap().ids, [2]);
+        assert!(cache.all_vectors("track").unwrap().flat[1] > 0.99);
+    }
+
+    /// The bulk shadow-table read returns exactly what sqlite-vec itself
+    /// returns, across chunk boundaries and with deleted slots. Fails when a
+    /// sqlite-vec upgrade changes the layout `read_vec0_chunks` decodes.
+    #[test]
+    fn chunk_read_matches_vec0_rows() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("embeddings.db");
+        let cache = EmbeddingCache::open(path.to_str().unwrap(), 4).unwrap();
+        // Over two chunks of sqlite-vec's default 1024 slots, inserted out of order.
+        let ids: Vec<i64> = (1..=2500).rev().map(|i| i * 3).collect();
+        let vectors: Vec<Vec<f64>> = ids
+            .iter()
+            .map(|&id| (0..4).map(|d| ((id * 7 + d) % 11) as f64 - 5.0).collect())
+            .collect();
+        let rows: Vec<(i64, &str, &str, &[f64])> = ids
+            .iter()
+            .zip(&vectors)
+            .map(|(&id, v)| (id, "t", "track", v.as_slice()))
+            .collect();
+        cache.upsert_many(&rows).unwrap();
+        // Delete a few slots and move one entry to another type.
+        {
+            let conn = cache.conn.lock().unwrap();
+            for id in [3, 1500, 7497] {
+                conn.execute("DELETE FROM vec_embeddings_track WHERE entry_id = ?", [id])
+                    .unwrap();
+            }
+        }
+        cache
+            .upsert(6, "t", "release", &[1.0, 0.0, 0.0, 0.0])
+            .unwrap();
+
+        let conn = cache.conn.lock().unwrap();
+        let rows = read_vec0_rows(&conn, "vec_embeddings_track", 4).unwrap();
+        let chunks = read_vec0_chunks(&conn, "vec_embeddings_track", 4)
+            .unwrap()
+            .expect("sqlite-vec 0.1 layout");
+        assert_eq!(rows.ids.len(), 2500 - 4);
+        assert_eq!(chunks, rows);
+        let release = read_vec0_chunks(&conn, "vec_embeddings_release", 4)
+            .unwrap()
+            .expect("sqlite-vec 0.1 layout");
+        assert_eq!(
+            release,
+            read_vec0_rows(&conn, "vec_embeddings_release", 4).unwrap()
+        );
     }
 }
