@@ -265,34 +265,46 @@ export const Recommend = (() => {
     });
   }
 
-  /// A blend's batch: each part's share of `n`, asked in order, each
-  /// skipping what the ones before picked; a part that comes up short
-  /// leaves the rest to the parts that delivered in full, biggest share
-  /// first. The parts' tracks are spread through each other.
+  /// A blend's batch: each part's share of `n`. The parts are asked all at
+  /// once, each for the whole batch, so the batch waits for the slowest
+  /// part, not for all of them in turn. Their answers are then taken in
+  /// order, each skipping what the ones before picked; a part that comes
+  /// up short leaves the rest to the parts that delivered in full, biggest
+  /// share first, from what they had to spare. The parts' tracks are
+  /// spread through each other.
   async function blend(d, p, n, ctx) {
     const parts = p.settings.parts.filter((pt) => pt.share > 0 && byId(d, pt.profile));
     if (!parts.length) return [];
     const total = parts.reduce((sum, pt) => sum + pt.share, 0);
     const counts = apportion(Object.fromEntries(parts.map((pt, i) => [i, pt.share / total])), n);
+    const spare = await Promise.all(
+      parts.map((pt) =>
+        produce(d, pt.profile, n, { ...ctx, skip: [...ctx.skip] }).catch((err) => {
+          console.warn(`Recommendation profile "${byId(d, pt.profile)?.name}" failed`, err);
+          return [];
+        }),
+      ),
+    );
     const lists = parts.map(() => []);
     const taken = new Set(ctx.skip);
-    const run = async (i, k) => {
-      const got = await produce(d, parts[i].profile, k, { ...ctx, skip: [...taken] }).catch((err) => {
-        console.warn(`Recommendation profile "${byId(d, parts[i].profile)?.name}" failed`, err);
-        return [];
-      });
-      const fresh = got.filter((t) => !taken.has(t.entry_id)).slice(0, k);
-      for (const t of fresh) taken.add(t.entry_id);
-      lists[i].push(...fresh);
-      return fresh.length;
+    const take = (i, k) => {
+      let added = 0;
+      while (added < k && spare[i].length) {
+        const t = spare[i].shift();
+        if (taken.has(t.entry_id)) continue;
+        taken.add(t.entry_id);
+        lists[i].push(t);
+        added++;
+      }
+      return added;
     };
-    for (let i = 0; i < parts.length; i++) if (counts[i] > 0) await run(i, counts[i]);
+    for (let i = 0; i < parts.length; i++) if (counts[i] > 0) take(i, counts[i]);
     let short = n - lists.reduce((sum, l) => sum + l.length, 0);
     const byShare = parts.map((_, i) => i).sort((a, b) => parts[b].share - parts[a].share);
     for (const i of byShare) {
       if (short <= 0) break;
       if (lists[i].length < counts[i]) continue;
-      short -= await run(i, short);
+      short -= take(i, short);
     }
     return interleave(...lists);
   }
