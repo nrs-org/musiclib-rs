@@ -18,9 +18,8 @@
 //!   this request played the station on Soloist (and so took the account's
 //!   playback) rather than hitting the cache.
 //!
-//! Configuration: `SOLOIST_BIN` (default `soloist`) and `SOLOIST_WS`
-//! (`ADDR:PORT`, passed as `ctl -w`; unset, ctl finds the daemon through
-//! its data directory).
+//! Configuration: `SOLOIST_WS` (`ADDR:PORT`; unset, found through the
+//! daemon's data directory); see `musiclib_rs::player::spotify_radio`.
 
 use std::sync::Arc;
 

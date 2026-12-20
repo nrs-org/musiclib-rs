@@ -112,14 +112,16 @@ headless Spotify Connect client: a Connect device can play a track's station
    same machine. Soloist keeps the session in its data directory.
    `soloist ctl status` then reports `logged in: yes`.
 
-The server runs `soloist ctl`, which finds the daemon through its data
-directory. Set `SOLOIST_BIN` when `soloist` is not on the server's `PATH`, and
-`SOLOIST_WS` (`ADDR:PORT`) when the daemon uses another data directory.
+The server talks to the daemon's WebSocket API directly (the protocol
+`soloist ctl` uses), over one connection per station. It finds the daemon through its data directory
+(`~/.local/share/soloist`, or `SOLOIST_DATA_DIR`); set `SOLOIST_WS`
+(`ADDR:PORT`) when the daemon runs elsewhere or uses another data directory.
 
 ### How a station is read
 
 The server plays the station on Soloist, pauses it at once and reads the
-queue: about 50 tracks, ready within a second. Nothing is heard. Only one
+queue: about 50 tracks. Nothing is heard. Each step is one round trip to the
+daemon: a read takes about 2.5 seconds from a daemon across the tailnet. Only one
 station is read at a time, and each is cached for six hours.
 
 Spotify allows one stream per account. Reading a station takes the account's
@@ -199,13 +201,11 @@ PC, then move the data directory:
 
    ```ini
    [Service]
-   Environment=SOLOIST_BIN=/opt/soloist/bin/soloist
    Environment=SOLOIST_WS=100.x.y.z:9090
    ```
 
-The edge answers `POST /api/radio/spotify` only when `SOLOIST_WS` or
-`SOLOIST_BIN` is set (otherwise it says "pc only", as for the other
-sources). It matches the station to the snapshot's library and never
+The edge answers `POST /api/radio/spotify` only when `SOLOIST_WS` is set
+(otherwise it says "pc only", as for the other sources). It matches the station to the snapshot's library and never
 imports: a station track the library lacks is skipped (the edge database is
 replaced on every sync). A single radio
 profile that fails (Soloist down) falls back to the shuffle mix; in a blend,

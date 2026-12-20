@@ -5,14 +5,16 @@
 //!
 //! Spotify's Web API recommendations endpoint is closed to new apps, but a
 //! Connect device can play a track's station (`spotify:station:track:<id>`)
-//! and Soloist shows its queue: about 50 tracks, there within a second. A
-//! harvest plays the station, pauses at once (nothing is heard) and reads
-//! the queue through `soloist ctl`. Harvests run one at a time and are
-//! cached per seed for `CACHE_TTL`.
+//! and Soloist shows its queue: about 50 tracks. A harvest plays the
+//! station, pauses at once (nothing is heard) and reads the queue, all over
+//! one connection to the daemon's WebSocket API (the protocol `soloist ctl`
+//! speaks, one connection per command): the daemon may be across the
+//! tailnet, where every new connection costs about a second. Harvests run
+//! one at a time and are cached per seed for `CACHE_TTL`.
 //!
-//! Configuration: `SOLOIST_BIN` (default `soloist`) and `SOLOIST_WS`
-//! (`ADDR:PORT`, passed as `ctl -w`; unset, ctl finds the daemon through
-//! its data directory).
+//! Configuration: `SOLOIST_WS` (`ADDR:PORT`); unset, the daemon's address
+//! is read from its data directory (`SOLOIST_DATA_DIR`, default
+//! `~/.local/share/soloist`: `ws.addr` and `ws.port`), as `soloist ctl` does.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -23,6 +25,7 @@ use std::{
 use anyhow::{Context as _, anyhow, bail};
 use hyper::StatusCode;
 use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 
 use super::{
@@ -37,17 +40,18 @@ const CACHE_TTL: Duration = Duration::from_secs(6 * 3600);
 /// How long a harvest waits for the station's queue to load.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(300);
-const CTL_TIMEOUT: Duration = Duration::from_secs(8);
-const QUEUE_LIMIT: &str = "100";
+/// How long connecting, or one answer from the daemon, may take.
+const WS_TIMEOUT: Duration = Duration::from_secs(8);
+const QUEUE_LIMIT: u32 = 100;
 
 /// The seed's track id, when `identifier` is a Spotify track.
 pub fn seed_id(identifier: &str) -> Option<String> {
     match_track_url(identifier).map(str::to_string)
 }
 
-/// Whether a Soloist daemon is configured here (`SOLOIST_WS` or `SOLOIST_BIN`).
+/// Whether a Soloist daemon is configured here (`SOLOIST_WS`).
 pub fn configured() -> bool {
-    std::env::var_os("SOLOIST_WS").is_some() || std::env::var_os("SOLOIST_BIN").is_some()
+    std::env::var_os("SOLOIST_WS").is_some()
 }
 
 /// The path both servers answer on.
@@ -149,18 +153,19 @@ fn cached(seed_id: &str) -> Option<Arc<Vec<RadioTrack>>> {
 }
 
 /// Plays the station, pauses it straight away, and reads its tracks once
-/// the queue has loaded: the same tracks on two polls in a row.
+/// the queue has loaded: the same tracks on two polls in a row. One
+/// connection for the whole harvest.
 async fn harvest(seed_id: &str) -> anyhow::Result<Vec<RadioTrack>> {
     let uri = format!("spotify:station:track:{seed_id}");
-    ctl(&["play", &uri]).await?;
-    ctl(&["pause"]).await?;
+    let mut ws = Soloist::connect().await?;
+    ws.send(json!({ "command": "play", "uri": uri })).await?;
+    ws.send(json!({ "command": "pause" })).await?;
 
     let deadline = Instant::now() + LOAD_TIMEOUT;
     let mut last: Vec<RadioTrack> = Vec::new();
     loop {
-        let now = ctl_json(&["now"]).await?;
+        let (now, queue) = ws.snapshot().await?;
         if now.pointer("/context/uri").and_then(Value::as_str) == Some(uri.as_str()) {
-            let queue = ctl_json(&["queue", QUEUE_LIMIT]).await?;
             let tracks = station_tracks(&now, &queue, seed_id);
             if tracks.len() > 1 && tracks == last {
                 return Ok(tracks);
@@ -234,40 +239,117 @@ fn station_track(item: &Value) -> Option<RadioTrack> {
     })
 }
 
-async fn ctl_json(args: &[&str]) -> anyhow::Result<Value> {
-    let mut with_json = args.to_vec();
-    with_json.push("--json");
-    let out = ctl(&with_json).await?;
-    serde_json::from_str(&out).with_context(|| format!("soloist ctl {}: bad JSON", args.join(" ")))
+/// Soloist's data directory, where it writes its WebSocket address.
+fn data_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("SOLOIST_DATA_DIR") {
+        return dir.into();
+    }
+    directories::BaseDirs::new()
+        .map(|d| d.data_dir().join("soloist"))
+        .unwrap_or_else(|| "soloist".into())
 }
 
-/// Runs `soloist ctl <args>`; its stdout.
-async fn ctl(args: &[&str]) -> anyhow::Result<String> {
-    let bin = std::env::var("SOLOIST_BIN").unwrap_or_else(|_| "soloist".to_string());
-    let mut cmd = tokio::process::Command::new(&bin);
-    cmd.arg("ctl");
+/// The daemon's `ADDR:PORT`: `SOLOIST_WS`, else its data directory's
+/// `ws.addr` and `ws.port`.
+fn ws_addr() -> anyhow::Result<String> {
     if let Ok(ws) = std::env::var("SOLOIST_WS") {
-        cmd.args(["-w", &ws]);
+        return Ok(ws);
     }
-    cmd.args(args).kill_on_drop(true);
-    let what = format!("{bin} ctl {}", args.join(" "));
-    let out = tokio::time::timeout(CTL_TIMEOUT, cmd.output())
+    let dir = data_dir();
+    let read = |name: &str| {
+        std::fs::read_to_string(dir.join(name))
+            .map(|s| s.trim().to_string())
+            .with_context(|| {
+                format!(
+                    "no Soloist address: set SOLOIST_WS or run the daemon with --ws ({} has no {name})",
+                    dir.display()
+                )
+            })
+    };
+    Ok(format!("{}:{}", read("ws.addr")?, read("ws.port")?))
+}
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// A connection to Soloist's WebSocket API: JSON commands
+/// (`{"type": "command", "command": ...}`) in; events out, which also
+/// answer the `get_*` commands (`playback_state`, `queue_changed`), and
+/// `{"type": "error", "message"}` for a command it refused.
+struct Soloist {
+    socket: Socket,
+    addr: String,
+}
+
+impl Soloist {
+    async fn connect() -> anyhow::Result<Self> {
+        let addr = ws_addr()?;
+        let (socket, _) = tokio::time::timeout(
+            WS_TIMEOUT,
+            tokio_tungstenite::connect_async(format!("ws://{addr}")),
+        )
         .await
-        .map_err(|_| anyhow!("{what}: timed out"))?
-        .with_context(|| format!("running {what}"))?;
-    if !out.status.success() {
-        let meaning = match out.status.code() {
-            Some(2) => " (cannot reach the daemon: is it running with --ws?)",
-            Some(3) => " (server error: is Soloist paired and logged in?)",
-            _ => "",
-        };
-        bail!(
-            "{what}: {}{meaning}: {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        .map_err(|_| anyhow!("Soloist at {addr}: connecting timed out"))?
+        .with_context(|| format!("cannot reach Soloist at {addr}: is it running with --ws?"))?;
+        Ok(Self { socket, addr })
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+
+    async fn send(&mut self, mut command: Value) -> anyhow::Result<()> {
+        use futures::SinkExt as _;
+        command["type"] = json!("command");
+        self.socket
+            .send(Message::text(command.to_string()))
+            .await
+            .with_context(|| format!("Soloist at {}: sending {command}", self.addr))
+    }
+
+    /// The next event, failing on an `error` one. (Fragmented messages
+    /// arrive whole: tungstenite reassembles them.)
+    async fn event(&mut self) -> anyhow::Result<Value> {
+        use futures::StreamExt as _;
+        loop {
+            let msg = tokio::time::timeout(WS_TIMEOUT, self.socket.next())
+                .await
+                .map_err(|_| anyhow!("Soloist at {}: no answer in {WS_TIMEOUT:?}", self.addr))?
+                .ok_or_else(|| anyhow!("Soloist at {}: connection closed", self.addr))?
+                .with_context(|| format!("Soloist at {}", self.addr))?;
+            let Message::Text(text) = msg else {
+                continue; // pings (tungstenite answers them) and the like
+            };
+            let event: Value = serde_json::from_str(&text)
+                .with_context(|| format!("Soloist at {}: bad JSON", self.addr))?;
+            if event.get("type").and_then(Value::as_str) == Some("error") {
+                let message = event.get("message").and_then(Value::as_str).unwrap_or("?");
+                bail!(
+                    "Soloist at {}: {message} (is it paired and logged in?)",
+                    self.addr
+                );
+            }
+            return Ok(event);
+        }
+    }
+
+    /// The playback state and the queue, as `ctl now` and `ctl queue`
+    /// show them: asks for both, then reads events (the latest state wins)
+    /// until the queue's answer, which comes last.
+    async fn snapshot(&mut self) -> anyhow::Result<(Value, Value)> {
+        self.send(json!({ "command": "get_state" })).await?;
+        self.send(json!({ "command": "get_queue", "limit": QUEUE_LIMIT }))
+            .await?;
+        let mut state = None;
+        loop {
+            let event = self.event().await?;
+            match event.get("type").and_then(Value::as_str) {
+                Some("playback_state") => state = Some(event),
+                Some("queue_changed") => {
+                    if let Some(state) = state {
+                        return Ok((state, event));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 #[cfg(test)]
