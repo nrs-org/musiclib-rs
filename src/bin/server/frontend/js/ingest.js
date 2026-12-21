@@ -24,8 +24,11 @@ export const Ingest = (() => {
   let submitting = null;
   let submitError = null;
 
-  // The tags new roots get (the Add form's field, comma-separated).
-  let newRootTags = "";
+  // The tags new roots get (the Add form's pill editor).
+  /** @type {string[]} */
+  let newRootTags = [];
+  /** @type {{ flush: () => string[] } | null} */
+  let tagEditorRef = null;
   // The filtering preview of the URL in the form:
   // { url, loading } | { url, data } | { url, error }.
   let preview = null;
@@ -86,6 +89,19 @@ export const Ingest = (() => {
       onclick: () => submit("root-and-import"),
     });
 
+    tagEditorRef = reimport
+      ? null
+      : Roots.tagEditor({
+          tags: newRootTags,
+          onChange: (tags) => {
+            newRootTags = tags;
+          },
+          placeholder: "Tags (optional), e.g. scene:vtuber, type:solo",
+          ariaLabel: "Tags",
+          title: "Pick or type tags (Enter or comma to add). Roots can be filtered and updated by tag.",
+          className: "w-full max-w-[20rem]",
+        });
+
     jobsHost = el("div", { className: "import-recent-jobs" });
     renderRecentJobs();
 
@@ -98,12 +114,10 @@ export const Ingest = (() => {
             ? "Choose the fetch options for this import. Preview shows which items those options will fetch."
             : "Paste a URL and choose a fetch preset. Preview shows what it will fetch. Add as root includes the URL in library updates.",
         }),
-        el("div", { className: "import-form flex flex-wrap gap-2 mt-1 mr-0 mb-1.5 ml-0" }, [
+        el("div", { className: "import-form flex flex-wrap items-start gap-2 mt-1 mr-0 mb-1.5 ml-0" }, [
           urlInput,
           fetchPreset,
-          reimport ? null : tagsInput(newRootTags, (v) => {
-            newRootTags = v;
-          }),
+          tagEditorRef ? tagEditorRef.el : null,
           submitBtn,
           previewBtn,
           reimport ? null : addRootBtn,
@@ -179,23 +193,6 @@ export const Ingest = (() => {
     select.value = key;
     return select;
   }
-
-  // A text field for comma-separated tags (`Vocaloid, Utaite`), suggesting
-  // the tags roots already use.
-  function tagsInput(value, onInput) {
-    return el("input", {
-      className: "import-url-input max-w-[16rem]",
-      type: "text",
-      list: "root-tags",
-      placeholder: "Tags (optional), e.g. scene:vtuber, type:solo",
-      "aria-label": "Tags",
-      title: "Separate tags with commas. Roots can be filtered and updated by tag.",
-      value,
-      oninput: (e) => onInput(e.target.value),
-    });
-  }
-
-  const parseTags = (text) => [...new Set(text.split(",").map((t) => t.trim()).filter(Boolean))];
 
   // `fetchChildren`: fetch the items whose deciding rule needs their own
   // data instead of leaving them undecided.
@@ -359,6 +356,7 @@ export const Ingest = (() => {
   async function submit(action = "import") {
     const query = inputValue.trim();
     if (!query || submitting) return;
+    if (tagEditorRef) newRootTags = tagEditorRef.flush();
     const options = fetchOptions();
     let rootAdded = false;
     submitting = action;
@@ -366,7 +364,7 @@ export const Ingest = (() => {
     render();
     try {
       if (action !== "import") {
-        await postJson("/api/roots", { url: query, fetch_options: options, tags: parseTags(newRootTags) });
+        await postJson("/api/roots", { url: query, fetch_options: options, tags: [...newRootTags] });
         rootAdded = true;
       }
       if (action !== "root") {

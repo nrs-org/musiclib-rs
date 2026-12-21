@@ -51,7 +51,6 @@ export const Roots = (() => {
   // The roots search is mid-composition: re-rendering would end it, so
   // renders wait for it to finish.
   let imeActive = false;
-  const parseTags = (text) => [...new Set(text.split(",").map((t) => t.trim()).filter(Boolean))];
 
   // ---------- data ----------
 
@@ -259,6 +258,278 @@ export const Roots = (() => {
     ]);
   }
 
+  /**
+   * A multi-tag pill editor with autocomplete for every tag.
+   * @param {{
+   *   tags?: string[],
+   *   onChange?: (tags: string[]) => void,
+   *   placeholder?: string,
+   *   ariaLabel?: string,
+   *   title?: string,
+   *   className?: string,
+   *   allowCreate?: boolean,
+   *   sourceRoots?: any[],
+   *   onEnterEmpty?: () => void,
+   * }} [opts]
+   */
+  function tagEditor({
+    tags = [],
+    onChange,
+    placeholder = "Tags (optional), e.g. scene:vtuber, type:solo",
+    ariaLabel = "Tags",
+    title,
+    className = "w-full",
+    allowCreate = true,
+    sourceRoots,
+    onEnterEmpty,
+  } = {}) {
+    /** @type {string[]} */
+    const value = [...new Set(tags.map((t) => t.trim()).filter(Boolean))];
+    let index = 0;
+    let navigated = false;
+    let closed = false;
+    /** @type {{ tag: string, count: number | null, create?: boolean }[]} */
+    let options = [];
+
+    const menu = el("ul", {
+      className: "dropdown-content menu menu-sm bg-base-100 border border-base-300 shadow-lg w-full min-w-64 max-h-64 overflow-y-auto flex-nowrap z-30 mt-1",
+    });
+
+    const input = el("input", {
+      type: "text",
+      autocomplete: "off",
+      "aria-label": ariaLabel,
+      "data-bare": "",
+    });
+
+    const fieldBox = el(
+      "div",
+      {
+        className: "input input-sm tag-editor-field w-full cursor-text",
+        title,
+        onmousedown: (e) => {
+          if (e.target !== input) {
+            e.preventDefault();
+            input.focus();
+          }
+        },
+      },
+      [input]
+    );
+
+    const root = el("div", { className: `dropdown ${className}` }, [fieldBox, menu]);
+
+    const emit = () => onChange?.([...value]);
+
+    const setClosed = (next) => {
+      closed = next;
+      root.classList.toggle("dropdown-close", closed);
+    };
+
+    const addTag = (raw) => {
+      const tag = raw.trim();
+      if (!tag || value.includes(tag)) return false;
+      if (!allowCreate) {
+        const valid = new Set(tagCounts(sourceRoots ?? roots, false).map(([t]) => t));
+        if (!valid.has(tag)) return false;
+      }
+      value.push(tag);
+      renderPills();
+      emit();
+      return true;
+    };
+
+    const addMany = (text) => {
+      let changed = false;
+      for (const part of text.split(",")) {
+        if (addTag(part)) changed = true;
+      }
+      return changed;
+    };
+
+    const removeTag = (tag) => {
+      const i = value.indexOf(tag);
+      if (i < 0) return;
+      value.splice(i, 1);
+      renderPills();
+      emit();
+      refresh();
+    };
+
+    const renderPills = () => {
+      while (fieldBox.firstChild && fieldBox.firstChild !== input) {
+        fieldBox.removeChild(fieldBox.firstChild);
+      }
+      for (const tag of value) {
+        fieldBox.insertBefore(
+          tagBadge(tag, {
+            onremove: () => {
+              removeTag(tag);
+              input.focus();
+            },
+          }),
+          input
+        );
+      }
+      input.placeholder = value.length ? "Add tag…" : placeholder;
+    };
+
+    const pick = (opt) => {
+      if (!opt) return;
+      addTag(opt.tag);
+      input.value = "";
+      index = 0;
+      navigated = false;
+      refresh();
+    };
+
+    const refresh = () => {
+      const raw = input.value.trim();
+      const q = raw.toLowerCase();
+      const counts = tagCounts(sourceRoots ?? roots, false);
+      const selectedSet = new Set(value);
+      /** @type {{ tag: string, count: number | null, create?: boolean }[]} */
+      const matched = counts
+        .filter(([tag]) => !selectedSet.has(tag))
+        .map(([tag, n]) => /** @type {[string, number, number | null]} */ ([tag, n, q ? tagMatch(tag, q) : 0]))
+        .filter(([, , score]) => score !== null)
+        .sort((a, b) => /** @type {number} */ (a[2]) - /** @type {number} */ (b[2]) || b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 12)
+        .map(([tag, n]) => ({ tag, count: n }));
+
+      const exactExists = counts.some(([t]) => t === raw) || selectedSet.has(raw);
+      if (allowCreate && raw && !exactExists) {
+        matched.push({ tag: raw, count: null, create: true });
+      }
+      options = matched;
+      index = Math.min(index, Math.max(0, options.length - 1));
+
+      if (!options.length && !raw) {
+        menu.replaceChildren();
+        setClosed(true);
+        return;
+      }
+
+      menu.replaceChildren(
+        ...(options.length
+          ? options.map((opt, i) =>
+              el("li", {}, [
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: `flex justify-between gap-3 ${i === index && (raw || navigated) ? "menu-active" : ""}`,
+                    onmousedown: (e) => {
+                      e.preventDefault();
+                      pick(opt);
+                    },
+                  },
+                  opt.create
+                    ? [
+                        el("span", { className: "flex items-center gap-1.5" }, [
+                          el("span", { className: "text-xs opacity-60", text: "Create" }),
+                          tagBadge(opt.tag),
+                        ]),
+                      ]
+                    : [tagBadge(opt.tag), el("span", { className: "text-xs opacity-60", text: plural(opt.count ?? 0, "root") })]
+                ),
+              ])
+            )
+          : [el("li", { className: "menu-disabled" }, [el("span", { text: "No matching tags" })])])
+      );
+
+      if (!closed) {
+        menu.querySelector(".menu-active")?.scrollIntoView({ block: "nearest" });
+      }
+    };
+
+    const flush = () => {
+      if (input.value.trim()) {
+        addMany(input.value);
+        input.value = "";
+        index = 0;
+        navigated = false;
+        refresh();
+      }
+      return [...value];
+    };
+
+    input.addEventListener("focus", () => {
+      navigated = false;
+      setClosed(false);
+      refresh();
+    });
+
+    input.addEventListener("blur", () => {
+      flush();
+      setClosed(false);
+    });
+
+    input.addEventListener("input", () => {
+      if (input.value.includes(",")) {
+        const parts = input.value.split(",");
+        const rest = parts.pop() ?? "";
+        for (const p of parts) addTag(p);
+        input.value = rest.trimStart();
+      }
+      index = 0;
+      navigated = false;
+      setClosed(false);
+      refresh();
+    });
+
+    input.addEventListener("keydown", (e) => {
+      if (composingKey(e)) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (!options.length) return;
+        e.preventDefault();
+        if (closed) {
+          setClosed(false);
+          navigated = true;
+          index = e.key === "ArrowDown" ? 0 : options.length - 1;
+        } else if (!navigated && !input.value.trim()) {
+          navigated = true;
+          index = e.key === "ArrowDown" ? 0 : options.length - 1;
+        } else {
+          navigated = true;
+          index = (index + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+        }
+        refresh();
+      } else if (e.key === ",") {
+        e.preventDefault();
+        if (input.value.trim()) {
+          addMany(input.value);
+          input.value = "";
+          index = 0;
+          navigated = false;
+          refresh();
+        }
+      } else if (e.key === "Enter") {
+        const hasText = !!input.value.trim();
+        if (!closed && options[index] && (hasText || navigated)) {
+          e.preventDefault();
+          pick(options[index]);
+        } else if (hasText) {
+          e.preventDefault();
+          flush();
+        } else if (onEnterEmpty) {
+          e.preventDefault();
+          onEnterEmpty();
+        }
+      } else if (e.key === "Backspace" && !input.value && value.length) {
+        removeTag(value[value.length - 1]);
+      } else if (e.key === "Escape" && !closed && options.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        setClosed(true);
+      }
+    });
+
+    renderPills();
+    refresh();
+    return { el: root, input, getTags: () => [...value], flush };
+  }
+
   const tagIcon = () => svg('<path d="M3 3h8l8 8-8 8-8-8z"/><circle cx="7.5" cy="7.5" r="1.2" fill="currentColor"/>');
   const searchIcon = () => svg('<circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4.5 4.5"/>');
   function svg(inner) {
@@ -317,10 +588,14 @@ export const Roots = (() => {
       options.map((p) => el("option", { value: presetKey(p), text: p.label || presetLabel(p) }))
     );
     select.value = presetKey(root.fetch_options);
-    const tags = el("input", { type: "text", className: "w-full", list: "root-tags", placeholder: "scene:vtuber, type:solo", value: (root.tags || []).join(", ") });
+    const tags = tagEditor({
+      tags: root.tags || [],
+      placeholder: "scene:vtuber, type:solo",
+      ariaLabel: "Tags",
+    });
     const m = modal(
       "Edit root",
-      [el("p", { className: "text-xs opacity-60 mb-2 break-all", text: root.url }), field("Fetch preset", select), field("Tags (comma-separated)", tags)],
+      [el("p", { className: "text-xs opacity-60 mb-2 break-all", text: root.url }), field("Fetch preset", select), field("Tags", tags.el)],
       [
         closeBtn(() => m.close()),
         el("button", {
@@ -329,16 +604,18 @@ export const Roots = (() => {
           text: "Save",
           onclick: () => {
             const chosen = options[select.selectedIndex];
+            const nextTags = tags.flush();
             m.close();
             act(() =>
               patchJson(`/api/roots/${root.id}`, {
                 fetch_options: { file: chosen.file, entry_point: chosen.entry_point || "main" },
-                tags: parseTags(tags.value),
+                tags: nextTags,
               })
             );
           },
         }),
-      ]
+      ],
+      "overflow-visible"
     );
   }
 
@@ -367,29 +644,34 @@ export const Roots = (() => {
     );
   }
 
-  /** Adds or removes one tag on `list` (a prompt with tag suggestions). */
+  /** Adds or removes tags on `list` using the pill editor. */
   function bulkTag(list, adding) {
-    const input = el("input", { type: "text", className: "w-full", list: "root-tags", placeholder: adding ? "Tags to add, comma-separated" : "Tags to remove, comma-separated" });
+    let submitBtn;
+    const editor = tagEditor({
+      placeholder: adding ? "Pick or type tags to add" : "Pick tags to remove",
+      ariaLabel: adding ? "Tags to add" : "Tags to remove",
+      allowCreate: adding,
+      sourceRoots: adding ? undefined : list,
+      onEnterEmpty: () => submitBtn?.click(),
+    });
+    submitBtn = el("button", {
+      className: "btn btn-sm btn-primary",
+      type: "button",
+      text: adding ? "Add" : "Remove",
+      onclick: () => {
+        const tags = editor.flush();
+        if (!tags.length) return m.close();
+        m.close();
+        act(() => patchMany(list, (r) => ({ tags: adding ? [...new Set([...(r.tags || []), ...tags])] : (r.tags || []).filter((t) => !tags.includes(t)) })));
+      },
+    });
     const m = modal(
       adding ? "Add tags" : "Remove tags",
-      [el("p", { className: "text-sm opacity-70 mb-2", text: plural(list.length, "root") }), input],
-      [
-        closeBtn(() => m.close()),
-        el("button", {
-          className: "btn btn-sm btn-primary",
-          type: "button",
-          text: adding ? "Add" : "Remove",
-          onclick: () => {
-            const tags = parseTags(input.value);
-            if (!tags.length) return m.close();
-            m.close();
-            act(() => patchMany(list, (r) => ({ tags: adding ? [...new Set([...(r.tags || []), ...tags])] : (r.tags || []).filter((t) => !tags.includes(t)) })));
-          },
-        }),
-      ]
+      [el("p", { className: "text-sm opacity-70 mb-2", text: plural(list.length, "root") }), editor.el],
+      [closeBtn(() => m.close()), submitBtn],
+      "overflow-visible"
     );
-    input.focus();
-    input.addEventListener("keydown", (e) => !composingKey(e) && e.key === "Enter" && /** @type {HTMLElement} */ (m.box.querySelector(".btn-primary")).click());
+    editor.input.focus();
   }
 
   // ---------- tag management ----------
@@ -853,5 +1135,5 @@ export const Roots = (() => {
     reload();
   }
 
-  return { init, reload, show };
+  return { init, reload, show, tagEditor };
 })();
