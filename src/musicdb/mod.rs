@@ -844,6 +844,12 @@ impl SoftIdentityProjection {
             || matches!((self.component_of(a), self.component_of(b)), (Some(x), Some(y)) if x == y)
     }
 
+    /// Component pairs a cannot-link row keeps apart.
+    #[cfg(test)]
+    pub(crate) fn cannot_pairs(&self) -> &HashSet<(i64, i64)> {
+        &self.cannot_components
+    }
+
     pub fn are_different(&self, a: i64, b: i64) -> bool {
         let Some(a) = self.component_of(a) else {
             return false;
@@ -991,6 +997,12 @@ impl EditionProjection {
     pub fn default_member_of(&self, identity_canonical: i64) -> i64 {
         let group = self.group_of(identity_canonical);
         self.default_by_group.get(&group).copied().unwrap_or(group)
+    }
+
+    /// Identity-canonical pairs a `different_song` row keeps apart.
+    #[cfg(test)]
+    pub(crate) fn different_pairs(&self) -> &[(i64, i64)] {
+        &self.different
     }
 
     pub fn edge_label(&self, a: i64, b: i64) -> Option<(&str, Option<&str>)> {
@@ -1709,6 +1721,44 @@ fn is_cannot_link(relation: &RelationRow) -> bool {
 
 /// An `ordered_pair` relation edge.
 type Edge = (i64, i64);
+
+/// A connected part of the relation graph (see
+/// [`MusicDb::relation_neighborhood`]).
+#[derive(Default)]
+pub struct RelationNeighborhood {
+    /// The seeds and every entry reached from them.
+    pub reached: HashSet<i64>,
+    /// Every identity, `different_song` and edition row touching a reached
+    /// entry, enabled or not, in rowid order.
+    pub rows: Vec<RelationRow>,
+}
+
+impl RelationNeighborhood {
+    /// [`MusicDb::soft_identity_projection`] over this part of the graph.
+    pub fn soft_identity_projection(&self) -> SoftIdentityProjection {
+        let same_kinds = [SAME_IDENTITY];
+        let relations = self.rows.iter().filter(|r| {
+            r.enabled
+                && (same_kinds.contains(&r.kind.as_str())
+                    || r.kind == DIFFERENT_IDENTITY
+                    || (r.origin == PROVIDER_ORIGIN && EDITION_KINDS.contains(&r.kind.as_str())))
+        });
+        build_soft_identity_projection(
+            self.reached.iter().copied(),
+            relations.cloned(),
+            &same_kinds,
+        )
+    }
+
+    /// [`MusicDb::song_relations`] over this part of the graph.
+    pub fn song_relations(&self) -> Vec<RelationRow> {
+        self.rows
+            .iter()
+            .filter(|r| r.kind == DIFFERENT_SONG || EDITION_KINDS.contains(&r.kind.as_str()))
+            .cloned()
+            .collect()
+    }
+}
 
 fn build_soft_identity_projection(
     entry_ids: impl IntoIterator<Item = i64>,
@@ -3904,17 +3954,111 @@ impl MusicDb {
     /// Every `EDITION_KINDS` relation row, enabled or tombstoned.
     /// Every `EDITION_KINDS` and `DIFFERENT_SONG` relation row, enabled or
     /// tombstoned: what `EditionProjection::build` reads.
+    /// In rowid order, which `KnownRelations` depends on (the last learned
+    /// parent read wins) and `relation_neighborhood` reproduces.
     pub async fn song_relations(&self) -> Result<Vec<RelationRow>, Error> {
         Ok(entry_relation::Entity::find()
             .filter(
                 entry_relation::Column::Kind
                     .is_in(EDITION_KINDS.iter().copied().chain([DIFFERENT_SONG])),
             )
+            .order_by(sea_orm::sea_query::Expr::cust("rowid"), sea_orm::Order::Asc)
             .all(&self.db)
             .await?
             .into_iter()
             .map(RelationRow::from)
             .collect())
+    }
+
+    /// The relation rows [`soft_identity_projection`] and [`song_relations`]
+    /// read, restricted to the part of the relation graph connected to
+    /// `seeds`: every entry reachable from a seed through an enabled
+    /// identity, `different_song` or edition row (or an entry such a row's
+    /// `extra` names), and every row touching one. Identity components and
+    /// songs never span two connected parts, and their union order only
+    /// compares rows inside one part, so projections built from this agree
+    /// with the full ones on every reached entry. Cost scales with the
+    /// neighbourhood, not the library.
+    ///
+    /// [`soft_identity_projection`]: Self::soft_identity_projection
+    /// [`song_relations`]: Self::song_relations
+    pub async fn relation_neighborhood(
+        &self,
+        seeds: impl IntoIterator<Item = i64>,
+    ) -> Result<RelationNeighborhood, Error> {
+        /// Ids per lookup: two `IN` lists of this many, well under SQLite's
+        /// parameter limit.
+        const BATCH: usize = 500;
+        let kinds: Vec<&str> = [SAME_IDENTITY, DIFFERENT_IDENTITY, DIFFERENT_SONG]
+            .into_iter()
+            .chain(EDITION_KINDS.iter().copied())
+            .collect();
+        let mut reached: HashSet<i64> = HashSet::new();
+        let mut frontier: Vec<i64> = seeds.into_iter().filter(|&id| reached.insert(id)).collect();
+        // By rowid: the order a full scan reads them in, which the
+        // projections' order-dependent steps (the last learned parent read
+        // wins; ties in union order) follow.
+        let mut rows: BTreeMap<i64, RelationRow> = BTreeMap::new();
+        while !frontier.is_empty() {
+            let mut next = Vec::new();
+            for batch in frontier.chunks(BATCH) {
+                /// rowid, entry_a, entry_b, kind, confidence, origin, enabled, extra.
+                type Row = (i64, i64, i64, String, f64, String, bool, Option<String>);
+                let found: Vec<Row> = entry_relation::Entity::find()
+                    .select_only()
+                    .column_as(sea_orm::sea_query::Expr::cust("rowid"), "rowid")
+                    .columns([
+                        entry_relation::Column::EntryA,
+                        entry_relation::Column::EntryB,
+                        entry_relation::Column::Kind,
+                        entry_relation::Column::Confidence,
+                        entry_relation::Column::Origin,
+                        entry_relation::Column::Enabled,
+                        entry_relation::Column::Extra,
+                    ])
+                    .filter(entry_relation::Column::Kind.is_in(kinds.iter().copied()))
+                    .filter(
+                        Condition::any()
+                            .add(entry_relation::Column::EntryA.is_in(batch.iter().copied()))
+                            .add(entry_relation::Column::EntryB.is_in(batch.iter().copied())),
+                    )
+                    .into_tuple()
+                    .all(&self.db)
+                    .await?;
+                for (rowid, entry_a, entry_b, kind, confidence, origin, enabled, extra) in found {
+                    let row = RelationRow {
+                        entry_a,
+                        entry_b,
+                        kind,
+                        confidence,
+                        origin,
+                        enabled,
+                        extra,
+                    };
+                    if row.enabled {
+                        let mut linked = vec![row.entry_a, row.entry_b];
+                        if let Some(extra) = row
+                            .extra
+                            .as_deref()
+                            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                        {
+                            for object in extra_objects(&extra) {
+                                for key in ["derived_entry", "source_entry", "slot_child"] {
+                                    linked.extend(object.get(key).and_then(|v| v.as_i64()));
+                                }
+                            }
+                        }
+                        next.extend(linked.into_iter().filter(|&id| reached.insert(id)));
+                    }
+                    rows.insert(rowid, row);
+                }
+            }
+            frontier = next;
+        }
+        Ok(RelationNeighborhood {
+            reached,
+            rows: rows.into_values().collect(),
+        })
     }
 
     pub async fn edition_relations(&self) -> Result<Vec<RelationRow>, Error> {

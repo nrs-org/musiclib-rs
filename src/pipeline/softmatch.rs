@@ -365,13 +365,18 @@ fn get_or_compile(
 /// phase has brought it up to date (see [`embed_stale`]).
 type SemanticSlot = Arc<RwLock<Option<Arc<EmbeddingCache>>>>;
 
+/// The relation snapshot `relation_facts` reads. A focused run fills it once
+/// candidate retrieval has found the entries the snapshot must cover (see
+/// [`KnownRelations::load_around`]).
+type KnownSlot = Arc<RwLock<Option<Arc<KnownRelations>>>>;
+
 fn build_rhai_engine(
     script_dir: &Path,
     regex_cache: RegexCache,
     semantic: Option<SemanticSlot>,
     http_client: Option<Arc<dyn HttpClient>>,
     facts: Option<Arc<PairFactsSource>>,
-    known: Option<Arc<KnownRelations>>,
+    known: Option<KnownSlot>,
 ) -> Engine {
     let mut engine = Engine::new();
     engine.set_max_expr_depths(0, 0); // no limit on expression or function-body nesting depth
@@ -585,7 +590,7 @@ fn build_rhai_engine(
     // already implies about the pair (see `KnownRelations::facts`). Empty
     // lists when this run has no relation snapshot.
     engine.register_fn("relation_facts", move |a: i64, b: i64| -> RhaiMap {
-        match &known {
+        match known.as_ref().and_then(|slot| slot.read().unwrap().clone()) {
             Some(k) => k.facts(a, b),
             None => KnownRelations::default().facts(a, b),
         }
@@ -2744,6 +2749,8 @@ struct ScriptCtx<'a> {
     phase: RwLock<Option<&'static str>>,
     /// The embedding cache behind the script's `semantic_sim`.
     semantic: SemanticSlot,
+    /// The relation snapshot behind the script's `relation_facts`.
+    known: KnownSlot,
 }
 
 impl ScriptCtx<'_> {
@@ -2758,6 +2765,10 @@ impl ScriptCtx<'_> {
     /// Sets `ctx.phase` for later calls: `"identity"` (pass 1: only MERGE
     /// verdicts are applied) or `"edition"` (pass 2, over merged cluster
     /// views: only RELATE verdicts are).
+    fn set_known(&self, known: Arc<KnownRelations>) {
+        *self.known.write().unwrap() = Some(known);
+    }
+
     fn set_phase(&self, phase: &'static str) {
         *self.phase.write().unwrap() = Some(phase);
     }
@@ -2815,13 +2826,14 @@ async fn load_script(
         .to_owned();
     let regex_cache: RegexCache = Arc::new(Mutex::new(HashMap::new()));
     let semantic = SemanticSlot::default();
+    let known: KnownSlot = Arc::new(RwLock::new(known));
     let engine = build_rhai_engine(
         &script_dir,
         regex_cache,
         Some(Arc::clone(&semantic)),
         http_client,
         facts,
-        known,
+        Some(Arc::clone(&known)),
     );
     let ast = engine
         .compile(&script)
@@ -2854,6 +2866,7 @@ async fn load_script(
         view_prepared: RwLock::new(HashMap::new()),
         phase: RwLock::new(None),
         semantic,
+        known,
     })
 }
 
@@ -2902,22 +2915,43 @@ pub(crate) struct KnownRelations {
     known_originals: HashSet<i64>,
 }
 
+fn warn_conflicts(identity: &SoftIdentityProjection) {
+    if !identity.conflicts.is_empty() {
+        warn!(
+            conflicts = identity.conflicts.len(),
+            "soft identity graph contains conflicting assertions; cannot-link edges won"
+        );
+    }
+}
+
 impl KnownRelations {
+    /// The whole library's relations: for a full scan, which touches it all.
     async fn load(db: &MusicDb) -> anyhow::Result<Self> {
-        let mut lap = Lap::new();
         let identity = db.soft_identity_projection().await?;
-        lap.mark("known/soft identity projection");
-        if !identity.conflicts.is_empty() {
-            warn!(
-                conflicts = identity.conflicts.len(),
-                "soft identity graph contains conflicting assertions; cannot-link edges won"
-            );
-        }
+        warn_conflicts(&identity);
         let rows = db.song_relations().await?;
-        lap.mark("known/song relations");
-        let out = Self::build(identity, rows);
-        lap.mark("known/build");
-        Ok(out)
+        Ok(Self::build(identity, rows))
+    }
+
+    /// The relations of the part of the graph connected to `entry_ids`
+    /// (see [`MusicDb::relation_neighborhood`]): the same answers as
+    /// [`Self::load`] for those entries and every entry linked to them, at
+    /// a cost that scales with that neighbourhood instead of the library.
+    /// `entry_ids` must cover every entry the run asks about: the focus,
+    /// its candidates, and (through the neighbourhood) their clusters.
+    async fn load_around(
+        db: &MusicDb,
+        entry_ids: impl IntoIterator<Item = i64>,
+    ) -> anyhow::Result<Self> {
+        let neighborhood = db.relation_neighborhood(entry_ids).await?;
+        tracing::debug!(
+            "Relation neighbourhood: {} entries, {} rows",
+            neighborhood.reached.len(),
+            neighborhood.rows.len()
+        );
+        let identity = neighborhood.soft_identity_projection();
+        warn_conflicts(&identity);
+        Ok(Self::build(identity, neighborhood.song_relations()))
     }
 
     fn build(identity: SoftIdentityProjection, rows: Vec<RelationRow>) -> Self {
@@ -4378,15 +4412,7 @@ async fn match_focus(
     let facts = pair_facts_source(db).await;
     lap.mark("open pair facts");
     let progress = config.progress.as_deref();
-    let known = Arc::new(KnownRelations::load(db).await?);
-    lap.mark("known relations");
-    let ctx = load_script(
-        &config.script_path,
-        config.http_client.clone(),
-        facts,
-        Some(Arc::clone(&known)),
-    )
-    .await?;
+    let ctx = load_script(&config.script_path, config.http_client.clone(), facts, None).await?;
     lap.mark("load script");
     report(progress, ImportPhase::Embedding);
     let embed_cache = embed_stale(config, &entries_slice, &ctx, false);
@@ -4404,6 +4430,11 @@ async fn match_focus(
     )
     .await?;
     lap.mark("candidates");
+    // Every entry the run asks the relation snapshot about is a focus entry
+    // or a candidate (clusters are reached through the neighbourhood).
+    let known = Arc::new(KnownRelations::load_around(db, entries.keys().copied()).await?);
+    ctx.set_known(Arc::clone(&known));
+    lap.mark("known relations");
     let stats = score_candidates(
         db,
         entries,
@@ -4734,7 +4765,7 @@ mod tests {
             None,
             None,
             None,
-            Some(known),
+            Some(Arc::new(RwLock::new(Some(known)))),
         );
         let shared: rhai::Array = engine
             .eval(&format!(
@@ -5864,5 +5895,187 @@ mod tests {
             "plain,,1,0.5,\"a,b\",\"say \"\"hi\"\"\",\"two\nlines\""
         );
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// What a run can read from a relation snapshot about `ids`, in a form
+    /// two snapshots can be compared by: per entry its component, song and
+    /// provider facts, plus every relation set restricted to these entries.
+    fn known_view(known: &KnownRelations, ids: &BTreeSet<i64>) -> Vec<String> {
+        let canon: BTreeSet<i64> = ids.iter().map(|&id| known.canon(id)).collect();
+        let sorted = |set: Option<&BTreeSet<i64>>| set.cloned().unwrap_or_default();
+        let mut view = Vec::new();
+        for &id in ids {
+            let c = known.canon(id);
+            let mut members = known
+                .identity
+                .members_by_component
+                .get(&c)
+                .cloned()
+                .unwrap_or_else(|| vec![c]);
+            members.sort_unstable();
+            let mut song = known.editions.members_of(c);
+            song.sort_unstable();
+            view.push(format!(
+                "{id}: canon {c} members {members:?} song {song:?} default {} original {:?} \
+                 parent {:?} rank {} originals {:?} derivatives {:?} taken {} learned {:?} \
+                 known_original {} is_original {}",
+                known.editions.default_member_of(c),
+                known.editions.original_of(c),
+                known.editions.parent_of(c),
+                known.editions.rank_target(c),
+                sorted(known.originals.get(&c)),
+                sorted(known.derivatives.get(&c)),
+                known.parent_taken.contains(&c),
+                known.learned_parent.get(&c),
+                known.known_originals.contains(&c),
+                known.is_original(id),
+            ));
+        }
+        let within = |set: &mut dyn Iterator<Item = (i64, i64)>, keep: &BTreeSet<i64>| {
+            set.filter(|(a, b)| keep.contains(a) && keep.contains(b))
+                .collect::<BTreeSet<_>>()
+        };
+        view.push(format!(
+            "related {:?}",
+            within(&mut known.related.iter().copied(), &canon)
+        ));
+        view.push(format!(
+            "rejected {:?}",
+            within(&mut known.rejected.iter().copied(), ids)
+        ));
+        view.push(format!(
+            "cannot {:?}",
+            within(&mut known.identity.cannot_pairs().iter().copied(), &canon)
+        ));
+        view.push(format!(
+            "different_song {:?}",
+            within(
+                &mut known.editions.different_pairs().iter().copied(),
+                &canon
+            )
+        ));
+        view
+    }
+
+    /// Asserts the focused snapshot around `seeds` reads like `full` on every
+    /// entry it reached, and returns how many entries that was.
+    async fn assert_focused_matches_full(
+        db: &MusicDb,
+        full: &KnownRelations,
+        seeds: &BTreeSet<i64>,
+    ) -> usize {
+        let reached: BTreeSet<i64> = db
+            .relation_neighborhood(seeds.iter().copied())
+            .await
+            .unwrap()
+            .reached
+            .into_iter()
+            .collect();
+        assert!(reached.is_superset(seeds));
+        let focused = KnownRelations::load_around(db, seeds.iter().copied())
+            .await
+            .unwrap();
+        let (want, got) = (known_view(full, &reached), known_view(&focused, &reached));
+        for (w, g) in want.iter().zip(&got) {
+            assert_eq!(g, w, "focused relation snapshot differs (seeds {seeds:?})");
+        }
+        assert_eq!(got.len(), want.len());
+        reached.len()
+    }
+
+    /// Focused relation snapshots answer exactly like the full one, over a
+    /// random graph with identity chains, cannot-link conflicts, songs,
+    /// `different_song` blocks, tombstones and provider derivations.
+    #[tokio::test]
+    async fn focused_relations_match_full_load() {
+        for seed in [7, 8, 9] {
+            focused_relations_match_full_load_for(seed).await;
+        }
+    }
+
+    async fn focused_relations_match_full_load_for(seed: u64) {
+        use crate::musicdb::{DERIVED_FROM, DIFFERENT_IDENTITY, SAME_IDENTITY};
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let mut ids = Vec::new();
+        for i in 0..80 {
+            ids.push(insert_track(&db, "youtube", &format!("t{i}"), "Song", 200_000).await);
+        }
+        let mut rng = fastrand::Rng::with_seed(seed);
+        let kinds = [
+            SAME_IDENTITY,
+            SAME_IDENTITY,
+            SAME_IDENTITY,
+            DIFFERENT_IDENTITY,
+            DIFFERENT_SONG,
+            DERIVED_FROM,
+            DERIVED_FROM,
+            "cover",
+            "remix",
+        ];
+        let origins = ["heuristic", "manual", PROVIDER_ORIGIN, "jev"];
+        for _ in 0..90 {
+            let (a, b) = (ids[rng.usize(..ids.len())], ids[rng.usize(..ids.len())]);
+            if a == b {
+                continue;
+            }
+            let kind = kinds[rng.usize(..kinds.len())];
+            let origin = origins[rng.usize(..origins.len())];
+            let extra = (EDITION_KINDS.contains(&kind) && rng.bool()).then(|| {
+                let (derived, source) = if rng.bool() { (a, b) } else { (b, a) };
+                format!(r#"{{"derived_entry":{derived},"source_entry":{source}}}"#)
+            });
+            db.upsert_relation(a, b, kind, rng.f64(), origin, extra.as_deref())
+                .await
+                .unwrap();
+            if rng.u8(..10) == 0 {
+                db.set_relation_enabled(a, b, kind, false).await.unwrap();
+            }
+        }
+        let full = KnownRelations::load(&db).await.unwrap();
+        let mut largest = 0;
+        for round in 0..40 {
+            let n = 1 + round % 5;
+            let seeds: BTreeSet<i64> = (0..n).map(|_| ids[rng.usize(..ids.len())]).collect();
+            largest = largest.max(assert_focused_matches_full(&db, &full, &seeds).await);
+        }
+        assert!(largest > 10, "the graph should have non-trivial clusters");
+    }
+
+    /// The same check on a real library: set `MUSICLIB_EQUIVALENCE_DB` to a
+    /// snapshot of musiclib.db (it is opened read-write, so not the live
+    /// one) and run with `--ignored`. Seeds are spread over the whole id
+    /// range, plus the entries in `MUSICLIB_EQUIVALENCE_SEEDS` (a file of
+    /// whitespace-separated ids) when set.
+    #[tokio::test]
+    #[ignore]
+    async fn focused_relations_match_full_load_on_snapshot() {
+        let path = std::env::var("MUSICLIB_EQUIVALENCE_DB").expect("MUSICLIB_EQUIVALENCE_DB");
+        let db = MusicDb::new(&format!("sqlite://{path}")).await.unwrap();
+        let full = KnownRelations::load(&db).await.unwrap();
+        let all: Vec<i64> = {
+            let mut ids: Vec<i64> = full.identity.component_by_entry.keys().copied().collect();
+            ids.sort_unstable();
+            ids
+        };
+        let mut seed_sets: Vec<BTreeSet<i64>> = Vec::new();
+        if let Ok(file) = std::env::var("MUSICLIB_EQUIVALENCE_SEEDS") {
+            let text = std::fs::read_to_string(file).unwrap();
+            seed_sets.push(
+                text.split_whitespace()
+                    .map(|id| id.parse().unwrap())
+                    .collect(),
+            );
+        }
+        let mut rng = fastrand::Rng::with_seed(11);
+        for n in [1, 2, 5, 20, 200, 2000] {
+            for _ in 0..3 {
+                seed_sets.push((0..n).map(|_| all[rng.usize(..all.len())]).collect());
+            }
+        }
+        for seeds in &seed_sets {
+            let reached = assert_focused_matches_full(&db, &full, seeds).await;
+            eprintln!("{} seed(s): {reached} entries agree", seeds.len());
+        }
     }
 }
