@@ -64,7 +64,7 @@ entry by its `local://namespace/kind/name` address, or by a path.
 Other things a file can hold: `release_date`, `duration_ms`, and `sources`, to
 say where else the entry exists (a Spotify link, say). A child with a
 `relation` such as `cover` marks the original it was made from. The
-[reference](../docs/CONFIG_REFERENCE.md#local) has the rest.
+[reference](../../docs/CONFIG_REFERENCE.md#local) has the rest.
 
 ## Using it
 

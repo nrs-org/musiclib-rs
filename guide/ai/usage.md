@@ -14,7 +14,7 @@ nix run .#ytmusicapi-server  # helper: YouTube Music
 ```
 
 Without Nix, build with `cargo build --release` and see the
-[developer guide](../docs/DEV.md#prerequisites). Nix names the programs
+[developer guide](../../docs/DEV.md#prerequisites). Nix names the programs
 `musiclib-server`, `musiclib-import` and so on. Cargo leaves off the
 `musiclib-` prefix. This guide uses the Nix names.
 
@@ -93,7 +93,7 @@ Open **Settings → Last.fm**. Create an API application at
 
 After that, plays are scrobbled once you've heard half a track or four
 minutes. Old plays aren't uploaded. Details are in
-[Last.fm scrobbling](../docs/lastfm.md).
+[Last.fm scrobbling](../../docs/lastfm.md).
 
 musiclib keeps its own listening history. To bring in your old Last.fm
 history, so it's all in one place and you can query it or build your own
@@ -137,7 +137,7 @@ both over plain HTTP on your machine:
 
 - **musiclib serves NRS.** NRS can look up, search and import musiclib's songs.
   The artist credits it gets are described in
-  [artist credits](../docs/ARTIST_CREDITS.md).
+  [artist credits](../../docs/ARTIST_CREDITS.md).
 - **The player talks to NRS.** This adds your NRS scores to the shuffle mix,
   score and relations tabs on the Playing page, a duplicate warning, and
   listening time sent to NRS.

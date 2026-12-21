@@ -48,4 +48,4 @@ a little more setup.
 
 It shares the title, artist, artwork and a link, only for public tracks.
 Pausing clears it. The details are in
-[Discord on the edge](../docs/discord-edge.md).
+[Discord on the edge](../../docs/discord-edge.md).

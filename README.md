@@ -25,36 +25,44 @@ upstream APIs.
 ## What you get
 
 - **Import** an artist, release or track from any supported URL, with
-  per-source fetch presets ([Following artists](guide/following-artists.md)).
+  per-source fetch presets ([Following artists](guide/ai/following-artists.md)).
 - **Deduplicate** the same recording across providers, with barriers you
   control.
 - **Play** it in a web player with shuffle mixes, [radios](docs/radio.md) and
   [Last.fm scrobbling](docs/lastfm.md), also as a
   [hosted PWA](docs/hosted-pwa.md).
 - **Stay current** with a scheduled library update
-  ([Keeping it up to date](guide/usage.md#keeping-it-up-to-date)).
-- **Optionally connect to [NRS](guide/usage.md#with-or-without-nrs)**, a separate scoring app.
+  ([Keeping it up to date](guide/ai/usage.md#keeping-it-up-to-date)).
+- **Optionally connect to [NRS](guide/ai/usage.md#with-or-without-nrs)**, a separate scoring app.
   musiclib-rs doesn't need it.
 
-## Guide (AI-generated)
+## Guide
 
-New here? Start with the [tutorial](guide/tutorial.md): one artist imported
+Start with the human-written docs:
+
+1. [Architecture](guide/human/1-architecture.md): how the whole pile fits together (playback, edge, recommendations, fetching, mirrors).
+2. [Legal, ToS & ban risks](guide/human/2-legal.md): what's compliant, what's gray, what's non-ToS, and what can actually get your account flagged.
+3. [Setup & commands](guide/human/3-setup.md): copy-pasteable commands for PC, mirrors, VPS edge, hosted PWA, and Android.
+
+### Older guides (AI-generated)
+
+New here? There's also the [tutorial](guide/ai/tutorial.md): one artist imported
 and playing, in about an hour.
 
 The rest, in order:
 
-1. [How it fits together](guide/architecture.md): the pieces, and what each is for.
-2. [The ideas behind musiclib](guide/concepts.md): entries, sources, editions, and how duplicates are handled.
-3. [Setting it up](guide/configuration.md): keys, config files and presets.
-4. [Using musiclib](guide/usage.md): getting started, keeping it up to date,
+1. [How it fits together](guide/ai/architecture.md): the pieces, and what each is for.
+2. [The ideas behind musiclib](guide/ai/concepts.md): entries, sources, editions, and how duplicates are handled.
+3. [Setting it up](guide/ai/configuration.md): keys, config files and presets.
+4. [Using musiclib](guide/ai/usage.md): getting started, keeping it up to date,
    Last.fm, privacy, NRS, backups and troubleshooting.
-5. [The player](guide/player.md): playing, devices, queue, playlists.
-6. [Following artists](guide/following-artists.md): update roots and fetch presets.
-7. [What plays next](guide/recommendations.md): shuffle, radios and blends.
-8. [Your own MusicBrainz and Discogs](guide/own-copies.md): no more rate limits.
-9. [Your own entries](guide/local-entries.md): music that no website has.
-10. [The edge server](guide/edge-server.md): playing when your PC is off.
-11. [The phone app and Discord](guide/web-app-and-discord.md)
+5. [The player](guide/ai/player.md): playing, devices, queue, playlists.
+6. [Following artists](guide/ai/following-artists.md): update roots and fetch presets.
+7. [What plays next](guide/ai/recommendations.md): shuffle, radios and blends.
+8. [Your own MusicBrainz and Discogs](guide/ai/own-copies.md): no more rate limits.
+9. [Your own entries](guide/ai/local-entries.md): music that no website has.
+10. [The edge server](guide/ai/edge-server.md): playing when your PC is off.
+11. [The phone app and Discord](guide/ai/web-app-and-discord.md)
 
 Design notes and plans (`docs/plan-*.md`), calibration data and agent
 handoffs are in [`docs/`](docs/). They describe how things work and why;

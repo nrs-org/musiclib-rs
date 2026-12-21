@@ -11,7 +11,7 @@ smaller server, the **edge server**, on a cheap VPS. A free tier is enough.
 ## What it does
 
 - **Plays music.** Browse, search, shuffle, playlists and the play log all
-  work. [Spotify radio](../docs/radio.md#one-soloist-for-the-pc-and-the-edge)
+  work. [Spotify radio](../../docs/radio.md#one-soloist-for-the-pc-and-the-edge)
   works too, if you run a Soloist next to the edge. No audio goes through the VPS: your browser plays it straight from
   YouTube, Spotify and the others.
 - **Keeps your PC as the main copy.** Edits you make on the edge (plays,
@@ -42,12 +42,12 @@ the data folder on the VPS.
 The edge is built with Nix as `musiclib-edge`. It has a NixOS module,
 `services.musiclib-edge`, and `./deploy-edge` builds it on your PC and installs
 it on the VPS over SSH. The details are in the
-[design notes](../docs/plan-edge-server.md).
+[design notes](../../docs/plan-edge-server.md).
 
 Keep the edge on a private network, such as Tailscale. Anyone who can reach it
 can control playback. Last.fm, Spotify and Discord each need to be connected on
 the edge too, separately from the PC.
 
 To use the player from a phone, see the
-[hosted web app](../docs/hosted-pwa.md). To show what you're playing in Discord,
-see [Discord on the edge](../docs/discord-edge.md).
+[hosted web app](../../docs/hosted-pwa.md). To show what you're playing in Discord,
+see [Discord on the edge](../../docs/discord-edge.md).

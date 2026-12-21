@@ -25,7 +25,7 @@ player. You need a Spotify Premium account, and you set Soloist up once:
 
 Reading a station takes over your Spotify playback for a moment, because
 Spotify allows one stream per account. The full steps are in
-[Spotify radio](../docs/radio.md#spotify-radio).
+[Spotify radio](../../docs/radio.md#spotify-radio).
 
 ## YouTube Music radio and YouTube mix
 
@@ -41,4 +41,4 @@ your YouTube login from a browser on the server's computer.
 Several profiles at once, in the shares you pick. For example, a quarter each of
 the four above. If one part has nothing to offer, the others fill in.
 
-More detail is in [Recommendation profiles and radios](../docs/radio.md).
+More detail is in [Recommendation profiles and radios](../../docs/radio.md).

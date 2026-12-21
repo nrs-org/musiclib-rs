@@ -6,7 +6,7 @@ key.
 
 You need Linux or macOS and a checkout of this repo, with the commands run from
 its folder. Nix is the easy way to run it. Without Nix, build with Cargo; see
-the [developer guide](../docs/DEV.md#prerequisites).
+the [developer guide](../../docs/DEV.md#prerequisites).
 
 ## 1. Config folder
 

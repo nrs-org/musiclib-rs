@@ -67,7 +67,7 @@ ones you want from `config/fetch_options/` into a `fetch_options/` folder in
 your config folder. They then show up in the player's Import page.
 
 [Following artists](following-artists.md#fetch-presets) explains the choices. To write your own, see
-the [reference](../docs/CONFIG_REFERENCE.md#fetch-options-yaml).
+the [reference](../../docs/CONFIG_REFERENCE.md#fetch-options-yaml).
 
 ## 5. `match.rhai` (optional)
 
@@ -82,7 +82,7 @@ or borrow one:
   the config folder and it works as is. Start here.
 - [The learned matcher](#the-learned-matcher), which uses a trained model.
 
-The [reference](../docs/CONFIG_REFERENCE.md#matchrhai--soft-dedup-match-script)
+The [reference](../../docs/CONFIG_REFERENCE.md#matchrhai--soft-dedup-match-script)
 lists what a script receives and what it can call.
 
 ### `libinference` (optional)
