@@ -337,22 +337,29 @@ impl EmbeddingKnn {
     }
 
     /// Read cached vectors once and compute exact neighbours only for focus
-    /// entries. Candidates still come from the entire same-type library.
+    /// entries. Candidates still come from the entire same-type library, but
+    /// only types in `focus_types` (the focus entries' types) are read: an
+    /// import of tracks has no use for the artist or release vectors.
     pub fn build_focused(
         cache: &EmbeddingCache,
         focus: &HashSet<i64>,
+        focus_types: &HashSet<&str>,
         k: usize,
     ) -> anyhow::Result<Self> {
-        Self::build_selected(cache, k, Some(focus))
+        Self::build_selected(cache, k, Some((focus, focus_types)))
     }
 
     fn build_selected(
         cache: &EmbeddingCache,
         k: usize,
-        focus: Option<&HashSet<i64>>,
+        focus: Option<(&HashSet<i64>, &HashSet<&str>)>,
     ) -> anyhow::Result<Self> {
         let mut by_type = HashMap::new();
+        let (focus, focus_types) = focus.unzip();
         for entry_type in KNOWN_TYPES {
+            if focus_types.is_some_and(|types| !types.contains(entry_type)) {
+                continue;
+            }
             let t_read = std::time::Instant::now();
             let TypeVectors {
                 ids: entry_ids,
@@ -1162,7 +1169,9 @@ mod tests {
         cache.upsert(10, "artist", "artist", &[1.0, 0.0]).unwrap();
         cache.upsert(11, "artist", "artist", &[0.0, 1.0]).unwrap();
         let focus = HashSet::from([1, 3, 10, 999]);
-        let index = EmbeddingKnn::build_focused(&cache, &focus, 2).unwrap();
+        let index =
+            EmbeddingKnn::build_focused(&cache, &focus, &HashSet::from(["track", "artist"]), 2)
+                .unwrap();
         for (id, entry_type) in [(1, "track"), (3, "track"), (10, "artist")] {
             let expected = cache.knn(id, 2, entry_type).unwrap();
             let actual = index.knn(id, 2, entry_type);
@@ -1177,6 +1186,11 @@ mod tests {
         assert!(index.knn(2, 2, "track").is_empty());
         assert!(index.knn(999, 2, "track").is_empty());
         assert!(index.knn(1, 2, "artist").is_empty());
+        // A type without focus entries is not read at all.
+        let tracks_only =
+            EmbeddingKnn::build_focused(&cache, &focus, &HashSet::from(["track"]), 2).unwrap();
+        assert_eq!(tracks_only.knn(1, 2, "track"), index.knn(1, 2, "track"));
+        assert!(tracks_only.knn(10, 2, "artist").is_empty());
     }
 
     #[test]

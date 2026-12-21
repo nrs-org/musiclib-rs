@@ -542,7 +542,8 @@ mod dedup_block_key {
     pub struct Model {
         #[sea_orm(primary_key, auto_increment = false)]
         pub entry_id: i64,
-        #[sea_orm(primary_key, auto_increment = false, indexed)]
+        // Looked up through `idx_dedup_block_key_members` (see `MusicDb::new`).
+        #[sea_orm(primary_key, auto_increment = false)]
         pub block_key: String,
     }
 
@@ -1446,11 +1447,26 @@ where
     F: Fn(&[(String, String)]) -> Fut,
     Fut: std::future::Future<Output = Result<Vec<T>, DbErr>>,
 {
-    let mut out = Vec::new();
-    for chunk in pairs.chunks(PAIR_QUERY_CHUNK) {
-        out.extend(query(chunk).await?);
-    }
-    Ok(out)
+    concat_chunks(pairs.chunks(PAIR_QUERY_CHUNK).map(query)).await
+}
+
+/// Chunks of one bulk read in flight at once. Each chunk is a burst of
+/// random index and row reads; on a cold page cache they wait on the disk,
+/// and an SSD serves several such waits in parallel.
+const CHUNK_QUERY_CONCURRENCY: usize = 4;
+
+/// Results of `queries`, run `CHUNK_QUERY_CONCURRENCY` at a time and
+/// concatenated in order.
+async fn concat_chunks<T, Fut>(queries: impl Iterator<Item = Fut>) -> Result<Vec<T>, Error>
+where
+    Fut: std::future::Future<Output = Result<Vec<T>, DbErr>>,
+{
+    use futures::{StreamExt as _, TryStreamExt as _};
+    let chunks: Vec<Vec<T>> = futures::stream::iter(queries)
+        .buffered(CHUNK_QUERY_CONCURRENCY)
+        .try_collect()
+        .await?;
+    Ok(chunks.into_iter().flatten().collect())
 }
 
 /// SQLite's bound-parameter limit (`SQLITE_MAX_VARIABLE_NUMBER`) is as low as
@@ -1469,11 +1485,7 @@ where
     F: Fn(&[i64]) -> Fut,
     Fut: std::future::Future<Output = Result<Vec<T>, DbErr>>,
 {
-    let mut out = Vec::new();
-    for chunk in ids.chunks(ID_QUERY_CHUNK) {
-        out.extend(query(chunk).await?);
-    }
-    Ok(out)
+    concat_chunks(ids.chunks(ID_QUERY_CHUNK).map(query)).await
 }
 
 fn source_row_from_model(m: entry_source::Model) -> SourceRow {
@@ -2187,6 +2199,18 @@ impl MusicDb {
              CREATE INDEX IF NOT EXISTS idx_import_run_status ON import_run(status);
              CREATE INDEX IF NOT EXISTS idx_entry_relation_entry_b ON entry_relation(entry_b);
              CREATE UNIQUE INDEX IF NOT EXISTS idx_update_root_pair ON update_root(source, identifier);",
+        )
+        .await?;
+        // Candidate retrieval reads a few thousand block keys per import.
+        // A covering (block_key, entry_id) index answers each from index
+        // pages alone; the plain block_key index it replaces also read the
+        // table row for every member, which on a cold page cache cost a
+        // random read each (0.9 s -> 0.14 s for a 44-track import).
+        sea_orm::ConnectionTrait::execute_unprepared(
+            &db,
+            "CREATE INDEX IF NOT EXISTS idx_dedup_block_key_members
+                 ON dedup_block_key(block_key, entry_id);
+             DROP INDEX IF EXISTS \"idx-dedup_block_key-block_key\";",
         )
         .await?;
         // Full-text index over alias names backing the player's library

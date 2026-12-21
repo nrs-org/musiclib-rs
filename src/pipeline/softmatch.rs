@@ -2118,8 +2118,14 @@ pub async fn entry_infos_by_ids(
         return Ok(HashMap::new());
     }
 
-    let entry_rows = db.entry_rows_by_ids(&ids).await?;
-    let source_rows = db.source_rows_by_entry_ids(&ids).await?;
+    // The reads below wait on the disk when the page cache is cold, so the
+    // independent ones run concurrently.
+    let mut lap = Lap::new();
+    let (entry_rows, source_rows) = tokio::try_join!(
+        db.entry_rows_by_ids(&ids),
+        db.source_rows_by_entry_ids(&ids)
+    )?;
+    lap.mark("entry infos/entries and sources");
 
     let own_pairs: Vec<Pair> = dedup_sorted(
         source_rows
@@ -2128,11 +2134,14 @@ pub async fn entry_infos_by_ids(
             .collect(),
     );
 
-    let alias_rows = db.alias_rows_for_pairs(&own_pairs).await?;
-    let contrib_as_track = db.contrib_rows_for_track_pairs(&own_pairs).await?;
-    let contrib_as_artist = db.contrib_rows_for_artist_pairs(&own_pairs).await?;
-    let child_as_parent = db.child_rows_for_parent_pairs(&own_pairs).await?;
-    let child_as_child = db.child_rows_for_child_pairs(&own_pairs).await?;
+    let (alias_rows, contrib_as_track, contrib_as_artist, child_as_parent, child_as_child) = tokio::try_join!(
+        db.alias_rows_for_pairs(&own_pairs),
+        db.contrib_rows_for_track_pairs(&own_pairs),
+        db.contrib_rows_for_artist_pairs(&own_pairs),
+        db.child_rows_for_parent_pairs(&own_pairs),
+        db.child_rows_for_child_pairs(&own_pairs)
+    )?;
+    lap.mark("entry infos/aliases, credits and tracklists");
 
     // Resolve every pair these rows reference but that isn't already one of
     // our own pairs (the "other side" of a credit or a child edge) to its
@@ -2157,6 +2166,7 @@ pub async fn entry_infos_by_ids(
         .filter(|p| !own_pair_set.contains(p))
         .collect();
     let extra_sources = db.source_rows_for_pairs(&extra_pairs).await?;
+    lap.mark("entry infos/referenced pairs");
 
     let mut pair_to_entry: HashMap<Pair, i64> = source_rows
         .iter()
@@ -2649,9 +2659,14 @@ async fn generate_focused_candidates(
     let mut semantic_pending: Vec<(i64, i64)> = Vec::new();
     if let Some(cache) = embed_cache {
         step("embeddings", 0);
+        let focus_types: HashSet<&str> = focus_entries
+            .values()
+            .map(|e| e.entry_type.as_str())
+            .collect();
         let neighbors = EmbeddingKnn::build_focused(
             cache,
             &focus_set,
+            &focus_types,
             embed_k.saturating_mul(embed_max_pages.max(1)),
         )?;
         let l2_threshold = (2.0 * (1.0 - embed_sim_threshold)).sqrt();
