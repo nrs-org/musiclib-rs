@@ -2797,6 +2797,11 @@ impl MusicDb {
             }
         }
 
+        // The winner is reindexed by the next match pass over it.
+        dedup_block_key::Entity::delete_many()
+            .filter(dedup_block_key::Column::EntryId.eq(loser))
+            .exec(&txn)
+            .await?;
         entry::Entity::delete_by_id(loser).exec(&txn).await?;
 
         txn.commit().await?;
@@ -3057,6 +3062,19 @@ impl MusicDb {
             .column(entry_source::Column::EntryId)
             .from(entry_source::Entity)
             .to_owned();
+        let orphans: Vec<i64> = entry::Entity::find()
+            .select_only()
+            .column(entry::Column::Id)
+            .filter(entry::Column::Id.not_in_subquery(referenced.clone()))
+            .into_tuple()
+            .all(&self.db)
+            .await?;
+        for ids in orphans.chunks(500) {
+            dedup_block_key::Entity::delete_many()
+                .filter(dedup_block_key::Column::EntryId.is_in(ids.iter().copied()))
+                .exec(&self.db)
+                .await?;
+        }
         entry::Entity::delete_many()
             .filter(entry::Column::Id.not_in_subquery(referenced.clone()))
             .exec(&self.db)
@@ -4945,12 +4963,13 @@ impl MusicDb {
             .collect())
     }
 
-    /// Up to `limit` entry ids with no `dedup_block_key` row at all — entries
+    /// Up to `limit` entry ids above `after`, in order, with no
+    /// `dedup_block_key` row at all — entries
     /// the focused/online dedup path has never indexed (new library, or one
     /// upgraded from before this index existed). Used by the `dedup` binary's
     /// backfill step to catch the index up in bounded batches; the steady-state
     /// online path never calls this, since it reindexes exactly what it touches.
-    pub async fn unindexed_entry_ids(&self, limit: usize) -> Result<Vec<i64>, Error> {
+    pub async fn unindexed_entry_ids(&self, after: i64, limit: usize) -> Result<Vec<i64>, Error> {
         let indexed = sea_query::Query::select()
             .distinct()
             .column(dedup_block_key::Column::EntryId)
@@ -4958,6 +4977,8 @@ impl MusicDb {
             .to_owned();
         Ok(entry::Entity::find()
             .filter(entry::Column::Id.not_in_subquery(indexed))
+            .filter(entry::Column::Id.gt(after))
+            .order_by_asc(entry::Column::Id)
             .limit(limit as u64)
             .all(&self.db)
             .await?

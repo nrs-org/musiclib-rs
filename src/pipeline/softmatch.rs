@@ -2418,11 +2418,14 @@ async fn reindex_block_keys(db: &MusicDb, entries: &HashMap<i64, EntryInfo>) -> 
 pub async fn backfill_block_key_index(db: &MusicDb) -> anyhow::Result<usize> {
     const BATCH: usize = 500;
     let mut total = 0usize;
+    // An entry can have no keys at all, so it would come back forever.
+    let mut after = i64::MIN;
     loop {
-        let ids = db.unindexed_entry_ids(BATCH).await?;
-        if ids.is_empty() {
+        let ids = db.unindexed_entry_ids(after, BATCH).await?;
+        let Some(&last) = ids.last() else {
             break;
-        }
+        };
+        after = last;
         let batch_len = ids.len();
         let batch_entries = entry_infos_by_ids(db, &ids).await?;
         reindex_block_keys(db, &batch_entries).await?;
@@ -4819,10 +4822,59 @@ mod tests {
 
         let indexed = backfill_block_key_index(&db).await.unwrap();
         assert_eq!(indexed, ids.len());
-        assert!(db.unindexed_entry_ids(10).await.unwrap().is_empty());
+        assert!(
+            db.unindexed_entry_ids(i64::MIN, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
 
         // Idempotent: nothing left to do on a second run.
         assert_eq!(backfill_block_key_index(&db).await.unwrap(), 0);
+    }
+
+    /// Entries that yield no keys must not make the backfill read the same
+    /// batch forever, nor hide the entries after them.
+    #[tokio::test]
+    async fn backfill_passes_entries_without_keys() {
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        for i in 0..600 {
+            insert_track(&db, "youtube", &format!("v{i}"), "", 1_000).await;
+        }
+        let named = insert_track(&db, "youtube", "named", "Song", 1_000).await;
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            backfill_block_key_index(&db),
+        )
+        .await
+        .expect("backfill must end")
+        .unwrap();
+        let left = db.unindexed_entry_ids(i64::MIN, 1000).await.unwrap();
+        assert_eq!(left.len(), 600);
+        assert!(!left.contains(&named));
+    }
+
+    /// Merging an entry away and dropping an emptied one both take its keys
+    /// along: rows of dead entries still count toward a block's size.
+    #[tokio::test]
+    async fn dead_entries_leave_no_block_keys() {
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let mut ids = Vec::new();
+        for i in 0..3 {
+            ids.push(insert_track(&db, "youtube", &format!("v{i}"), "Song", 1_000).await);
+        }
+        backfill_block_key_index(&db).await.unwrap();
+        let key = "exact|track|song";
+        assert_eq!(db.block_key_members(key, 10).await.unwrap().len(), 3);
+
+        db.merge_entries(ids[0], ids[1]).await.unwrap();
+        let mut left = db.block_key_members(key, 10).await.unwrap();
+        assert_eq!(left.len(), 2);
+        db.set_pair_entry("youtube", "v2", left[0]).await.unwrap();
+        db.delete_orphan_entries().await.unwrap();
+        left = db.block_key_members(key, 10).await.unwrap();
+        assert_eq!(left.len(), 1);
     }
 
     #[test]
