@@ -53,6 +53,8 @@ class PlaybackDevice(
     private val releaseForeground: () -> Unit = {},
     /** Where the first bytes of the next track are warmed (the player reads through it). */
     private val prefetchCache: Cache? = null,
+    /** Server queue navigation availability changed: `(hasPrev, hasNext)`. */
+    private val onQueueNavChanged: (Boolean, Boolean) -> Unit = { _, _ -> },
 ) {
     val server = server.trimEnd('/')
     private val main = Handler(Looper.getMainLooper())
@@ -127,6 +129,10 @@ class PlaybackDevice(
 
     /** This device is the one playing and has a track: the service must stay foreground. */
     val holdsTrack: Boolean get() = mountedKey != null
+    /** Current track is playing in the Spotify app rather than ExoPlayer. */
+    val inSpotifyMode: Boolean get() = spotifyMode
+    private var hasPrev = false
+    private var hasNext = false
     private var trackSeq = 0L
     // Bumped by every mount and by leaving: mount tasks on other threads compare against it.
     @Volatile private var generation = 0
@@ -161,7 +167,10 @@ class PlaybackDevice(
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) firstSound()
+            if (isPlaying) {
+                firstSound()
+                reconnectIfSilent(20_000)
+            }
             if (!isPlaying) playLog.pause()
             // Buffering (after a seek, or a slow link) also reads as "not
             // playing". The server echoes that back as a pause, so only a
@@ -175,6 +184,16 @@ class PlaybackDevice(
             if (state == Player.STATE_ENDED && ready && !endedReported) {
                 endedReported = true
                 report(JSONObject().put("ended", true))
+            }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (ready && reason == Player.DISCONTINUITY_REASON_SEEK) {
+                report(JSONObject().put("playing", player.isPlaying).put("position_ms", newPosition.positionMs))
             }
         }
 
@@ -308,6 +327,23 @@ class PlaybackDevice(
         }
     }
 
+    fun skipNext() = sendCommand("next")
+
+    fun skipPrev() = sendCommand("prev")
+
+    private fun sendCommand(type: String) {
+        if (!running) return
+        reconnectIfSilent(20_000)
+        post("/api/playback/command", JSONObject().put("device_id", deviceId).put("type", type))
+    }
+
+    private fun updateQueueNav(prev: Boolean, next: Boolean) {
+        if (hasPrev == prev && hasNext == next) return
+        hasPrev = prev
+        hasNext = next
+        onQueueNavChanged(prev, next)
+    }
+
     private fun report(fields: JSONObject) {
         fields.put("device_id", deviceId).put("track_seq", trackSeq).put("play_seq", playSeq)
         if (fields.optBoolean("ended")) postReliably("/api/playback/report", fields) else post("/api/playback/report", fields)
@@ -362,6 +398,7 @@ class PlaybackDevice(
         val active = s.optString("active_device") == deviceId
         val current = s.optJSONObject("current")
         if (!active || current == null) {
+            updateQueueNav(false, false)
             if (mountedKey != null) {
                 generation++
                 mountedKey = null
@@ -370,12 +407,14 @@ class PlaybackDevice(
                 loggedSeq = -1
                 leaveSpotify(pause = true)
                 sp.release()
-                player.pause()
+                player.stop()
+                player.clearMediaItems()
                 releaseForeground()
             }
             holdAwake(false)
             return
         }
+        updateQueueNav(s.optBoolean("has_prev"), s.optBoolean("has_next"))
         holdAwake(true)
         prefetchNext(s)
         val key = "${s.optLong("track_seq")}|${s.optString("source")}"
@@ -785,6 +824,8 @@ class PlaybackDevice(
         failStreak = 0
         lastSnapshot?.let { prefetchNext(it) }
         spotifyForeground(title to artist)
+        player.stop()
+        player.clearMediaItems()
         applyVolume(s)
         report(
             // What the session wants by now: a stale value would come back as a command.
