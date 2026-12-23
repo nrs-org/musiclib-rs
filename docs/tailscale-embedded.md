@@ -26,6 +26,10 @@ gomobile arm64, tested on a Redmi Note 14 (Android 15), Wi-Fi.
 - Cold restart (force-stop, relaunch): `Running` again in about 3 s, same
   tailnet IP, no new sign-in (state in `noBackupFilesDir`).
 - Size: `libgojni.so` 22.2 MB (stripped, arm64 only); APK 5.7 MB -> 27.9 MB.
+  Trimmed 2026-12-24: `ts_omit_*` tags for unused features (about 17.4 MB) and
+  a compressed `.so` in the APK (about 6.2 MB) bring the release APK from
+  26.7 MB to about 10.7 MB (local estimate, no cgo). Tailnet Lock is among the
+  omitted features: add `tailnetlock` in `android.yml` if the tailnet enables it.
 
 Not yet tested: ExoPlayer and WebView routed through the proxy, Doze/overnight
 SSE, Wi-Fi to mobile handover, battery, the proxy credential. See the phase list

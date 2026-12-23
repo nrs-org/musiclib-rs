@@ -33,7 +33,7 @@ jobs:
           java-version: "17"
 
       # The tailnet library only changes with android/tsnet-bridge, so build it
-      # once per source state and restore it afterwards. Bump the `v1` to force
+      # once per source state and restore it afterwards. Bump the `v2` to force
       # a rebuild after changing the gomobile flags below.
       - name: Restore the tailnet library
         id: bridge
@@ -41,7 +41,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: android/app/libs/tailnet.aar
-          key: tailnet-aar-v1-${{ hashFiles('android/tsnet-bridge/**') }}
+          key: tailnet-aar-v2-${{ hashFiles('android/tsnet-bridge/**') }}
 
       # tailscale.com needs a newer Go than the Nix shell has; use the version
       # its go.mod asks for. Its module and build caches only matter when the
@@ -74,7 +74,13 @@ jobs:
           # The node needs the androidbin fallback (net.Interfaces is denied to apps).
           GOOS=android GOARCH=arm64 CGO_ENABLED=1 go list -deps ./tailnet | grep -c 'tailscale.com/feature/androidbin' | grep -qx 1
           mkdir -p ../app/libs
-          gomobile bind -target=android/arm64 -androidapi 26 -ldflags="-s -w" -o ../app/libs/tailnet.aar ./tailnet
+          # Leave out every node feature this app does not use (SSH, Drive,
+          # serve, ACME, Tailnet Lock, ...). A feature added by a tailscale.com
+          # upgrade is left out too, unless it is listed here.
+          keep=androidbin,dns,nattraversal,portmapper,gro,health,bakedroots,ipnbus,c2n,cachenetmap,dnsresolvecache,useroutes
+          tags="$(go run tailscale.com/cmd/featuretags --min --tsnet --add="$keep")"
+          gomobile bind -target=android/arm64 -androidapi 26 -tags="$tags" -trimpath -ldflags="-s -w" -o ../app/libs/tailnet.aar ./tailnet
+          unzip -lv ../app/libs/tailnet.aar | grep libgojni.so
 
       # Spotify's App Remote SDK is linked, not committed (see
       # android/app/build.gradle.kts): fetch the release it names.

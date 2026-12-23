@@ -33,6 +33,9 @@ android {
         if (tailnetAar.exists()) ndk { abiFilters += "arm64-v8a" }
     }
     sourceSets["main"].java.srcDir(if (tailnetAar.exists()) "src/tailnet-real/kotlin" else "src/tailnet-stub/kotlin")
+    // Compress the Go library in the APK. The default stores it as is, which
+    // adds its full size to every download; the installer unpacks it instead.
+    packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
