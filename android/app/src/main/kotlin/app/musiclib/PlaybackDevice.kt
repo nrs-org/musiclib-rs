@@ -203,8 +203,11 @@ class PlaybackDevice(
         if (durationMs != null && durationMs > 0) {
             edgeSpotifyDurationMs = durationMs
             if (ready) {
+                // Headers arrive while ExoPlayer is still buffering (`player.isPlaying`
+                // is false); report the intended play state so the server never echoes
+                // back a pause mid-start.
                 report(
-                    JSONObject().put("playing", player.isPlaying)
+                    JSONObject().put("playing", lastSnapPlaying && !edgeSpotifyPaused)
                         .put("position_ms", exoPositionMs())
                         .put("duration_ms", durationMs),
                 )
@@ -226,7 +229,7 @@ class PlaybackDevice(
             // Buffering (after a seek, or a slow link) also reads as "not
             // playing". The server echoes that back as a pause, so only a
             // real stop is reported: the player wants to stop, or it ended.
-            val stalled = !isPlaying && player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
+            val stalled = !isPlaying && player.playWhenReady && player.playbackState != Player.STATE_ENDED
             if (ready && !stalled) {
                 val fields = JSONObject().put("playing", isPlaying).put("position_ms", exoPositionMs())
                 val dur = exoDurationMs()
