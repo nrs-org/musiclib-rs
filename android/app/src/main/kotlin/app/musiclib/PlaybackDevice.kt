@@ -14,6 +14,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
@@ -91,6 +92,26 @@ class PlaybackDevice(
     private var spRestarts = 0
     private var spTitle = ""
     private var spArtist = ""
+    // Edge server can stream Spotify audio directly from its Soloist daemon
+    // as Ogg/Opus over HTTP, avoiding Spotify App Remote on this phone.
+    @Volatile private var edgeSpotifyStream = false
+    /** User toggle from Settings: disable to force App Remote even when the edge supports streaming. */
+    @Volatile var preferEdgeSpotify = true
+    @Volatile private var capsFetched = false
+    private fun useEdgeSpotify(): Boolean = edgeSpotifyStream && preferEdgeSpotify
+    private var edgeSpotify = false
+    private var edgeSpotifyTrackId: String? = null
+    private var edgeSpotifySrc: JSONObject? = null
+    private var edgeSpotifyStartMs = 0L
+    private var edgeSpotifyDurationMs = 0L
+    private var edgeSpotifyPaused = false
+    private var edgeSpotifyPausedPos = 0L
+    private var edgeSpotifyPlayedOnce = false
+    private var edgeSpotifySid = 0L
+    private var edgeSpotifyTitle = ""
+    private var edgeSpotifyArtist = ""
+    private var edgeSpotifyArt: ByteArray? = null
+    private var edgeSpotifySuppressPause = false
     private var loggedSeq = -1L
     private var tick = 0
     // ---- prefetch: what the next tracks need, ready before they are asked for ----
@@ -164,10 +185,41 @@ class PlaybackDevice(
         startT0 = 0L
     }
 
+    private fun exoPositionMs(): Long =
+        if (edgeSpotify) {
+            if (edgeSpotifyPaused) edgeSpotifyPausedPos
+            else edgeSpotifyStartMs + player.currentPosition.coerceAtLeast(0L)
+        } else {
+            player.currentPosition
+        }
+
+    private fun exoDurationMs(): Long =
+        if (edgeSpotify && edgeSpotifyDurationMs > 0) edgeSpotifyDurationMs else player.duration
+
+    fun onEdgeSpotifyHeaders(trackId: String?, startMs: Long?, durationMs: Long?) {
+        if (!edgeSpotify) return
+        if (!trackId.isNullOrEmpty()) edgeSpotifyTrackId = trackId
+        if (startMs != null && startMs >= 0) edgeSpotifyStartMs = startMs
+        if (durationMs != null && durationMs > 0) {
+            edgeSpotifyDurationMs = durationMs
+            if (ready) {
+                report(
+                    JSONObject().put("playing", player.isPlaying)
+                        .put("position_ms", exoPositionMs())
+                        .put("duration_ms", durationMs),
+                )
+            }
+        }
+    }
+
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 firstSound()
+                if (edgeSpotify) {
+                    edgeSpotifyPlayedOnce = true
+                    retries = 0
+                }
                 reconnectIfSilent(20_000)
             }
             if (!isPlaying) playLog.pause()
@@ -175,12 +227,30 @@ class PlaybackDevice(
             // playing". The server echoes that back as a pause, so only a
             // real stop is reported: the player wants to stop, or it ended.
             val stalled = !isPlaying && player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
-            if (ready && !stalled) report(JSONObject().put("playing", isPlaying).put("position_ms", player.currentPosition))
+            if (ready && !stalled) {
+                val fields = JSONObject().put("playing", isPlaying).put("position_ms", exoPositionMs())
+                val dur = exoDurationMs()
+                if (dur > 0) fields.put("duration_ms", dur)
+                report(fields)
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!ready || !edgeSpotify || edgeSpotifySuppressPause) return
+            if (!playWhenReady && !edgeSpotifyPaused) {
+                edgeSpotifyPausedPos = exoPositionMs()
+                edgeSpotifyPaused = true
+                lastSnapPlaying = false
+                post("/api/spotify/stream/pause", JSONObject())
+            } else if (playWhenReady && edgeSpotifyPaused) {
+                lastSnapPlaying = true
+                reopenEdgeSpotify(edgeSpotifyPausedPos, play = true)
+            }
         }
 
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_READY) mark("player-ready")
-            if (state == Player.STATE_ENDED && ready && !endedReported) {
+            if (state == Player.STATE_ENDED && ready && !endedReported && !(edgeSpotify && edgeSpotifyPaused)) {
                 endedReported = true
                 report(JSONObject().put("ended", true))
             }
@@ -191,7 +261,7 @@ class PlaybackDevice(
             newPosition: Player.PositionInfo,
             reason: Int,
         ) {
-            if (ready && reason == Player.DISCONTINUITY_REASON_SEEK) {
+            if (ready && !edgeSpotify && reason == Player.DISCONTINUITY_REASON_SEEK) {
                 report(JSONObject().put("playing", player.isPlaying).put("position_ms", newPosition.positionMs))
             }
         }
@@ -202,13 +272,15 @@ class PlaybackDevice(
     private val progressTick = object : Runnable {
         override fun run() {
             reconnectIfSilent(SILENT_MS)
-            if (ready && player.isPlaying) playLog.progress(player.currentPosition / 1000.0)
+            val pos = exoPositionMs()
+            val dur = exoDurationMs()
+            if (ready && player.isPlaying) playLog.progress(pos / 1000.0)
             // The server hears position every other tick, like the page.
-            if (ready && player.isPlaying && player.duration > 0 && tick++ % 2 == 0) {
+            if (ready && player.isPlaying && dur > 0 && tick++ % 2 == 0) {
                 report(
                     JSONObject().put("playing", true)
-                        .put("position_ms", player.currentPosition)
-                        .put("duration_ms", player.duration),
+                        .put("position_ms", pos)
+                        .put("duration_ms", dur),
                 )
             }
             // Streams expire and the queue changes under us: look again now and then.
@@ -251,6 +323,7 @@ class PlaybackDevice(
         player.stop()
         player.clearMediaItems()
         playLog.finish()
+        leaveEdgeSpotify(pauseServer = true)
         if (spotifyMode) spotifyIo.execute { runCatching { sp.pause() } }
         releaseForeground()
         holdAwake(false)
@@ -282,10 +355,23 @@ class PlaybackDevice(
         Thread({ runCatching { stale.disconnect() } }, "musiclib-sse-close").start() // no sockets on the main thread
     }
 
+    private fun refreshCapabilities() {
+        val res = runCatching { Http.request("$server/api/capabilities") }.getOrNull() ?: return
+        if (res.status !in 200..299) return
+        val caps = runCatching { JSONObject(res.text) }.getOrNull() ?: return
+        val supported = caps.optBoolean("spotify_stream", false)
+        capsFetched = true
+        if (supported != edgeSpotifyStream) {
+            edgeSpotifyStream = supported
+            Log.i(TAG, "edge spotify_stream=$supported")
+        }
+    }
+
     private fun runSse() {
         var backoff = 1000L
         while (running) {
             try {
+                if (!capsFetched) refreshCapabilities()
                 val url = "$server/api/playback/events?device_id=${enc(deviceId)}&name=${enc("Android (native)")}&page=$pageId"
                 val c = URL(url).openConnection() as HttpURLConnection
                 c.setRequestProperty("Accept", "text/event-stream")
@@ -405,6 +491,7 @@ class PlaybackDevice(
                 playLog.finish()
                 loggedSeq = -1
                 leaveSpotify(pause = true)
+                leaveEdgeSpotify(pauseServer = true)
                 sp.release()
                 player.stop()
                 player.clearMediaItems()
@@ -454,14 +541,35 @@ class PlaybackDevice(
             lastSeekSeq = seek
             val target = s.optLong("position_ms")
             if (!ready) pendingSeek = target
-            else if (abs(player.currentPosition - target) > 1500) player.seekTo(target)
+            else if (edgeSpotify) {
+                if (abs(exoPositionMs() - target) > 1500) {
+                    reopenEdgeSpotify(target, lastSnapPlaying)
+                }
+            } else if (abs(player.currentPosition - target) > 1500) player.seekTo(target)
         }
         val want = s.optBoolean("playing")
         if (want != lastSnapPlaying) {
             lastSnapPlaying = want
             // While the next stream resolves, the player still holds the old item:
             // the wish is kept (play() applies it) but must not resume that.
-            if (ready && want != player.playWhenReady) player.playWhenReady = want
+            if (ready) {
+                if (edgeSpotify) {
+                    if (want && edgeSpotifyPaused) {
+                        reopenEdgeSpotify(edgeSpotifyPausedPos, play = true)
+                    } else if (!want && !edgeSpotifyPaused) {
+                        edgeSpotifyPausedPos = exoPositionMs()
+                        edgeSpotifyPaused = true
+                        edgeSpotifySuppressPause = true
+                        player.playWhenReady = false
+                        edgeSpotifySuppressPause = false
+                        post("/api/spotify/stream/pause", JSONObject())
+                    } else if (want != player.playWhenReady) {
+                        player.playWhenReady = want
+                    }
+                } else if (want != player.playWhenReady) {
+                    player.playWhenReady = want
+                }
+            }
         }
         applyVolume(s)
     }
@@ -546,13 +654,18 @@ class PlaybackDevice(
             val first = runCatching { candidates(id, "").firstOrNull() }.getOrNull()
             if (n == 0 && first != null) {
                 val spotify = first.optString("provider") == "spotify"
-                // Connected ahead of time too, but not for a queue that sits paused.
-                main.post { if (running && !spotifyMode) { if (spotify && lastSnapPlaying) sp.hold() else sp.release() } }
-                if (spotify) {
-                    // Token and device ahead of time, so the start is just the play call.
-                    spotifyIo.execute { runCatching { sp.warm() } }
+                if (spotify && useEdgeSpotify()) {
+                    // Edge streams Spotify directly over HTTP; no App Remote needed.
+                    main.post { if (running && !spotifyMode) sp.release() }
                 } else {
-                    prefetchStream(first)
+                    // Connected ahead of time too, but not for a queue that sits paused.
+                    main.post { if (running && !spotifyMode) { if (spotify && lastSnapPlaying) sp.hold() else sp.release() } }
+                    if (spotify) {
+                        // Token and device ahead of time, so the start is just the play call.
+                        spotifyIo.execute { runCatching { sp.warm() } }
+                    } else {
+                        prefetchStream(first)
+                    }
                 }
             }
             if (!coverCache.containsKey(id)) {
@@ -620,8 +733,10 @@ class PlaybackDevice(
     }
 
     /** [restart]: the same track again because the Spotify app died. When that
-     *  can't be brought back and nothing else plays, pause instead of skipping. */
-    private fun mount(s: JSONObject, key: String, startAt: Long, restart: Boolean = false) {
+     *  can't be brought back and nothing else plays, pause instead of skipping.
+     *  [skipEdgeSpotify]: bypass edge Spotify streaming for this mount so Spotify
+     *  falls back to App Remote (and if that fails, the next provider). */
+    private fun mount(s: JSONObject, key: String, startAt: Long, restart: Boolean = false, skipEdgeSpotify: Boolean = false) {
         if (!running || mountIo.isShutdown) return // a snapshot that was already queued when the device stopped
         mountedKey = key
         startT0 = System.currentTimeMillis()
@@ -635,7 +750,9 @@ class PlaybackDevice(
         val gen = ++generation
         // A new track (or source): whatever played before stops, so two
         // players never overlap. Spotify is paused again below if it is next.
+        val wasEdgeSpotify = edgeSpotify
         leaveSpotify(pause = true)
+        leaveEdgeSpotify(pauseServer = false)
         // Silence the old track now: resolving the next stream takes a second or
         // two of network, and the old one must not play on through it. `ready` is
         // false, so this reports nothing (the old play is closed first).
@@ -659,6 +776,7 @@ class PlaybackDevice(
         val coverFetch = mountIo.submit<ByteArray?> { coverCache[entryId] ?: Http.bytes("$server/api/entries/$entryId/cover") }
         val autoplay = s.optBoolean("playing")
         mountIo.execute {
+            if (!capsFetched) refreshCapabilities()
             var failure = "no playable source"
             val sources = runCatching { candidates(entryId, picked) }.getOrElse { failure = "sources: ${it.message}"; emptyList() }
             mark("sources")
@@ -670,6 +788,13 @@ class PlaybackDevice(
                 try {
                     if (src.optString("provider") == "spotify") {
                         val id = SpotifyController.trackId(src.optString("identifier"))!!
+                        if (!skipEdgeSpotify && useEdgeSpotify()) {
+                            mark("edge-spotify")
+                            Log.i(TAG, "entry $entryId: spotify via edge stream ($id)")
+                            main.post { if (gen == generation) playEdgeSpotify(s, src, id, startAt, autoplay, title, artist, coverOf(coverFetch)) }
+                            return@execute
+                        }
+                        if (wasEdgeSpotify) post("/api/spotify/stream/pause", JSONObject())
                         // Spotify has no "load paused": a paused session starts it on play.
                         // Same queue as the pause above, so a late pause can't hit the new track.
                         var playedId = id
@@ -707,6 +832,7 @@ class PlaybackDevice(
                     }
                     val stream = streamFor(src)
                     if (gen != generation) return@execute
+                    if (wasEdgeSpotify) post("/api/spotify/stream/pause", JSONObject())
                     mark("resolved(${src.optString("provider")})")
                     Log.i(TAG, "entry $entryId: ${src.optString("provider")} resolved")
                     main.post { if (gen == generation) play(s, src, stream, startAt, autoplay, title, artist, coverOf(coverFetch)) }
@@ -728,6 +854,7 @@ class PlaybackDevice(
                 return@execute
             }
             Log.w(TAG, "entry $entryId: skipping ($failure)")
+            if (wasEdgeSpotify) post("/api/spotify/stream/pause", JSONObject())
             // Nothing playable here (a Spotify-only track, say): skip it, as
             // the page does when every source fails.
             main.post {
@@ -792,6 +919,119 @@ class PlaybackDevice(
                     .put("artist", stream.author ?: JSONObject.NULL),
             ),
         )
+    }
+
+    // ---- Spotify via edge audio stream (ExoPlayer plays Ogg/Opus from Soloist) ----
+
+    private fun edgeSpotifyItem(trackId: String, posMs: Long, title: String, artist: String, art: ByteArray?): MediaItem {
+        val url = "$server/api/spotify/stream?track=${enc(trackId)}&pos_ms=$posMs&sid=${++edgeSpotifySid}"
+        return MediaItem.Builder()
+            .setUri(url)
+            .setMimeType(MimeTypes.AUDIO_OGG)
+            .setMediaMetadata(
+                MediaMetadata.Builder().setTitle(title).setArtist(artist.ifEmpty { null })
+                    .apply { if (art != null) setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+                    .build(),
+            )
+            .build()
+    }
+
+    private fun playEdgeSpotify(
+        s: JSONObject,
+        src: JSONObject,
+        id: String,
+        startAt: Long,
+        autoplay: Boolean,
+        title: String,
+        artist: String,
+        art: ByteArray?,
+    ) {
+        cover = art
+        provider = "spotify"
+        playLog.sourceChanged()
+        sp.release()
+        val from = pendingSeek ?: startAt
+        pendingSeek = null
+        edgeSpotify = true
+        edgeSpotifyTrackId = id
+        edgeSpotifySrc = src
+        edgeSpotifyStartMs = from
+        edgeSpotifyDurationMs = 0L
+        edgeSpotifyPlayedOnce = false
+        edgeSpotifyTitle = title
+        edgeSpotifyArtist = artist
+        edgeSpotifyArt = art
+        val wantPlay = lastSnapPlaying && autoplay
+        edgeSpotifyPaused = !wantPlay
+        edgeSpotifyPausedPos = from
+        dataSource.setDefaultRequestProperties(emptyMap())
+        if (wantPlay) {
+            val item = edgeSpotifyItem(id, from, title, artist, art)
+            edgeSpotifySuppressPause = true
+            player.setMediaItem(item)
+            player.prepare()
+            applyVolume(lastSnapshot ?: s)
+            player.playWhenReady = true
+            edgeSpotifySuppressPause = false
+        } else {
+            // Mounted while paused: don't open a live stream until the user hits play.
+            post("/api/spotify/stream/pause", JSONObject())
+            edgeSpotifySuppressPause = true
+            player.playWhenReady = false
+            edgeSpotifySuppressPause = false
+        }
+        ready = true
+        failStreak = 0
+        lastSnapshot?.let { prefetchNext(it) }
+        report(
+            JSONObject().put("playing", wantPlay).put("position_ms", from).put(
+                "mounted",
+                JSONObject().put("provider", "spotify").put("identifier", src.optString("identifier"))
+                    .put("controllable", true)
+                    .put("global_volume", false)
+                    .put("player_volume", true)
+                    .put("artist", JSONObject.NULL),
+            ),
+        )
+    }
+
+    private fun reopenEdgeSpotify(posMs: Long, play: Boolean) {
+        val id = edgeSpotifyTrackId ?: return
+        val clamped = posMs.coerceAtLeast(0L)
+        edgeSpotifyStartMs = clamped
+        edgeSpotifyPausedPos = clamped
+        edgeSpotifyPaused = !play
+        if (!play) {
+            edgeSpotifySuppressPause = true
+            player.playWhenReady = false
+            edgeSpotifySuppressPause = false
+            post("/api/spotify/stream/pause", JSONObject())
+            report(JSONObject().put("playing", false).put("position_ms", clamped))
+            return
+        }
+        val item = edgeSpotifyItem(id, clamped, edgeSpotifyTitle, edgeSpotifyArtist, edgeSpotifyArt)
+        dataSource.setDefaultRequestProperties(emptyMap())
+        edgeSpotifySuppressPause = true
+        player.setMediaItem(item)
+        player.prepare()
+        lastSnapshot?.let { applyVolume(it) }
+        player.playWhenReady = true
+        edgeSpotifySuppressPause = false
+        report(JSONObject().put("playing", true).put("position_ms", clamped))
+    }
+
+    private fun leaveEdgeSpotify(pauseServer: Boolean) {
+        if (!edgeSpotify) return
+        edgeSpotify = false
+        edgeSpotifyTrackId = null
+        edgeSpotifySrc = null
+        edgeSpotifyPaused = false
+        edgeSpotifyPausedPos = 0L
+        edgeSpotifyStartMs = 0L
+        edgeSpotifyDurationMs = 0L
+        edgeSpotifyPlayedOnce = false
+        edgeSpotifyArt = null
+        if (pauseServer) post("/api/spotify/stream/pause", JSONObject())
     }
 
     // ---- Spotify: played by the Spotify app, started and watched from here ----
@@ -1003,6 +1243,37 @@ class PlaybackDevice(
     private fun recover(error: PlaybackException) {
         val s = lastSnapshot ?: return
         val key = mountedKey ?: return
+        if (edgeSpotify) {
+            if (edgeSpotifyPaused) return
+            val httpErr = findHttpStatus(error)
+            // Server error before audio ever started (Soloist down/expired,
+            // PulseAudio failed, unavailable track): fall back to App Remote
+            // (which itself falls through to the entry's other providers).
+            if (!edgeSpotifyPlayedOnce && httpErr != null && httpErr in 400..599) {
+                Log.w(TAG, "edge spotify failed with HTTP $httpErr on start; falling back to App Remote")
+                mount(JSONObject(s.toString()).put("playing", lastSnapPlaying), key, edgeSpotifyStartMs, skipEdgeSpotify = true)
+                return
+            }
+            val resumeAt = exoPositionMs()
+            val gen = generation
+            val attempt = retries++
+            if (attempt < 3) {
+                val delayMs = 1000L shl attempt // 1s, 2s, 4s (covers 5G <-> work Wi-Fi handoff)
+                Log.w(TAG, "edge spotify stream error (${error.message}); retrying in ${delayMs}ms at ${resumeAt}ms")
+                main.postDelayed(
+                    {
+                        if (running && gen == generation && edgeSpotify && !edgeSpotifyPaused) {
+                            reopenEdgeSpotify(resumeAt, play = true)
+                        }
+                    },
+                    delayMs,
+                )
+            } else {
+                Log.w(TAG, "edge spotify retries exhausted; falling back to App Remote")
+                mount(JSONObject(s.toString()).put("playing", lastSnapPlaying), key, resumeAt, skipEdgeSpotify = true)
+            }
+            return
+        }
         // The stream we had is what failed (an expired URL, say): look it up afresh.
         streamCache.clear()
         warmed.clear()
@@ -1012,5 +1283,14 @@ class PlaybackDevice(
             endedReported = true
             report(JSONObject().put("ended", true))
         }
+    }
+
+    private fun findHttpStatus(error: Throwable?): Int? {
+        var cur = error
+        while (cur != null) {
+            if (cur is HttpDataSource.InvalidResponseCodeException) return cur.responseCode
+            cur = cur.cause
+        }
+        return null
     }
 }

@@ -9,7 +9,7 @@
 //!
 //! Its data directory holds:
 //!
-//! - `staging.db`: the PC's compact export (nrs-next scripts/edge-snapshot.sql)
+//! - `staging.db`: the PC's compact export (`scripts/edge-snapshot.sql`)
 //!   (`sqlite3_rsync` over SSH). Never served.
 //! - `library-<n>.db`: the copy being served: the staging DB as of the last
 //!   swap, plus the edits made since.
@@ -18,7 +18,7 @@
 //! - `playback.json`, `recommend_profiles.json`, `nrs-pool.json`: the
 //!   playback session, the profiles, and the PC's NRS pool as of the swap.
 //!
-//! The PC's sync (nrs-next's `scripts/edge-sync.py`) calls:
+//! The PC's sync (`scripts/edge-sync.py`) calls:
 //!
 //! - `GET /api/edge/ops`: `{"epoch", "ops"}`, the outbox.
 //! - `POST /api/edge/swap` `{"snapshot_id", "nrs_pool"?, "recommend_profiles"?}`, after
@@ -32,6 +32,7 @@
 
 mod discord;
 mod relay;
+mod spotify_stream;
 
 use std::{
     convert::Infallible,
@@ -114,6 +115,8 @@ struct Edge {
     swapping: tokio::sync::Mutex<()>,
     /// Phones relaying the YouTube helper's requests.
     relay: Arc<relay::Broker>,
+    /// Streams Spotify tracks from the local Soloist daemon into ExoPlayer.
+    spotify_stream: Arc<spotify_stream::Streamer>,
 }
 
 /// Where a request came from, for routes that only answer this machine.
@@ -316,6 +319,7 @@ impl Edge {
         json!({
             "server": "edge",
             "discord_sdk": self.discord.available(),
+            "spotify_stream": self.spotify_stream.available(),
             "snapshot_version": SNAPSHOT_VERSION,
             "ingest": false,
             "curation": false,
@@ -567,6 +571,9 @@ async fn route_request(edge: Arc<Edge>, req: Request<Incoming>) -> Result<HyperR
         let local = relay::is_local(peer, &parts.headers);
         return Ok(relay::route(&edge.relay, &method, &path, &query, local, &body).await);
     }
+    if spotify_stream::handles(&path) {
+        return Ok(edge.spotify_stream.route(&method, &path, &query).await);
+    }
     if spotify_auth::handles(&path) {
         // The edge never had browser-held logins. Only accept a fresh PKCE
         // connection here, and require a same-origin fetch for sensitive routes.
@@ -665,6 +672,7 @@ async fn main() -> anyhow::Result<()> {
         served: RwLock::new(None),
         swapping: tokio::sync::Mutex::new(()),
         relay: Arc::default(),
+        spotify_stream: Arc::new(spotify_stream::Streamer::from_env()),
         dir,
     });
     if let Some(doc) = pool_doc {

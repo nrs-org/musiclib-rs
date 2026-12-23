@@ -18,7 +18,10 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -121,6 +124,34 @@ static RADIO: LazyLock<Radio> = LazyLock::new(|| Radio {
     cache: Mutex::new(HashMap::new()),
 });
 
+/// True while a station harvest temporarily borrows Soloist playback.
+static HARVESTING: AtomicBool = AtomicBool::new(false);
+
+struct HarvestFlag;
+
+impl HarvestFlag {
+    fn enter() -> Self {
+        HARVESTING.store(true, Ordering::Release);
+        Self
+    }
+}
+
+impl Drop for HarvestFlag {
+    fn drop(&mut self) {
+        HARVESTING.store(false, Ordering::Release);
+    }
+}
+
+/// Whether a Spotify radio harvest is currently borrowing Soloist.
+pub fn is_harvesting() -> bool {
+    HARVESTING.load(Ordering::Acquire)
+}
+
+/// Wait until any in-flight radio harvest finishes before taking over Soloist.
+pub async fn wait_for_harvest() {
+    let _guard = RADIO.harvest.lock().await;
+}
+
 /// The station of track `seed_id`, from the cache or a fresh harvest
 /// (`true`).
 pub async fn station(seed_id: &str) -> anyhow::Result<(Arc<Vec<RadioTrack>>, bool)> {
@@ -156,6 +187,7 @@ fn cached(seed_id: &str) -> Option<Arc<Vec<RadioTrack>>> {
 /// the queue has loaded: the same tracks on two polls in a row. One
 /// connection for the whole harvest.
 async fn harvest(seed_id: &str) -> anyhow::Result<Vec<RadioTrack>> {
+    let _flag = HarvestFlag::enter();
     let uri = format!("spotify:station:track:{seed_id}");
     let mut ws = Soloist::connect().await?;
     ws.send(json!({ "command": "play", "uri": uri })).await?;
@@ -276,14 +308,18 @@ type Socket =
 /// (`{"type": "command", "command": ...}`) in; events out, which also
 /// answer the `get_*` commands (`playback_state`, `queue_changed`), and
 /// `{"type": "error", "message"}` for a command it refused.
-struct Soloist {
+pub struct Soloist {
     socket: Socket,
     addr: String,
 }
 
 impl Soloist {
-    async fn connect() -> anyhow::Result<Self> {
+    pub async fn connect() -> anyhow::Result<Self> {
         let addr = ws_addr()?;
+        Self::connect_addr(addr).await
+    }
+
+    pub async fn connect_addr(addr: String) -> anyhow::Result<Self> {
         let (socket, _) = tokio::time::timeout(
             WS_TIMEOUT,
             tokio_tungstenite::connect_async(format!("ws://{addr}")),
@@ -294,7 +330,7 @@ impl Soloist {
         Ok(Self { socket, addr })
     }
 
-    async fn send(&mut self, mut command: Value) -> anyhow::Result<()> {
+    pub async fn send(&mut self, mut command: Value) -> anyhow::Result<()> {
         use futures::SinkExt as _;
         command["type"] = json!("command");
         self.socket
@@ -305,12 +341,21 @@ impl Soloist {
 
     /// The next event, failing on an `error` one. (Fragmented messages
     /// arrive whole: tungstenite reassembles them.)
-    async fn event(&mut self) -> anyhow::Result<Value> {
+    pub async fn event(&mut self) -> anyhow::Result<Value> {
+        self.event_timeout(WS_TIMEOUT)
+            .await?
+            .ok_or_else(|| anyhow!("Soloist at {}: no answer in {WS_TIMEOUT:?}", self.addr))
+    }
+
+    /// The next event with a custom timeout (`Ok(None)` on timeout).
+    pub async fn event_timeout(&mut self, limit: Duration) -> anyhow::Result<Option<Value>> {
         use futures::StreamExt as _;
+        let deadline = tokio::time::Instant::now() + limit;
         loop {
-            let msg = tokio::time::timeout(WS_TIMEOUT, self.socket.next())
-                .await
-                .map_err(|_| anyhow!("Soloist at {}: no answer in {WS_TIMEOUT:?}", self.addr))?
+            let Ok(next) = tokio::time::timeout_at(deadline, self.socket.next()).await else {
+                return Ok(None);
+            };
+            let msg = next
                 .ok_or_else(|| anyhow!("Soloist at {}: connection closed", self.addr))?
                 .with_context(|| format!("Soloist at {}", self.addr))?;
             let Message::Text(text) = msg else {
@@ -325,20 +370,22 @@ impl Soloist {
                     self.addr
                 );
             }
-            return Ok(event);
+            return Ok(Some(event));
         }
     }
 
     /// The playback state and the queue, as `ctl now` and `ctl queue`
     /// show them: asks for both, then reads events (the latest state wins)
     /// until the queue's answer, which comes last.
-    async fn snapshot(&mut self) -> anyhow::Result<(Value, Value)> {
+    pub async fn snapshot(&mut self) -> anyhow::Result<(Value, Value)> {
         self.send(json!({ "command": "get_state" })).await?;
         self.send(json!({ "command": "get_queue", "limit": QUEUE_LIMIT }))
             .await?;
         let mut state = None;
         loop {
-            let event = self.event().await?;
+            let Some(event) = self.event_timeout(WS_TIMEOUT).await? else {
+                bail!("Soloist at {}: no answer in {WS_TIMEOUT:?}", self.addr);
+            };
             match event.get("type").and_then(Value::as_str) {
                 Some("playback_state") => state = Some(event),
                 Some("queue_changed") => {

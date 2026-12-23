@@ -29,7 +29,10 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -38,6 +41,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import android.net.Uri
 
 /**
  * Owns the ExoPlayer and this phone's [PlaybackDevice]. As a
@@ -63,9 +67,18 @@ class PlaybackService : MediaSessionService() {
             val dir = java.io.File(cacheDir, "prefetch").apply { deleteRecursively(); mkdirs() }
             SimpleCache(dir, LeastRecentlyUsedCacheEvictor(48L * 1024 * 1024), StandaloneDatabaseProvider(this))
         }.getOrNull()
-        val source: androidx.media3.datasource.DataSource.Factory = cache
+        val cachedSource: DataSource.Factory = cache
             ?.let { CacheDataSource.Factory().setCache(it).setUpstreamDataSourceFactory(dataSource).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR) }
             ?: dataSource
+        // Bypass the prefetch cache for live edge Spotify streams and forward
+        // their X-Spotify-* metadata headers to PlaybackDevice.
+        val source = EdgeSpotifyRoutingFactory(
+            directFactory = dataSource,
+            cachedFactory = cachedSource,
+            onHeaders = { trackId, startMs, durationMs ->
+                main.post { device?.onEdgeSpotifyHeaders(trackId, startMs, durationMs) }
+            },
+        )
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(source))
             // The default waits for 2.5 s of audio before the first sound. A
@@ -127,9 +140,14 @@ class PlaybackService : MediaSessionService() {
             val server = intent.getStringExtra(EXTRA_SERVER)
             val id = intent.getStringExtra(EXTRA_DEVICE)
             val providers = intent.getStringExtra(EXTRA_PROVIDERS)
+            val hasEdgePref = intent.hasExtra(EXTRA_SPOTIFY_EDGE_STREAM)
+            val edgePref = intent.getBooleanExtra(EXTRA_SPOTIFY_EDGE_STREAM, true)
             if (!server.isNullOrBlank() && !id.isNullOrBlank()) {
                 prefs().edit().putString(KEY_SERVER, server).putString(KEY_DEVICE, id)
-                    .apply { if (providers != null) putString(KEY_PROVIDERS, providers) }.apply()
+                    .apply {
+                        if (providers != null) putString(KEY_PROVIDERS, providers)
+                        if (hasEdgePref) putBoolean(KEY_SPOTIFY_EDGE_STREAM, edgePref)
+                    }.apply()
                 startDevice(server, id)
                 // The app is on screen right now, the only moment Android 12+
                 // lets this service become a foreground one. Keep it so for as
@@ -166,6 +184,7 @@ class PlaybackService : MediaSessionService() {
         val current = device
         if (current != null && current.server == server.trimEnd('/') && current.deviceId == id) {
             current.providerOrder = savedProviders()
+            current.preferEdgeSpotify = savedEdgeSpotifyPref()
             return
         }
         current?.stop()
@@ -182,6 +201,7 @@ class PlaybackService : MediaSessionService() {
             ::onQueueNavChanged,
         ).also {
             it.providerOrder = savedProviders()
+            it.preferEdgeSpotify = savedEdgeSpotifyPref()
             it.start()
         }
     }
@@ -336,6 +356,8 @@ class PlaybackService : MediaSessionService() {
         (0 until a.length()).map { a.getString(it) }
     }.getOrDefault(emptyList())
 
+    private fun savedEdgeSpotifyPref(): Boolean = prefs().getBoolean(KEY_SPOTIFY_EDGE_STREAM, true)
+
     private fun prefs() = getSharedPreferences("musiclib", Context.MODE_PRIVATE)
 
     override fun onGetSession(info: MediaSession.ControllerInfo) = session
@@ -362,9 +384,11 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_SERVER = "server"
         const val EXTRA_DEVICE = "device"
         const val EXTRA_PROVIDERS = "providers"
+        const val EXTRA_SPOTIFY_EDGE_STREAM = "spotify_edge_stream"
         private const val KEY_SERVER = "server"
         private const val KEY_DEVICE = "device"
         private const val KEY_PROVIDERS = "providers"
+        private const val KEY_SPOTIFY_EDGE_STREAM = "spotify_edge_stream"
     }
 }
 
@@ -484,5 +508,71 @@ private class SessionPlayer(
 
     override fun seekToNextMediaItem() {
         if (canNext) onNext()
+    }
+}
+
+/**
+ * Routes `/api/spotify/stream` directly to [directFactory] (skipping the
+ * prefetch cache, since live Ogg/Opus streams are not cacheable) and reports
+ * the `X-Spotify-*` response headers back to [PlaybackDevice].
+ */
+@OptIn(UnstableApi::class)
+private class EdgeSpotifyRoutingFactory(
+    private val directFactory: DataSource.Factory,
+    private val cachedFactory: DataSource.Factory,
+    private val onHeaders: (trackId: String?, startMs: Long?, durationMs: Long?) -> Unit,
+) : DataSource.Factory {
+    override fun createDataSource(): DataSource = RoutingDataSource(
+        direct = directFactory.createDataSource(),
+        cached = cachedFactory.createDataSource(),
+        onHeaders = onHeaders,
+    )
+
+    private class RoutingDataSource(
+        private val direct: DataSource,
+        private val cached: DataSource,
+        private val onHeaders: (trackId: String?, startMs: Long?, durationMs: Long?) -> Unit,
+    ) : DataSource {
+        private var active: DataSource? = null
+        private val listeners = mutableListOf<TransferListener>()
+
+        override fun addTransferListener(transferListener: TransferListener) {
+            listeners += transferListener
+            direct.addTransferListener(transferListener)
+            cached.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long {
+            val isEdgeSpotify = dataSpec.uri.path?.endsWith("/api/spotify/stream") == true
+            val ds = if (isEdgeSpotify) direct else cached
+            active = ds
+            val len = ds.open(dataSpec)
+            if (isEdgeSpotify) {
+                val headers = ds.responseHeaders
+                fun header(name: String): String? =
+                    headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
+                val trackId = header("X-Spotify-Track-Id")
+                val startMs = header("X-Spotify-Start-Ms")?.toLongOrNull()
+                val durationMs = header("X-Spotify-Duration-Ms")?.toLongOrNull()
+                onHeaders(trackId, startMs, durationMs)
+            }
+            return len
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+            active?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+
+        override fun getUri(): Uri? = active?.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> =
+            active?.responseHeaders ?: emptyMap()
+
+        override fun close() {
+            try {
+                active?.close()
+            } finally {
+                active = null
+            }
+        }
     }
 }

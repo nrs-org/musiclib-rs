@@ -104,6 +104,27 @@ export function setMirrorVideo(on) {
   document.dispatchEvent(new Event("mirrorvideochange"));
 }
 
+// Edge Spotify stream: in the native Android app, play Spotify tracks as an
+// Ogg/Opus HTTP stream from the edge server's Soloist daemon instead of
+// controlling the Spotify app via App Remote. On by default when the server
+// advertises `spotify_stream`; turn off to fall back to App Remote.
+export const SPOTIFY_EDGE_STREAM_KEY = "spotify_edge_stream";
+
+export function getSpotifyEdgeStream() {
+  try {
+    return localStorage.getItem(SPOTIFY_EDGE_STREAM_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function setSpotifyEdgeStream(on) {
+  try {
+    localStorage.setItem(SPOTIFY_EDGE_STREAM_KEY, on ? "on" : "off");
+  } catch {}
+  window.dispatchEvent(new Event("nativeconfigchange"));
+}
+
 export function sortByProviderPreference(sources) {
   const order = getProviderPreference();
   const rank = (provider) => {
