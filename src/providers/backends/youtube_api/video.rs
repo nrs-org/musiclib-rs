@@ -151,23 +151,9 @@ pub async fn get_video(client: &YoutubeClient, url: &str) -> Result<EntityResult
                     positions: Default::default(),
                     songs: vec![],
                 },
-                children: vec![Arc::new(CachedChildSource::from_children(vec![ChildRef {
-                    entry_type: EntryType::Artist,
-                    sources: [(
-                        SOURCE.into(),
-                        HashSet::from([channel_url(ChannelKind::ChannelId, &v.snippet.channel_id)]),
-                    )]
-                    .into(),
-                    name: Some(v.snippet.channel_title.clone()),
-                    external_type: EXTERNAL_TYPE_CHANNEL_ID.into(),
-                    contributions: vec![Contribution {
-                        role: StandardRoleNames::UPLOADER.into(),
-                        main_artist: true,
-                        source: SOURCE.into(),
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                }]))],
+                children: vec![Arc::new(CachedChildSource::from_children(vec![
+                    uploader_ref(&v.snippet.channel_id, &v.snippet.channel_title),
+                ]))],
                 aliases: vec![Alias {
                     name: v.snippet.title.clone(),
                     source: SOURCE.into(),
@@ -179,6 +165,27 @@ pub async fn get_video(client: &YoutubeClient, url: &str) -> Result<EntityResult
     })
     .await?;
     Ok(result)
+}
+
+/// The channel that uploaded a video, as the video's artist.
+pub(crate) fn uploader_ref(channel_id: &str, title: &str) -> ChildRef {
+    ChildRef {
+        entry_type: EntryType::Artist,
+        sources: [(
+            SOURCE.into(),
+            HashSet::from([channel_url(ChannelKind::ChannelId, channel_id)]),
+        )]
+        .into(),
+        name: Some(title.to_owned()),
+        external_type: EXTERNAL_TYPE_CHANNEL_ID.into(),
+        contributions: vec![Contribution {
+            role: StandardRoleNames::UPLOADER.into(),
+            main_artist: true,
+            source: SOURCE.into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]

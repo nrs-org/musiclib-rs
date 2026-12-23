@@ -82,6 +82,17 @@ impl MusicDb {
         .collect())
     }
 
+    /// Those of `pairs` that were ever fetched themselves.
+    pub async fn fetched_among(&self, pairs: &[Pair]) -> Result<HashSet<Pair>, Error> {
+        Ok(self
+            .source_models(pairs)
+            .await?
+            .into_iter()
+            .filter(|(_, m)| m.fetched_at.is_some())
+            .map(|(pair, _)| pair)
+            .collect())
+    }
+
     async fn source_models(
         &self,
         pairs: &[Pair],

@@ -5,14 +5,14 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::providers::{
     backends::spotify::{
         SOURCE,
-        canonicalize::{album_url, artist_url, match_track_url, track_url},
+        album::listed_artist_refs,
+        canonicalize::{album_url, match_track_url, track_url},
         client::SpotifyClient,
-        types::{EXTERNAL_TYPE_ALBUM, EXTERNAL_TYPE_ARTIST, ExternalUrls, SimpleArtist},
+        types::{EXTERNAL_TYPE_ALBUM, ExternalUrls, SimpleArtist},
     },
-    std_values::StandardRoleNames,
     types::{
-        Alias, CachedChildSource, ChildRef, Contribution, EntityResult, EntrySpecificData,
-        EntryType, Error, TrackPosition,
+        Alias, CachedChildSource, ChildRef, EntityResult, EntrySpecificData, EntryType, Error,
+        TrackPosition,
     },
 };
 
@@ -98,24 +98,7 @@ pub async fn get_track(client: &SpotifyClient, url: &str) -> Result<EntityResult
                 .insert(upc.clone());
         }
 
-        let artist_refs: Vec<ChildRef> = t
-            .artists
-            .iter()
-            .enumerate()
-            .map(|(i, a)| ChildRef {
-                entry_type: EntryType::Artist,
-                external_type: EXTERNAL_TYPE_ARTIST.into(),
-                sources: [(SOURCE.into(), HashSet::from([artist_url(&a.id)]))].into(),
-                name: Some(a.name.clone()),
-                contributions: vec![Contribution {
-                    role: StandardRoleNames::LISTED_ARTIST.into(),
-                    main_artist: true,
-                    source: SOURCE.into(),
-                    extra: serde_json::json!({ "index": i }),
-                }],
-                ..Default::default()
-            })
-            .collect();
+        let artist_refs = listed_artist_refs(&t.artists);
 
         let album_refs: Vec<ChildRef> = t
             .album

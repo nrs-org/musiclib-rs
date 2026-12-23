@@ -89,6 +89,16 @@ impl MusicBrainzClient {
         })
     }
 
+    /// The `inc` of a release lookup: with the recordings' ISRCs where the
+    /// server answers them (musicbrainz.org does; the local mirror doesn't).
+    pub(crate) fn release_parts(&self) -> &'static str {
+        if &*self.base_url == DEFAULT_BASE_URL {
+            super::release::PARTS
+        } else {
+            super::release::PARTS_WITHOUT_ISRCS
+        }
+    }
+
     pub fn build_url(endpoint: &str, params: &[(&str, &str)]) -> String {
         Self::build_url_with_base(DEFAULT_BASE_URL, endpoint, params)
     }

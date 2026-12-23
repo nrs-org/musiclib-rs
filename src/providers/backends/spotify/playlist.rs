@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::providers::{
     backends::spotify::{
         SOURCE,
+        album::listed_artist_refs,
         canonicalize::{match_playlist_url, playlist_url, track_url},
         client::SpotifyClient,
+        track::ExternalIds,
         types::{
             EXTERNAL_TYPE_ARTIST, EXTERNAL_TYPE_TRACK, Image, Paging, SimpleArtist, pick_image,
         },
@@ -55,6 +57,8 @@ pub struct PlaylistTrack {
     pub track_number: i32,
     pub disc_number: i32,
     pub artists: Vec<SimpleArtist>,
+    #[serde(default)]
+    pub external_ids: ExternalIds,
 }
 
 // --- Constants ---
@@ -123,7 +127,7 @@ fn playlist_items_to_child_refs(items: &[PlaylistItem]) -> Vec<ChildRef> {
                     extra: serde_json::json!({ "index": i, "artist_id": a.id, "artist_name": a.name }),
                 })
                 .collect();
-            ChildRef {
+            let mut child = ChildRef {
                 image: None,
                 entry_type: EntryType::Track,
                 external_type: EXTERNAL_TYPE_TRACK.into(),
@@ -141,8 +145,14 @@ fn playlist_items_to_child_refs(items: &[PlaylistItem]) -> Vec<ChildRef> {
                     synthetic: false,
                 }),
                 contributions,
+                credits: listed_artist_refs(&track.artists),
                 original_relation_kind: None,
+                identity_unknown: false,
+            };
+            if let Some(isrc) = &track.external_ids.isrc {
+                child.add_isrc(isrc);
             }
+            child
         })
         .collect()
 }
@@ -342,6 +352,11 @@ mod tests {
             &std::collections::HashSet::from([
                 "https://open.spotify.com/track/22vyFWBbPhh9PcfrF15qPW".to_string()
             ])
+        );
+        // A playlist's tracks are full ones: their code comes with the item.
+        assert_eq!(
+            track.sources.get("isrc").unwrap(),
+            &std::collections::HashSet::from(["JPX302134070".to_string()])
         );
 
         Ok(())

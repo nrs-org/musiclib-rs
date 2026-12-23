@@ -44,6 +44,7 @@ struct RunEdges {
     aliases: HashMap<Pair, HashSet<AliasKey>>,
     gone: HashSet<Pair>,
     links: HashMap<(Pair, &'static str), HashSet<LinkKey>>,
+    unstated: HashSet<(Pair, Pair)>,
 }
 
 /// How an `IsRel` was stated (`pair_link.via`).
@@ -93,6 +94,11 @@ pub struct ChildEdge {
     /// Copied from `ChildRef::original_relation_kind`; when set, `child` is
     /// the *original* and `parent` is the `kind`-transformation of it.
     pub original_relation_kind: Option<String>,
+    /// From `ChildRef::credits`: stated by a listing of `parent`, not by its
+    /// own fetch. Written only while `parent` is a stub.
+    pub listed: bool,
+    /// From `ChildRef::identity_unknown`.
+    pub identity_unknown: bool,
 }
 
 /// Live observer for a single `import()` traversal — optional, purely
@@ -427,6 +433,16 @@ impl State {
             .insert(link_key(&rel.a, &rel.b));
     }
 
+    /// Record that `parent`'s listing could not state the ISRC links of
+    /// `child` (canonical pairs): the stored ones stay.
+    pub(super) fn note_unstated(&self, parent: Pair, child: Pair) {
+        self.run_edges
+            .lock()
+            .unwrap()
+            .unstated
+            .insert((parent, child));
+    }
+
     /// Record that the provider reported `pair` (canonical) deleted.
     pub(super) fn note_gone(&self, pair: Pair) {
         self.run_edges.lock().unwrap().gone.insert(pair);
@@ -458,6 +474,7 @@ impl State {
             aliases,
             gone,
             links,
+            unstated,
         } = std::mem::take(&mut *self.run_edges.lock().unwrap());
         let parents = fetched
             .into_iter()
@@ -471,6 +488,7 @@ impl State {
             aliases,
             gone,
             links,
+            unstated,
         }
     }
 
@@ -491,6 +509,7 @@ impl State {
             aliases: run_edges.aliases.clone(),
             gone: run_edges.gone.clone(),
             links: run_edges.links.clone(),
+            unstated: run_edges.unstated.clone(),
         }
     }
 

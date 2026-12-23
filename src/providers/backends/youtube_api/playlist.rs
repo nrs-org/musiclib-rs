@@ -12,6 +12,7 @@ use crate::providers::{
             canonicalize::{match_playlist_url, playlist_url, video_url},
             client::YoutubeClient,
             types::EXTERNAL_TYPE_VIDEO,
+            video::uploader_ref,
         },
     },
     listing::{ListingKey, ListingOrder, listing_source},
@@ -186,7 +187,15 @@ impl PageFetcher for PlaylistItemsPageFetcher {
             .into_iter()
             .filter_map(|item| {
                 let video_id = item.snippet.resource_id.video_id?;
+                // Absent for a deleted or private video.
+                let extra = |key| item.snippet.extra.get(key).and_then(|v| v.as_str());
+                let credits = extra("videoOwnerChannelId")
+                    .zip(extra("videoOwnerChannelTitle"))
+                    .map(|(id, title)| uploader_ref(id, title))
+                    .into_iter()
+                    .collect();
                 Some(ChildRef {
+                    credits,
                     entry_type: EntryType::Track,
                     sources: [(SOURCE.into(), HashSet::from([video_url(&video_id)]))].into(),
                     name: item.snippet.title.clone(),

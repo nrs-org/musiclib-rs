@@ -271,7 +271,9 @@ fn build_child_ref(child: &LocalChild, base: &Path, resolver: &Resolver<'_>) -> 
         appears_on: false,
         position,
         contributions,
+        credits: vec![],
         original_relation_kind: child.relation.clone().map(Into::into),
+        identity_unknown: false,
     }
 }
 

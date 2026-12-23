@@ -5,13 +5,13 @@ use crate::musicdb::{
     FetchedPair, ImageOrigin, LINKS_COMPLETE, LinkKey, LinkRow, MusicDb, NewChildEdge,
     PROVIDER_ORIGIN, StubPair, link_key,
 };
-use crate::providers::FetchProvider;
 use crate::providers::std_values::{StandardProviderKeys, normalize_isrc};
-use crate::providers::types::{Contribution, EntryType};
+use crate::providers::types::{Contribution, EntrySpecificData, EntryType};
+use crate::providers::{FetchProvider, ISRC_DURATION_TOLERANCE_MS};
 use tracing::{debug, info, warn};
 
 use super::dedup::{AnchorId, DedupConfig};
-use super::state::{ChildEdge, IsRel, Pair, PairMetadata, State, StubInfo};
+use super::state::{ChildEdge, IsRel, LinkVia, Pair, PairMetadata, State, StubInfo};
 
 /// Reduce all collected events to DB writes.
 ///
@@ -133,26 +133,21 @@ pub async fn flush(
         })
         .collect();
 
-    // Remember, for the whole run, which non-artist parents were fetched and
-    // every edge seen, by canonical pair: at commit these replace older edges
-    // under re-fetched parents. Recorded before deferral so it doesn't matter
-    // which flush ends up writing them. (A parent's metadata and its edges can
-    // land in different flushes, so the two are tracked separately.) Every
-    // fetched pair's aliases replace its older ones the same way; an artist
-    // fetch lists all of them, just not all of its children. So do the
-    // identity links each pair stated.
-    for (pair, meta) in &metadata {
-        if meta.entry_type != EntryType::Artist {
-            state.note_fetched_parent(pair.clone());
-        }
-        state.note_aliases(pair, &meta.aliases);
-    }
-    for edge in &has_rel {
-        state.note_edge(edge);
-    }
-    for rel in &is_rel {
-        state.note_link(rel);
-    }
+    // A listing's credits stand in for a track's own until it is fetched.
+    let listed_parents: Vec<Pair> = has_rel
+        .iter()
+        .filter(|e| e.listed && !metadata.contains_key(&e.parent))
+        .map(|e| e.parent.clone())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let fetched_before = db.fetched_among(&listed_parents).await?;
+    let has_rel: Vec<ChildEdge> = has_rel
+        .into_iter()
+        .filter(|e| {
+            !e.listed || !(metadata.contains_key(&e.parent) || fetched_before.contains(&e.parent))
+        })
+        .collect();
 
     // Two raw forms of one child can collapse to the same canonical pair;
     // keep whichever listing gave a name/duration.
@@ -169,6 +164,32 @@ pub async fn flush(
         entry.image = entry.image.take().or(info.image);
     }
     let stubs = canon_stubs;
+
+    // Remember, for the whole run, which non-artist parents were fetched and
+    // every edge seen, by canonical pair: at commit these replace older edges
+    // under re-fetched parents. Recorded before deferral so it doesn't matter
+    // which flush ends up writing them. (A parent's metadata and its edges can
+    // land in different flushes, so the two are tracked separately.) Every
+    // fetched pair's aliases replace its older ones the same way; an artist
+    // fetch lists all of them, just not all of its children. So do the
+    // identity links each pair stated.
+    for (pair, meta) in &metadata {
+        if meta.entry_type != EntryType::Artist {
+            state.note_fetched_parent(pair.clone());
+        }
+        state.note_aliases(pair, &meta.aliases);
+    }
+    // A listed credit isn't noted, so a fetch of its track replaces it.
+    for edge in has_rel.iter().filter(|e| !e.listed) {
+        state.note_edge(edge);
+        if edge.identity_unknown {
+            state.note_unstated(edge.parent.clone(), edge.child.clone());
+        }
+    }
+    let is_rel = drop_mismatched_listed_isrcs(db, &metadata, &stubs, is_rel).await?;
+    for rel in &is_rel {
+        state.note_link(rel);
+    }
 
     info!(
         "flushing: {} pair(s), {} is_rel, {} has_rel",
@@ -967,6 +988,158 @@ fn reconcile_type(members: &[Pair], metadata: &HashMap<Pair, PairMetadata>) -> O
     }
 }
 
+/// Drops the listing links that would join a listed track to an ISRC whose
+/// other holders are all of another length, or where only one side is named a
+/// remaster: labels reuse a code for both. Lengths and names come from this
+/// run's links and from the entry already holding the code. A track or code
+/// with neither known keeps its link.
+async fn drop_mismatched_listed_isrcs(
+    db: &MusicDb,
+    metadata: &HashMap<Pair, PairMetadata>,
+    stubs: &HashMap<Pair, StubInfo>,
+    is_rel: Vec<IsRel>,
+) -> anyhow::Result<Vec<IsRel>> {
+    let lengths = |pair: &Pair| -> Vec<i64> {
+        match metadata.get(pair).map(|m| &m.specific_data) {
+            Some(EntrySpecificData::Track { duration_ms, .. }) if !duration_ms.is_empty() => {
+                duration_ms.clone()
+            }
+            _ => stubs
+                .get(pair)
+                .and_then(|s| s.duration_ms)
+                .into_iter()
+                .collect(),
+        }
+    };
+    let names = |pair: &Pair| -> Vec<String> {
+        let fetched = metadata.get(pair).into_iter().flat_map(|m| &m.aliases);
+        let listed = stubs.get(pair).and_then(|s| s.name.clone());
+        fetched.map(|a| a.name.clone()).chain(listed).collect()
+    };
+    // (code, listed track) of a listing link.
+    let listed = |r: &IsRel| -> Option<(Pair, Pair)> {
+        if r.via != LinkVia::Listing {
+            return None;
+        }
+        match (
+            r.a.0 == StandardProviderKeys::ISRC,
+            r.b.0 == StandardProviderKeys::ISRC,
+        ) {
+            (true, false) => Some((r.a.clone(), r.b.clone())),
+            (false, true) => Some((r.b.clone(), r.a.clone())),
+            _ => None,
+        }
+    };
+    let candidates: Vec<(Pair, Pair)> = is_rel.iter().filter_map(listed).collect();
+    if candidates.is_empty() {
+        return Ok(is_rel);
+    }
+
+    // Everything else this run ties to each code.
+    let mut holders: HashMap<Pair, Vec<(Pair, Vec<i64>)>> = HashMap::new();
+    for r in &is_rel {
+        for (code, other) in [(&r.a, &r.b), (&r.b, &r.a)] {
+            if code.0 == StandardProviderKeys::ISRC && other.0 != StandardProviderKeys::ISRC {
+                holders
+                    .entry(code.clone())
+                    .or_default()
+                    .push((other.clone(), lengths(other)));
+            }
+        }
+    }
+    // And what the entry already holding it has.
+    let codes: Vec<Pair> = candidates
+        .iter()
+        .map(|(c, _)| c.clone())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let entry_of = db.entry_ids_by_pairs(&codes).await?;
+    let entry_ids: Vec<i64> = entry_of
+        .values()
+        .copied()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mut stored: HashMap<i64, Vec<(Pair, Vec<i64>)>> = HashMap::new();
+    for row in db.source_rows_by_entry_ids(&entry_ids).await? {
+        stored
+            .entry(row.entry_id)
+            .or_default()
+            .push(((row.source, row.identifier), row.duration_ms));
+    }
+
+    let stored_pairs: Vec<Pair> = stored.values().flatten().map(|(p, _)| p.clone()).collect();
+    let mut stored_names: HashMap<Pair, Vec<String>> = HashMap::new();
+    for row in db.alias_rows_for_pairs(&stored_pairs).await? {
+        stored_names
+            .entry((row.source, row.identifier))
+            .or_default()
+            .push(row.name);
+    }
+
+    let mut rejected: HashSet<(Pair, Pair)> = HashSet::new();
+    for (code, track) in candidates {
+        let own = lengths(&track);
+        let from_db = entry_of
+            .get(&code)
+            .and_then(|id| stored.get(id))
+            .into_iter()
+            .flatten();
+        let others: Vec<&(Pair, Vec<i64>)> = holders
+            .get(&code)
+            .into_iter()
+            .flatten()
+            .chain(from_db)
+            .filter(|(pair, _)| *pair != track)
+            .collect();
+        let known: Vec<i64> = others.iter().flat_map(|(_, ms)| ms).copied().collect();
+        let own_names = names(&track);
+        let other_names: Vec<String> = others
+            .iter()
+            .flat_map(|(pair, _)| {
+                let stored = stored_names.get(pair).into_iter().flatten().cloned();
+                names(pair).into_iter().chain(stored)
+            })
+            .collect();
+        if !own_names.is_empty()
+            && !other_names.is_empty()
+            && names_remaster(&own_names) != names_remaster(&other_names)
+        {
+            debug!(
+                "isrc {} not linked to {}:{}: only one is a remaster",
+                code.1, track.0, track.1
+            );
+            rejected.insert((code, track));
+            continue;
+        }
+        if !own.is_empty()
+            && !known.is_empty()
+            && !own.iter().any(|a| {
+                known
+                    .iter()
+                    .any(|b| (a - b).abs() <= ISRC_DURATION_TOLERANCE_MS)
+            })
+        {
+            debug!(
+                "isrc {} not linked to {}:{}: lengths {:?} vs {:?}",
+                code.1, track.0, track.1, own, known
+            );
+            rejected.insert((code, track));
+        }
+    }
+    Ok(is_rel
+        .into_iter()
+        .filter(|r| !listed(r).is_some_and(|l| rejected.contains(&l)))
+        .collect())
+}
+
+fn names_remaster(names: &[String]) -> bool {
+    names
+        .iter()
+        .any(|n| n.to_lowercase().contains("remaster") || n.contains("リマスター"))
+}
+
 /// Canonicalize a pair via the first provider that recognises it; identity if
 /// none do (the pair is then stored verbatim as a stub).
 pub(crate) async fn canonicalize_pair(providers: &[Arc<dyn FetchProvider>], pair: &Pair) -> Pair {
@@ -1315,6 +1488,8 @@ mod tests {
                 track_no: None,
                 contributions: vec![],
                 original_relation_kind: Some("cover".to_string()),
+                listed: false,
+                identity_unknown: false,
             });
         }
 
@@ -1402,6 +1577,8 @@ mod tests {
                     track_no: None,
                     contributions: vec![],
                     original_relation_kind: Some("cover".to_string()),
+                    listed: false,
+                    identity_unknown: false,
                 });
             }
         }
@@ -1570,6 +1747,8 @@ mod tests {
             track_no: Some(1),
             contributions: vec![],
             original_relation_kind: None,
+            listed: false,
+            identity_unknown: false,
         });
         state.insert_stub(
             child.clone(),
@@ -1796,6 +1975,8 @@ mod tests {
             track_no: Some(1),
             contributions: vec![],
             original_relation_kind: None,
+            listed: false,
+            identity_unknown: false,
         });
         flush(
             Arc::clone(&state),
@@ -1846,6 +2027,8 @@ mod tests {
                 .into_iter()
                 .collect(),
             original_relation_kind: None,
+            listed: false,
+            identity_unknown: false,
         }
     }
 
@@ -1878,6 +2061,11 @@ mod tests {
         for (a, b, by, via) in links {
             state.push_is_rel(a.clone(), b.clone(), by.clone(), via);
         }
+        run_state(db, state, commit).await
+    }
+
+    /// One import run over what `state` holds.
+    async fn run_state(db: &MusicDb, state: Arc<State>, commit: bool) -> anyhow::Result<()> {
         let run_id = db.start_import_run().await?;
         flush(
             Arc::clone(&state),
@@ -1919,6 +2107,52 @@ mod tests {
             .collect();
         out.sort();
         Ok(out)
+    }
+
+    /// A listing's credits fill in a track nobody fetched; the track's own
+    /// fetch replaces them, and later listings no longer add any.
+    #[tokio::test]
+    async fn listed_credits_stand_in_until_the_track_is_fetched() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let (album, track) = (p("album"), p("track"));
+        let (listed, own) = (p("listed"), p("own"));
+        let credit = || ChildEdge {
+            listed: true,
+            ..edge(&track, &listed, Some("performer"))
+        };
+        let album_run = || {
+            (
+                vec![(album.clone(), release_metadata())],
+                vec![edge(&album, &track, None), credit()],
+            )
+        };
+
+        let (fetched, edges) = album_run();
+        run(&db, fetched, edges, true).await?;
+        assert_eq!(credited_on(&db, &track).await?, vec!["listed"]);
+
+        // Listed and fetched in one run: the fetch wins.
+        run(
+            &db,
+            vec![
+                (album.clone(), release_metadata()),
+                (track.clone(), track_metadata()),
+            ],
+            vec![
+                edge(&album, &track, None),
+                credit(),
+                edge(&track, &own, Some("performer")),
+            ],
+            true,
+        )
+        .await?;
+        assert_eq!(credited_on(&db, &track).await?, vec!["own"]);
+
+        let (fetched, edges) = album_run();
+        run(&db, fetched, edges, true).await?;
+        assert_eq!(credited_on(&db, &track).await?, vec!["own"]);
+        assert_eq!(children_of(&db, &track).await?, vec!["own"]);
+        Ok(())
     }
 
     /// Re-fetching an album and a track replaces their edges at commit: a
@@ -2167,6 +2401,160 @@ mod tests {
     async fn stored_links(db: &MusicDb, pairs: &[&Pair]) -> anyhow::Result<usize> {
         let pairs: Vec<Pair> = pairs.iter().map(|&p| p.clone()).collect();
         Ok(db.links_among(&pairs).await?.len())
+    }
+
+    fn code(isrc: &str) -> Pair {
+        ("isrc".to_string(), isrc.to_string())
+    }
+
+    fn track_of_length(ms: i64) -> PairMetadata {
+        let mut meta = track_metadata();
+        meta.specific_data = crate::providers::types::EntrySpecificData::Track {
+            duration_ms: vec![ms],
+            positions: HashMap::new(),
+            songs: vec![],
+        };
+        meta
+    }
+
+    /// An album run listing `track` (`ms` long) under the code `isrc`; the
+    /// listing's flags say whether its code request failed.
+    fn album_run(track: &Pair, ms: i64, isrc: Option<&str>, unknown: bool) -> Arc<State> {
+        let album = p("album");
+        let state = Arc::new(State::new());
+        state.insert_metadata(album.clone(), release_metadata());
+        state.push_has_rel(ChildEdge {
+            parent: album.clone(),
+            child: track.clone(),
+            disc_no: None,
+            track_no: Some(1),
+            contributions: vec![],
+            original_relation_kind: None,
+            listed: false,
+            identity_unknown: unknown,
+        });
+        state.insert_stub(
+            track.clone(),
+            StubInfo {
+                image: None,
+                entry_type: EntryType::Track,
+                name: Some("Song".to_string()),
+                duration_ms: Some(ms),
+            },
+        );
+        if let Some(isrc) = isrc {
+            state.push_is_rel(track.clone(), code(isrc), album, LinkVia::Listing);
+        }
+        state
+    }
+
+    /// A Spotify track listed with a code and an MB recording stating the
+    /// same code become one entry, in one run or across two.
+    #[tokio::test]
+    async fn listed_isrc_joins_track_and_recording() -> anyhow::Result<()> {
+        let (track, rec) = (p("spotify_track"), p("recording"));
+        let rec_state = || {
+            let state = Arc::new(State::new());
+            state.insert_metadata(rec.clone(), track_of_length(200_400));
+            state.push_is_rel(rec.clone(), code("JPX1"), rec.clone(), LinkVia::Fetch);
+            state
+        };
+
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let state = album_run(&track, 200_000, Some("JPX1"), false);
+        state.insert_metadata(rec.clone(), track_of_length(200_400));
+        state.push_is_rel(rec.clone(), code("JPX1"), rec.clone(), LinkVia::Fetch);
+        run_state(&db, state, true).await?;
+        assert_eq!(entry_of(&db, &track).await?, entry_of(&db, &rec).await?);
+
+        let db = MusicDb::new("sqlite::memory:").await?;
+        run_state(&db, rec_state(), true).await?;
+        run_state(&db, album_run(&track, 200_000, Some("JPX1"), false), true).await?;
+        assert_eq!(entry_of(&db, &track).await?, entry_of(&db, &rec).await?);
+        Ok(())
+    }
+
+    /// A code reused for an edit doesn't join a listed track to a recording
+    /// whose length is more than the tolerance away, whichever is stored
+    /// first; a track with no known length keeps the join.
+    #[tokio::test]
+    async fn listed_isrc_does_not_join_another_length() -> anyhow::Result<()> {
+        let (track, rec) = (p("spotify_track"), p("recording"));
+        let rec_state = || {
+            let state = Arc::new(State::new());
+            state.insert_metadata(rec.clone(), track_of_length(260_000));
+            state.push_is_rel(rec.clone(), code("JPX1"), rec.clone(), LinkVia::Fetch);
+            state
+        };
+
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let state = album_run(&track, 200_000, Some("JPX1"), false);
+        state.insert_metadata(rec.clone(), track_of_length(260_000));
+        state.push_is_rel(rec.clone(), code("JPX1"), rec.clone(), LinkVia::Fetch);
+        run_state(&db, state, true).await?;
+        assert_ne!(entry_of(&db, &track).await?, entry_of(&db, &rec).await?);
+        assert_eq!(stored_links(&db, &[&track, &code("JPX1")]).await?, 0);
+
+        let db = MusicDb::new("sqlite::memory:").await?;
+        run_state(&db, rec_state(), true).await?;
+        run_state(&db, album_run(&track, 200_000, Some("JPX1"), false), true).await?;
+        assert_ne!(entry_of(&db, &track).await?, entry_of(&db, &rec).await?);
+        assert_eq!(stored_links(&db, &[&track, &code("JPX1")]).await?, 0);
+
+        // Within the tolerance it joins.
+        let db = MusicDb::new("sqlite::memory:").await?;
+        run_state(&db, rec_state(), true).await?;
+        run_state(&db, album_run(&track, 255_000, Some("JPX1"), false), true).await?;
+        assert_eq!(entry_of(&db, &track).await?, entry_of(&db, &rec).await?);
+        Ok(())
+    }
+
+    /// A remaster listed under the original's code stays its own entry, also
+    /// when both have one length; two remasters still join.
+    #[tokio::test]
+    async fn listed_isrc_keeps_a_remaster_apart() -> anyhow::Result<()> {
+        let (track, rec) = (p("spotify_track"), p("recording"));
+        for (stored, same) in [("Song", false), ("Song (Remastered)", true)] {
+            let db = MusicDb::new("sqlite::memory:").await?;
+            let state = Arc::new(State::new());
+            let mut meta = track_of_length(200_000);
+            meta.aliases = vec![crate::providers::types::Alias {
+                name: stored.to_string(),
+                source: rec.0.clone(),
+                primary: true,
+                ..Default::default()
+            }];
+            state.insert_metadata(rec.clone(), meta);
+            state.push_is_rel(rec.clone(), code("JPX1"), rec.clone(), LinkVia::Fetch);
+            run_state(&db, state, true).await?;
+
+            let state = album_run(&track, 200_000, Some("JPX1"), false);
+            state.stubs.lock().unwrap().get_mut(&track).unwrap().name =
+                Some("Song - 2012 Remaster".to_string());
+            run_state(&db, state, true).await?;
+            assert_eq!(
+                entry_of(&db, &track).await? == entry_of(&db, &rec).await?,
+                same
+            );
+        }
+        Ok(())
+    }
+
+    /// A re-import whose code request failed keeps the codes stored before;
+    /// one that succeeded and states none retracts them.
+    #[tokio::test]
+    async fn failed_isrc_request_keeps_stored_codes() -> anyhow::Result<()> {
+        let track = p("spotify_track");
+        let db = MusicDb::new("sqlite::memory:").await?;
+        run_state(&db, album_run(&track, 200_000, Some("JPX1"), false), true).await?;
+        assert_eq!(stored_links(&db, &[&track, &code("JPX1")]).await?, 1);
+
+        run_state(&db, album_run(&track, 200_000, None, true), true).await?;
+        assert_eq!(stored_links(&db, &[&track, &code("JPX1")]).await?, 1);
+
+        run_state(&db, album_run(&track, 200_000, None, false), true).await?;
+        assert_eq!(stored_links(&db, &[&track, &code("JPX1")]).await?, 0);
+        Ok(())
     }
 
     /// Recording R wrongly links Spotify track S, merging them. Once R's

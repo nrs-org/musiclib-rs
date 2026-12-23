@@ -256,7 +256,11 @@ pub fn import(
             loop {
                 match child_next(&mut cursor).await {
                     Ok(Some((child_ref, child_fetch_opts))) => {
-                        let child_pairs = flatten_pairs(&child_ref.sources);
+                        let mut child_pairs = flatten_pairs(&child_ref.sources);
+                        // An ISRC only links the child; it is never the one
+                        // fetched or listed as the edge's child.
+                        child_pairs
+                            .sort_by_key(|(key, _)| key.as_str() == StandardProviderKeys::ISRC);
                         let Some(primary) = child_pairs.first().cloned() else {
                             warn!("child {:?} has no sources; skipping", child_ref.name);
                             continue;
@@ -279,6 +283,31 @@ pub fn import(
                                 image: child_ref.image.clone(),
                             },
                         );
+                        for credit in &child_ref.credits {
+                            let Some(artist) = flatten_pairs(&credit.sources).into_iter().next()
+                            else {
+                                continue;
+                            };
+                            state.insert_stub(
+                                artist.clone(),
+                                StubInfo {
+                                    entry_type: credit.entry_type,
+                                    name: credit.name.clone(),
+                                    duration_ms: None,
+                                    image: credit.image.clone(),
+                                },
+                            );
+                            edges.push(ChildEdge {
+                                parent: primary.clone(),
+                                child: artist,
+                                disc_no: None,
+                                track_no: None,
+                                contributions: credit.contributions.clone(),
+                                original_relation_kind: None,
+                                listed: true,
+                                identity_unknown: false,
+                            });
+                        }
                         let pos = child_ref.position.as_ref();
                         edges.push(ChildEdge {
                             parent: canonical.clone(),
@@ -290,6 +319,8 @@ pub fn import(
                                 .original_relation_kind
                                 .clone()
                                 .map(std::borrow::Cow::into_owned),
+                            listed: false,
+                            identity_unknown: child_ref.identity_unknown,
                         });
                         // `None`: listed but not to be fetched; the edge and
                         // stub info above are all it gets.
@@ -665,7 +696,12 @@ mod tests {
                         num_discs: None,
                         num_tracks: None,
                     },
-                    vec![child(EntryType::Track, "t1"), child(EntryType::Track, "t2")],
+                    vec![child(EntryType::Track, "t1"), {
+                        // Its listing also states a code for it.
+                        let mut t2 = child(EntryType::Track, "t2");
+                        t2.add_isrc("JPX000000001");
+                        t2
+                    }],
                 ),
             };
             let parent_type = specific_data.entry_type();
@@ -770,6 +806,30 @@ mod tests {
         assert!(edges.contains(&(pair("album"), pair("t2"))));
         let stubs = state.stubs.lock().unwrap();
         assert_eq!(stubs[&pair("t2")].name.as_deref(), Some("t2"));
+    }
+
+    /// A code a listing states for a track links it and nothing more: the
+    /// track stays the edge's child and isn't fetched when the options say
+    /// so, and the code is never fetched or listed as a child of its own.
+    #[tokio::test]
+    async fn listed_isrc_links_without_fetching() {
+        let (pool, main, _) = catalogue_pool();
+        let state = run_roots(&[("artist", main)], pool).await;
+        let code = ("isrc".to_string(), "JPX000000001".to_string());
+        let (fetched, edges) = snapshot(&state);
+        assert_eq!(fetched, vec![pair("album"), pair("artist"), pair("t1")]);
+        assert!(edges.contains(&(pair("album"), pair("t2"))));
+        assert!(edges.iter().all(|(_, child)| *child != code));
+        assert!(!state.stubs.lock().unwrap().contains_key(&code));
+        let links = state.is_rel.lock().unwrap();
+        let link = links
+            .iter()
+            .find(|r| r.a == code || r.b == code)
+            .expect("the code is linked");
+        assert_eq!(link.via, LinkVia::Listing);
+        assert_eq!(link.asserted_by, pair("album"));
+        let ends = [&link.a, &link.b];
+        assert!(ends.contains(&&pair("t2")));
     }
 
     /// The album is reached as a leaf through the artist's track, and as

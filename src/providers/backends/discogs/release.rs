@@ -155,6 +155,95 @@ pub(crate) fn parse_track_position(position: &str) -> Option<TrackPosition> {
     None
 }
 
+/// The place of every non-heading track on its release, in order. A box set
+/// names its media in the positions ("CD1-3", "DVD-1", "Blu-ray 2-4"): each
+/// name is a disc of its own, numbered after the discs `parse_track_position`
+/// finds. Tracks with no number at all go by index, on one more disc if the
+/// others have places.
+fn listed_positions(tracklist: &[TracklistEntry]) -> Vec<TrackPosition> {
+    let tracks: Vec<&TracklistEntry> = tracklist
+        .iter()
+        .filter(|t| t.track_type != "heading")
+        .collect();
+    let plain: Vec<Option<TrackPosition>> = tracks
+        .iter()
+        .map(|t| parse_track_position(&t.position))
+        .collect();
+    let mut discs = plain
+        .iter()
+        .flatten()
+        .map(|p| p.disc_no.unwrap_or(1))
+        .max()
+        .unwrap_or(0);
+    let mut media: Vec<(String, i32)> = Vec::new();
+    let mut out: Vec<Option<TrackPosition>> = tracks
+        .iter()
+        .zip(plain)
+        .map(|(t, plain)| {
+            if plain.is_some() {
+                return plain;
+            }
+            let (medium, track_no) = split_medium(&t.position)?;
+            let disc_no = if medium.is_empty() {
+                None
+            } else if let Some((_, disc)) = media.iter().find(|(m, _)| *m == medium) {
+                Some(*disc)
+            } else {
+                discs += 1;
+                media.push((medium, discs));
+                Some(discs)
+            };
+            Some(TrackPosition {
+                disc_no,
+                track_no,
+                synthetic: false,
+            })
+        })
+        .collect();
+    let rest = out.iter().any(Option::is_some).then_some(discs.max(1) + 1);
+    out.iter_mut()
+        .enumerate()
+        .map(|(i, p)| {
+            p.take().unwrap_or(TrackPosition {
+                disc_no: rest,
+                track_no: (i + 1) as i32,
+                synthetic: true,
+            })
+        })
+        .collect()
+}
+
+/// "CD1-3" -> ("cd1", 3), "DVD 2" -> ("dvd", 2), "03." -> ("", 3).
+fn split_medium(position: &str) -> Option<(String, i32)> {
+    let s = position.trim().trim_end_matches('.');
+    let head = s.trim_end_matches(|c: char| c.is_ascii_digit());
+    let track_no = s[head.len()..].parse().ok()?;
+    let medium = head.trim_end_matches(|c: char| c.is_whitespace() || "-./".contains(c));
+    Some((medium.to_lowercase(), track_no))
+}
+
+/// Discogs' placeholder artist for compilations.
+const VARIOUS_ARTISTS_ID: u64 = 194;
+
+/// Who the tracklist credits a track to: its own artists, or the release's
+/// when it names none, and the staff credited on the track itself. The
+/// release-wide staff credits only come with the track's own fetch.
+fn listed_track_credits(release: &ReleaseResponse, track: &TracklistEntry) -> Vec<ChildRef> {
+    let mut refs = if track.artists.is_empty() {
+        let artists: Vec<ReleaseArtist> = release
+            .artists
+            .iter()
+            .filter(|a| a.id != VARIOUS_ARTISTS_ID)
+            .cloned()
+            .collect();
+        artist_child_refs(&artists)
+    } else {
+        artist_child_refs(&track.artists)
+    };
+    refs.extend(artist_child_refs(&track.extraartists));
+    refs
+}
+
 pub(crate) fn artist_child_refs(artists: &[ReleaseArtist]) -> Vec<ChildRef> {
     artists
         .iter()
@@ -298,21 +387,20 @@ pub async fn get_release(client: &DiscogsClient, url: &str) -> Result<EntityResu
 
         // Derive disc count from track positions.
         let mut max_disc: i32 = 1;
+        let positions = listed_positions(&r.tracklist);
         let track_refs: Vec<ChildRef> = r
             .tracklist
             .iter()
             .filter(|t| t.track_type != "heading")
+            .zip(positions)
             .enumerate()
-            .map(|(i, t)| {
-                let position = parse_track_position(&t.position);
-                if let Some(ref pos) = position
-                    && let Some(d) = pos.disc_no
-                {
+            .map(|(i, (t, position))| {
+                if let Some(d) = position.disc_no {
                     max_disc = max_disc.max(d);
                 }
-                // Fall back to an index-based synthetic position (disc_no=0 is the sentinel)
-                // when the Discogs position string can't be parsed (e.g. "Video", "").
-                let effective_pos = position.clone().unwrap_or(TrackPosition {
+                // The track's URL falls back to its index when the position
+                // string isn't a plain one ("DVD-3", "Video", "").
+                let url_pos = parse_track_position(&t.position).unwrap_or(TrackPosition {
                     disc_no: None,
                     track_no: (i + 1) as i32,
                     synthetic: true,
@@ -321,19 +409,17 @@ pub async fn get_release(client: &DiscogsClient, url: &str) -> Result<EntityResu
                     image: None,
                     entry_type: EntryType::Track,
                     external_type: EXTERNAL_TYPE_TRACK.into(),
-                    sources: [(
-                        SOURCE.into(),
-                        HashSet::from([track_url(id, &effective_pos)]),
-                    )]
-                    .into(),
+                    sources: [(SOURCE.into(), HashSet::from([track_url(id, &url_pos)]))].into(),
                     name: Some(super::display_name(&t.title, false)),
                     duration_ms: t.duration.as_deref().and_then(parse_duration_ms),
                     appears_on: false,
-                    position: Some(effective_pos),
+                    position: Some(position),
                     // This edge lists a track on the release; its credits
                     // come from the track's own artist children when fetched.
                     contributions: vec![],
+                    credits: listed_track_credits(r, t),
                     original_relation_kind: None,
+                    identity_unknown: false,
                 }
             })
             .collect();
@@ -441,6 +527,64 @@ mod tests {
             "新藤晴一"
         );
         assert!(!contributors[0].contributions[0].main_artist);
+    }
+
+    fn tracklist(positions: &[&str]) -> Vec<super::TracklistEntry> {
+        positions
+            .iter()
+            .map(|p| {
+                serde_json::from_value(serde_json::json!({"position": p, "title": "t"})).unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_box_set_numbers_each_medium_as_a_disc() {
+        let places = |positions: &[&str]| -> Vec<(Option<i32>, i32)> {
+            super::listed_positions(&tracklist(positions))
+                .into_iter()
+                .map(|p| (p.disc_no, p.track_no))
+                .collect()
+        };
+        assert_eq!(
+            places(&["CD1-1", "CD1-2", "CD2-1", "DVD-1", "Blu-ray 1-01"]),
+            [
+                (Some(1), 1),
+                (Some(1), 2),
+                (Some(2), 1),
+                (Some(3), 1),
+                (Some(4), 1)
+            ]
+        );
+        // Plain numbers are disc 1, so the DVD is the second.
+        assert_eq!(
+            places(&["1", "2", "DVD-1", "Video"]),
+            [(None, 1), (None, 2), (Some(2), 1), (Some(3), 4)]
+        );
+        assert_eq!(places(&["A1", "B1"]), [(Some(1), 1), (Some(2), 1)]);
+        assert_eq!(places(&["01.", "02."]), [(None, 1), (None, 2)]);
+        assert_eq!(places(&["", ""]), [(None, 1), (None, 2)]);
+    }
+
+    #[test]
+    fn a_compilation_credits_each_track_to_its_own_artist() {
+        let mut release: ReleaseResponse =
+            serde_json::from_str(include_str!("./release_hop_step_sheep.json")).unwrap();
+        let mut track = release.tracklist[0].clone();
+        track.extraartists.clear();
+        let names = |r: &ReleaseResponse, t: &super::TracklistEntry| -> Vec<String> {
+            super::listed_track_credits(r, t)
+                .into_iter()
+                .filter_map(|c| c.name)
+                .collect()
+        };
+        assert_eq!(names(&release, &track), ["角巻わため"]);
+        release.artists[0].id = super::VARIOUS_ARTISTS_ID;
+        assert!(names(&release, &track).is_empty());
+        track.artists = release.artists.clone();
+        track.artists[0].id = 7;
+        track.artists[0].name = "Singer (2)".into();
+        assert_eq!(names(&release, &track), ["Singer"]);
     }
 
     #[test]

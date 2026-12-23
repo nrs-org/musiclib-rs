@@ -226,6 +226,14 @@ pub struct ChildRef {
     /// Note: there is no such contribution relationship from a track to its album/release,
     /// so this field is typically empty for track children.
     pub contributions: Vec<Contribution>,
+    /// The artists the parent's listing credits this child to (a compilation's
+    /// tracks), as the child's own fetch would list them. Stored only for a
+    /// child that isn't fetched itself.
+    pub credits: Vec<ChildRef>,
+    /// Set when the provider could not look up this child's identity codes
+    /// (a failed ISRC request): `sources` then lacks codes it may have, so
+    /// the codes a past listing stated stay stored instead of being retracted.
+    pub identity_unknown: bool,
     /// Set when this child is the *original* recording that the parent is a
     /// `kind`-transformation of (e.g. `"cover"`, `"remix"`, `"arrangement"`).
     /// Consumed by `pipeline::flush` to write a directed original→derived
@@ -236,6 +244,17 @@ pub struct ChildRef {
     /// artist's album list, a YouTube playlist's items). Stored only for a
     /// child that isn't fetched itself.
     pub image: Option<Image>,
+}
+
+impl ChildRef {
+    /// States `isrc` as another identity of this child.
+    pub fn add_isrc(&mut self, isrc: &str) {
+        self.sources
+            .0
+            .entry(crate::providers::std_values::StandardProviderKeys::ISRC.into())
+            .or_default()
+            .insert(isrc.to_string());
+    }
 }
 
 // contribution of an artist to an entry, with role (e.g. "main", "featured", "producer", etc.) and

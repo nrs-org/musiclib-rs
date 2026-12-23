@@ -71,11 +71,17 @@ pub struct TrackRecording {
     pub length: Option<i64>,
     #[serde(rename = "artist-credit", default)]
     pub artist_credit: Vec<ArtistCredit>,
+    /// Only with `inc=recordings+isrcs`.
+    #[serde(default)]
+    pub isrcs: Vec<String>,
 }
 
 // --- Constants ---
 
-pub(crate) const PARTS: &str = "recordings+artist-credits+url-rels";
+pub(crate) const PARTS: &str = "recordings+isrcs+artist-credits+url-rels";
+/// For a server that answers `isrcs` on a release with a 400: the local
+/// mirror (lightweight-mb) does.
+pub(crate) const PARTS_WITHOUT_ISRCS: &str = "recordings+artist-credits+url-rels";
 
 // --- Helpers ---
 
@@ -121,13 +127,16 @@ where
 {
     let mbid = match_release_url(url).expect("Invalid MusicBrainz release URL");
     client
-        .get::<T, _, _, _, _>(&format!("release/{mbid}"), &[("inc", PARTS)], |value| {
-            callback(value, mbid)
-        })
+        .get::<T, _, _, _, _>(
+            &format!("release/{mbid}"),
+            &[("inc", client.release_parts())],
+            |value| callback(value, mbid),
+        )
         .await
 }
 
 pub async fn get_release(client: &MusicBrainzClient, url: &str) -> Result<EntityResult<()>, Error> {
+    let isrcs_asked = client.release_parts() == PARTS;
     get_release_raw::<ReleaseResponse, _, _, Error, _>(client, url, |r, mbid| {
         let url = release_url(mbid);
 
@@ -149,7 +158,7 @@ pub async fn get_release(client: &MusicBrainzClient, url: &str) -> Result<Entity
                     } else {
                         Default::default()
                     };
-                    ChildRef {
+                    let mut child = ChildRef {
                         image: None,
                         entry_type: EntryType::Track,
                         external_type: EXTERNAL_TYPE_RECORDING.into(),
@@ -173,8 +182,20 @@ pub async fn get_release(client: &MusicBrainzClient, url: &str) -> Result<Entity
                         // itself as an artist of the release. The recording's
                         // own artist children supply its credits when fetched.
                         contributions: vec![],
+                        credits: artist_credit_child_refs(
+                            rec.map(|r| &r.artist_credit)
+                                .filter(|credit| !credit.is_empty())
+                                .unwrap_or(&track.artist_credit),
+                        ),
                         original_relation_kind: None,
+                        // Without the codes in the response, none is stated
+                        // and the stored ones stay.
+                        identity_unknown: !isrcs_asked && recording_mbid.is_some(),
+                    };
+                    for isrc in rec.iter().flat_map(|r| &r.isrcs) {
+                        child.add_isrc(isrc);
                     }
+                    child
                 })
             })
             .collect();
@@ -318,6 +339,7 @@ mod tests {
         );
         assert_eq!(track.name.as_deref(), Some("Watame Lullaby"));
         assert!(track.contributions.is_empty());
+        assert_eq!(track.credits[0].name.as_deref(), Some("Haruka Karibu"));
         let pos = track.position.as_ref().expect("expected position");
         assert_eq!(pos.track_no, 1);
         assert_eq!(pos.disc_no, None); // single-disc: disc_no is None
@@ -479,6 +501,90 @@ mod tests {
             !c.main_artist && c.extra["work"]["id"] == "449529aa-9206-48da-85e5-07e663cfb494"
         }));
 
+        Ok(())
+    }
+
+    const LULLABY_RECORDING: &str = "1c75e623-32dc-4e2d-82d2-72d966cbe82b";
+
+    /// The fixture release, its recording carrying `isrcs` as an
+    /// `inc=recordings+isrcs` lookup returns them.
+    fn release_with_isrcs(isrcs: &[&str]) -> String {
+        let mut release: serde_json::Value =
+            serde_json::from_str(include_str!("./release_watame_lullaby.json")).unwrap();
+        release["media"][0]["tracks"][0]["recording"]["isrcs"] = serde_json::json!(isrcs);
+        release.to_string()
+    }
+
+    async fn listed_recordings(
+        rel: &crate::providers::types::EntityResult<()>,
+    ) -> anyhow::Result<Vec<crate::providers::types::ChildRef>> {
+        let mut cursor = rel.children[1].cursor();
+        let mut out = vec![];
+        while let Some((track, _)) = child_next(&mut cursor).await? {
+            out.push(track);
+        }
+        Ok(out)
+    }
+
+    /// A release asks for its recordings' ISRCs and states them, so a
+    /// listed recording links to the same code as a Spotify track of it.
+    #[tokio::test]
+    async fn release_listing_states_recording_isrcs() -> anyhow::Result<()> {
+        let mbid = "87865438-2b9b-4462-bb9e-73ea1873108e";
+        let mut http_client = MockHttpClient::new();
+        http_client.add_route(
+            Method::GET,
+            &release_api_url(mbid),
+            http::StatusCode::OK,
+            release_with_isrcs(&["JPX302134070", "JPX302134071"]).into(),
+        );
+        let client = MusicBrainzClient::new_with_client(Arc::new(http_client), None)?;
+        let rel = get_release(&client, &format!("https://musicbrainz.org/release/{mbid}")).await?;
+
+        let tracks = listed_recordings(&rel).await?;
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(
+            tracks[0].sources.get("isrc").unwrap(),
+            &HashSet::from(["JPX302134070".to_string(), "JPX302134071".to_string()])
+        );
+        assert_eq!(
+            tracks[0].sources.get(SOURCE).unwrap(),
+            &HashSet::from([format!(
+                "https://musicbrainz.org/recording/{LULLABY_RECORDING}"
+            )])
+        );
+        assert!(!tracks[0].identity_unknown);
+        Ok(())
+    }
+
+    /// The local mirror answers `isrcs` on a release with a 400, so a client
+    /// on another base URL doesn't ask, and its listing keeps stored codes.
+    #[tokio::test]
+    async fn mirror_release_lookup_leaves_isrcs_out() -> anyhow::Result<()> {
+        let mbid = "87865438-2b9b-4462-bb9e-73ea1873108e";
+        let base = "http://mirror.test/ws/2";
+        let url = MusicBrainzClient::build_url_with_base(
+            base,
+            &format!("release/{mbid}"),
+            &[("inc", super::PARTS_WITHOUT_ISRCS)],
+        );
+        let mut http_client = MockHttpClient::new();
+        http_client.add_route(
+            Method::GET,
+            &url,
+            http::StatusCode::OK,
+            include_str!("./release_watame_lullaby.json").into(),
+        );
+        let client = MusicBrainzClient::new_with_client_and_base_url(
+            Arc::new(http_client),
+            None,
+            Some(base.into()),
+        )?;
+        let rel = get_release(&client, &format!("https://musicbrainz.org/release/{mbid}")).await?;
+
+        let tracks = listed_recordings(&rel).await?;
+        assert!(tracks[0].sources.get("isrc").is_none());
+        assert!(tracks[0].identity_unknown);
         Ok(())
     }
 }

@@ -5480,6 +5480,9 @@ pub struct Replacements {
     /// parent's `listing` links replace its older ones, so an asserter
     /// missing here stated none.
     pub links: HashMap<((String, String), &'static str), HashSet<LinkKey>>,
+    /// (parent, child) pairs whose listed ISRC links the parent's listing
+    /// could not state this run: stored ones are not stale.
+    pub unstated: HashSet<((String, String), (String, String))>,
 }
 
 /// An asserting pair and `pair_link.via`.
@@ -5563,7 +5566,12 @@ async fn stale_links_on<C: ConnectionTrait>(
     let mut out = Vec::new();
     for ((asserted, via), current) in replaced.link_asserters() {
         for link in stored.remove(&(asserted.clone(), via)).unwrap_or_default() {
-            if current.is_none_or(|c| !c.contains(&link)) {
+            let unstated = |end: &(String, String), other: &(String, String)| {
+                other.0 == "isrc" && replaced.unstated.contains(&(asserted.clone(), end.clone()))
+            };
+            let kept = via == LINK_VIA_LISTING
+                && (unstated(&link.0, &link.1) || unstated(&link.1, &link.0));
+            if !kept && current.is_none_or(|c| !c.contains(&link)) {
                 out.push(LinkRow {
                     link,
                     asserted_by: asserted.clone(),
