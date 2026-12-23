@@ -71,6 +71,13 @@ working against live services, but a suspended page can't call them.)
 The service must hand off between its own ExoPlayer and the Spotify app. The
 hazards, none of them tested yet:
 
+- *Android, implemented 2026-12-23, not yet measured on a phone:*
+  `SpotifyController` holds the App Remote connection while a Spotify track is
+  playing, paused or next (`hold`/`release`), which keeps the Spotify app from
+  being killed during a long pause. When it dies anyway, the SDK reports it and
+  `PlaybackDevice.spotifyLost` starts the track again at its position (or, when
+  paused, on the next play). Some vendors (Xiaomi's Autostart) block one app
+  from starting another in the background; Spotify needs that allowed there.
 - Does App Remote keep its connection when our app is backgrounded? On iOS
   the SDK is documented to need the app active to connect and to drop
   shortly after backgrounding (*unverified*); on Android the connection

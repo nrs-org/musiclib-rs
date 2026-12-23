@@ -6,6 +6,7 @@ import android.util.Log
 import android.net.wifi.WifiManager
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
@@ -63,17 +64,27 @@ class PlaybackDevice(
     private val playLog = PlayLog(this.server, logIo, main)
     // Spotify plays in the Spotify app; we start it and watch it (SpotifyController).
     private val spotifyIo = Executors.newSingleThreadExecutor()
-    private val sp = SpotifyController(this.server, context.applicationContext)
+    private val sp = SpotifyController(
+        this.server, context.applicationContext, spotifyIo,
+        onLost = { spotifyLost("connection lost") },
+        onStateChanged = { pollSpotifySoon() },
+    )
     private var spotifyMode = false
-    private var spotifyTrack: String? = null
-    private var spotifyPending: Pair<String, Long>? = null // loaded but session paused: (track, position)
+    @Volatile private var spotifyTrack: String? = null
+    /** Not loaded in the Spotify app: (track, position) to start on play. The session
+     *  was paused when the track arrived, or the Spotify app died while it was paused. */
+    private var spotifyPending: Pair<String, Long>? = null
     private var spPlaying = false
     private var spLastPos = 0L
     private var spLastDur = 0L
     private var spPolls = 0
     private var spSeenPlaying = false
     private var spNulls = 0
-    private var spAtEnd = 0
+    private var spIdle = 0
+    /** App Remote has named the current track by our id: another id is another track. */
+    @Volatile private var spLocalOurs = false
+    private var spAtEndSince = 0L
+    private var spRestarts = 0
     private var spVolume = -1
     private var spTitle = ""
     private var spArtist = ""
@@ -331,6 +342,7 @@ class PlaybackDevice(
                 playLog.finish()
                 loggedSeq = -1
                 leaveSpotify(pause = true)
+                sp.release()
                 player.pause()
                 releaseForeground()
             }
@@ -342,6 +354,7 @@ class PlaybackDevice(
         val key = "${s.optLong("track_seq")}|${s.optString("source")}"
         if (key != mountedKey) {
             retries = 0
+            spRestarts = 0
             mount(s, key, if (s.optLong("position_ms") > 1500) s.optLong("position_ms") else 0L)
             return
         }
@@ -350,17 +363,24 @@ class PlaybackDevice(
             if (seek != lastSeekSeq) {
                 lastSeekSeq = seek
                 val target = s.optLong("position_ms")
-                if (abs(spLastPos - target) > 1500) { spLastPos = target; spotifyIo.execute { runCatching { sp.seek(target) } } }
+                val pending = spotifyPending
+                if (pending != null) {
+                    spLastPos = target
+                    spotifyPending = pending.first to target
+                } else if (abs(spLastPos - target) > 1500) {
+                    spLastPos = target
+                    spotifyIo.execute { runCatching { sp.seek(target) } }
+                }
             }
             val wantSp = s.optBoolean("playing")
             if (wantSp != lastSnapPlaying) {
                 lastSnapPlaying = wantSp
-                val pending = spotifyPending
-                if (wantSp && pending != null) {
-                    spotifyPending = null
-                    spotifyIo.execute { runCatching { sp.play(pending.first, pending.second) } }
+                if (wantSp && spotifyPending != null) {
+                    spRestarts = 0
+                    restartSpotify("play")
+                    return
                 } else if (wantSp != spPlaying) {
-                    spotifyIo.execute { runCatching { if (wantSp) sp.resume() else sp.pause() } }
+                    if (wantSp) resumeSpotify() else spotifyIo.execute { runCatching { sp.pause() } }
                 }
             }
             applyVolume(s)
@@ -465,7 +485,10 @@ class PlaybackDevice(
             if (!running) return
             val first = runCatching { candidates(id, "").firstOrNull() }.getOrNull()
             if (n == 0 && first != null) {
-                if (first.optString("provider") == "spotify") {
+                val spotify = first.optString("provider") == "spotify"
+                // Connected ahead of time too, but not for a queue that sits paused.
+                main.post { if (running && !spotifyMode) { if (spotify && lastSnapPlaying) sp.hold() else sp.release() } }
+                if (spotify) {
                     // Token and device ahead of time, so the start is just the play call.
                     spotifyIo.execute { runCatching { sp.warm() } }
                 } else {
@@ -536,7 +559,9 @@ class PlaybackDevice(
         }
     }
 
-    private fun mount(s: JSONObject, key: String, startAt: Long) {
+    /** [restart]: the same track again because the Spotify app died. When that
+     *  can't be brought back and nothing else plays, pause instead of skipping. */
+    private fun mount(s: JSONObject, key: String, startAt: Long, restart: Boolean = false) {
         if (!running || mountIo.isShutdown) return // a snapshot that was already queued when the device stopped
         mountedKey = key
         startT0 = System.currentTimeMillis()
@@ -577,6 +602,7 @@ class PlaybackDevice(
             var failure = "no playable source"
             val sources = runCatching { candidates(entryId, picked) }.getOrElse { failure = "sources: ${it.message}"; emptyList() }
             mark("sources")
+            var unreachable: JSONObject? = null // the Spotify source whose app doesn't answer
             for (src in sources) {
                 // Another track or source took over (or the device was left): this
                 // mount is stale and must not start anything.
@@ -590,7 +616,7 @@ class PlaybackDevice(
                         var playedSrc = src
                         if (autoplay) {
                             if (gen != generation) return@execute
-                            try { spotifyIo.submit { sp.play(id, startAt) }.get() }
+                            try { spotifyIo.submit { sp.play(id, startAt, restart) }.get() }
                             catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
                             // Accepted is not started: an unavailable track just doesn't play.
                             // The next source is tried then. Spotify may play another id of
@@ -627,8 +653,19 @@ class PlaybackDevice(
                     return@execute
                 } catch (e: Exception) {
                     failure = e.message ?: failure
+                    if (restart && unreachable == null && src.optString("provider") == "spotify" && !sp.connected) unreachable = src
                     Log.w(TAG, "entry $entryId: ${src.optString("provider")} failed: $failure")
                 }
+            }
+            unreachable?.let { src ->
+                Log.w(TAG, "entry $entryId: pausing, the Spotify app can't be reached ($failure)")
+                val id = SpotifyController.trackId(src.optString("identifier"))!!
+                main.post {
+                    if (gen != generation) return@post
+                    lastSnapPlaying = false
+                    playSpotify(s, src, id, startAt, false, title, artist, coverOf(coverFetch))
+                }
+                return@execute
             }
             Log.w(TAG, "entry $entryId: skipping ($failure)")
             // Nothing playable here (a Spotify-only track, say): skip it, as
@@ -682,6 +719,7 @@ class PlaybackDevice(
         player.playWhenReady = lastSnapPlaying
         ready = true
         failStreak = 0
+        sp.release() // unless the next track is a Spotify one: the prefetch keeps it
         lastSnapshot?.let { prefetchNext(it) }
         // What this device actually plays: the source switcher marks it.
         report(
@@ -698,18 +736,21 @@ class PlaybackDevice(
     private fun playSpotify(s: JSONObject, src: JSONObject, id: String, startAt: Long, autoplay: Boolean, title: String, artist: String, art: ByteArray?) {
         cover = art
         provider = "spotify"
+        sp.hold()
         playLog.sourceChanged()
         player.pause()
         spotifyMode = true
         spotifyTrack = id
         spotifyPending = if (autoplay) null else id to startAt
-        spPlaying = autoplay
+        spPlaying = autoplay && lastSnapPlaying
+        spLocalOurs = false
         spLastPos = startAt
         spLastDur = 0
         spPolls = 0
         spSeenPlaying = false
         spNulls = 0
-        spAtEnd = 0
+        spIdle = 0
+        spAtEndSince = 0L
         spVolume = -1
         spTitle = title
         spArtist = artist
@@ -719,38 +760,77 @@ class PlaybackDevice(
         spotifyForeground(title to artist)
         applyVolume(s)
         report(
-            JSONObject().put("playing", autoplay).put("position_ms", startAt).put(
+            // What the session wants by now: a stale value would come back as a command.
+            JSONObject().put("playing", lastSnapPlaying).put("position_ms", startAt).put(
                 "mounted",
                 JSONObject().put("provider", "spotify").put("identifier", src.optString("identifier"))
                     .put("controllable", true).put("artist", JSONObject.NULL),
             ),
         )
+        main.removeCallbacks(spotifyPoll)
         main.postDelayed(spotifyPoll, 2000)
+        // What the session asked for while this was starting (waking the Spotify
+        // app takes seconds).
+        pendingSeek?.let { at ->
+            pendingSeek = null
+            spLastPos = at
+            if (autoplay) spotifyIo.execute { runCatching { sp.seek(at) } } else spotifyPending = id to at
+        }
+        if (autoplay && !lastSnapPlaying) spotifyIo.execute { runCatching { sp.pause() } }
+        else if (!autoplay && lastSnapPlaying) restartSpotify("play")
     }
 
     private val spotifyPoll = object : Runnable {
         override fun run() {
             if (!spotifyMode || !running) return
-            spotifyIo.execute {
-                val st = runCatching { sp.state() }.getOrNull()
-                main.post { onSpotifyState(st) }
-            }
-            main.postDelayed(this, 2000)
+            pollSpotify()
+            // Paused and connected: Spotify tells us when that changes.
+            main.postDelayed(this, if (!spPlaying && sp.connected) 10_000 else 2000)
         }
     }
 
-    private fun onSpotifyState(st: SpotifyState?) {
+    private val spotifyPollNow = Runnable { pollSpotify() }
+
+    /** Spotify says something changed (several times per change, hence the wait). */
+    private fun pollSpotifySoon() {
+        if (!running || !spotifyMode) return
+        main.removeCallbacks(spotifyPollNow)
+        main.postDelayed(spotifyPollNow, 200)
+    }
+
+    private fun pollSpotify() {
+        val want = spotifyTrack ?: return
+        if (!running || !spotifyMode || spotifyPending != null) return
+        spotifyIo.execute {
+            // The app next door knows best. The Web API is asked when it isn't
+            // connected, or has only ever named another track: only that one says
+            // whether the track is a regional equivalent of ours.
+            val local = sp.localState()
+            if (local?.trackId == want && spotifyTrack == want) spLocalOurs = true
+            var st = local?.takeIf { it.trackId == want || (spLocalOurs && it.trackId != null) }
+            var idle = false
+            if (st == null) runCatching { sp.state() }.onSuccess { st = it; idle = it == null }
+            val state = st
+            main.post { if (running && spotifyTrack == want) onSpotifyState(state, idle) }
+        }
+    }
+
+    /** [idle]: Spotify answered that nothing plays (a null [st] alone may be a network error). */
+    private fun onSpotifyState(st: SpotifyState?, idle: Boolean) {
         val id = spotifyTrack ?: return
         if (spPolls++ % 5 == 0) {
-            Log.d("MLSP", "poll want=$id got=${st?.trackId} linked=${st?.linkedFromId} playing=${st?.playing} pos=${st?.positionMs} dur=${st?.durationMs} ours-pos=$spLastPos pending=${spotifyPending != null} seen=$spSeenPlaying")
+            Log.d("MLSP", "poll want=$id got=${st?.trackId} linked=${st?.linkedFromId} playing=${st?.playing} pos=${st?.positionMs} dur=${st?.durationMs} ours-pos=$spLastPos pending=${spotifyPending != null} seen=$spSeenPlaying remote=${sp.connected}")
         }
         if (!spotifyMode || spotifyPending != null) return
+        spIdle = if (idle) spIdle + 1 else 0
         if (st == null) {
             // Nothing plays on the account any more: a track that was within
             // seconds of its end has finished (a few misses in a row, so a
             // network blip mid-track doesn't skip it).
             val nearEnd = spLastDur > 0 && spLastPos >= spLastDur - 10_000
             if (spPlaying && spSeenPlaying && nearEnd && ++spNulls >= 3) endSpotifyTrack()
+            // Mid-track the Spotify app is gone, without App Remote to say so.
+            else if (spPlaying && !nearEnd && spIdle >= 4) spotifyLost("nothing plays")
             return
         }
         spNulls = 0
@@ -764,9 +844,10 @@ class PlaybackDevice(
         val played = spSeenPlaying && spLastPos >= 3000
         // Spotify can also just sit at the very end of the track, still "playing".
         val atEnd = ours && st.durationMs > 0 && st.positionMs >= st.durationMs - 1500
-        spAtEnd = if (atEnd) spAtEnd + 1 else 0
+        if (!atEnd) spAtEndSince = 0L else if (spAtEndSince == 0L) spAtEndSince = SystemClock.elapsedRealtime()
+        val stuckAtEnd = atEnd && SystemClock.elapsedRealtime() - spAtEndSince >= 1500
         val finished = spPlaying && played &&
-            ((ours && !st.playing && st.positionMs < 1500) || (!ours && st.trackId != null) || spAtEnd >= 2)
+            ((ours && !st.playing && st.positionMs < 1500) || (!ours && st.trackId != null) || stuckAtEnd)
         if (finished) {
             if (!ours) spotifyIo.execute { runCatching { sp.pause() } }
             endSpotifyTrack()
@@ -787,6 +868,52 @@ class PlaybackDevice(
         }
     }
 
+    /** Resumes, and checks that it plays: a Spotify app that was restarted
+     *  meanwhile accepts the command but has no track loaded any more. */
+    private fun resumeSpotify() {
+        val id = spotifyTrack ?: return
+        val gen = generation
+        spotifyIo.execute {
+            val ok = runCatching { sp.resume(); sp.confirmPlaying(id, webTries = 3) != null }
+                .onFailure { Log.w(TAG, "spotify resume: ${it.message}") }.getOrDefault(false)
+            main.post {
+                if (!running || gen != generation || !spotifyMode) return@post
+                if (ok) pollSpotifySoon()
+                else if (lastSnapPlaying && spotifyPending == null) { spRestarts = 0; restartSpotify("resume failed") }
+            }
+        }
+    }
+
+    /** The Spotify app died. Playing: start the track again where it was. Paused:
+     *  remember the position, and start it there on play. */
+    private fun spotifyLost(why: String) {
+        if (!running || !spotifyMode || spotifyPending != null || endedReported) return
+        val id = spotifyTrack ?: return
+        playLog.pause()
+        if (lastSnapPlaying && spRestarts++ < 2) {
+            restartSpotify(why)
+            return
+        }
+        Log.i(TAG, "spotify: $why, paused at $spLastPos")
+        spotifyPending = id to spLastPos
+        if (spPlaying) {
+            spPlaying = false
+            lastSnapPlaying = false
+            report(JSONObject().put("playing", false).put("position_ms", spLastPos))
+        }
+    }
+
+    /** Mounts the current track again at its position: that wakes the Spotify app,
+     *  checks that it plays, and falls back to the entry's next source. */
+    private fun restartSpotify(why: String) {
+        val s = lastSnapshot ?: return
+        val key = mountedKey ?: return
+        val at = spLastPos
+        Log.i(TAG, "spotify: starting again at $at ($why)")
+        leaveSpotify(pause = false) // nothing there to pause
+        mount(JSONObject(s.toString()).put("playing", true), key, at, restart = true)
+    }
+
     private fun endSpotifyTrack() {
         if (endedReported) return
         endedReported = true
@@ -800,6 +927,7 @@ class PlaybackDevice(
         spotifyTrack = null
         spotifyPending = null
         main.removeCallbacks(spotifyPoll)
+        main.removeCallbacks(spotifyPollNow)
         if (pause) spotifyIo.execute { runCatching { sp.pause() } }
         spotifyForeground(null)
     }
