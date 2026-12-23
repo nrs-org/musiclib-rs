@@ -167,8 +167,15 @@ if (moreBtn) {
         <button type="button" class="btn btn-soft h-auto min-h-18 flex-col gap-1 px-1 text-xs" data-p="player-bar-devices" data-close><span>Devices</span></button>
         <button type="button" class="btn btn-soft h-auto min-h-18 flex-col gap-1 px-1 text-xs" data-p="player-bar-np" data-close><span>Score &amp; fix</span></button>
       </div>
-      <label class="grid grid-cols-[110px_1fr] items-center gap-3 text-sm"><span>Player volume</span><input type="range" min="0" max="100" data-v="player-bar-volume-player-slider" class="range range-xs range-primary bar-range" /></label>
-      <label class="grid grid-cols-[110px_1fr] items-center gap-3 text-sm"><span>Global volume</span><input type="range" min="0" max="100" data-v="player-bar-volume-global-slider" class="range range-xs range-primary bar-range" /></label>
+      <div data-v-row="player" class="grid grid-cols-[118px_1fr] items-center gap-3 text-sm [&[hidden]]:hidden">
+        <span class="flex items-center gap-1.5 pl-1"><span data-v-icon="player-bar-volume-player-icon" class="inline-flex flex-none" aria-hidden="true"></span><span>Source</span></span>
+        <input type="range" min="0" max="100" data-v="player-bar-volume-player-slider" aria-label="Source volume" class="range range-xs range-primary bar-range" />
+      </div>
+      <div data-v-row="global" class="grid grid-cols-[118px_1fr] items-center gap-3 text-sm [&[hidden]]:hidden">
+        <button type="button" class="btn btn-ghost btn-sm h-8 min-h-0 justify-start gap-1.5 px-1 font-normal" data-p="player-bar-mute"><span>Global</span></button>
+        <input type="range" min="0" max="100" data-v="player-bar-volume-global-slider" aria-label="Global volume" class="range range-xs range-primary bar-range" />
+      </div>
+      <p data-v-note class="text-xs text-base-content/60 text-center [&[hidden]]:hidden">Volume uses your device's buttons.</p>
     </div>
     <form method="dialog" class="modal-backdrop"><button aria-label="Close">close</button></form>`;
   document.body.append(sheet);
@@ -182,13 +189,36 @@ if (moreBtn) {
       if (svg) tile.prepend(svg.cloneNode(true));
       tile.toggleAttribute("data-pending", !!src?.hasAttribute("data-pending"));
       tile.setAttribute("aria-pressed", src?.getAttribute("aria-pressed") ?? "false");
+      if (tile instanceof HTMLButtonElement && src instanceof HTMLButtonElement) tile.disabled = src.disabled;
       const label = src?.getAttribute("aria-label");
-      if (label && tile.dataset.p === "player-bar-repeat") tile.querySelector("span").textContent = label;
+      const span = tile.querySelector("span");
+      if (span && label && tile.dataset.p === "player-bar-repeat") span.textContent = label;
+      if (span && tile.dataset.p === "player-bar-mute") span.textContent = src?.getAttribute("aria-pressed") === "true" ? "Muted" : "Global";
+    }
+    for (const slot of /** @type {NodeListOf<HTMLElement>} */ (sheet.querySelectorAll("[data-v-icon]"))) {
+      const src = proxy(slot.dataset.vIcon ?? "");
+      const svg = src?.querySelector("svg");
+      slot.replaceChildren(...(svg ? [svg.cloneNode(true)] : []));
+      slot.style.color = src?.style.color ?? "";
     }
     for (const input of /** @type {NodeListOf<HTMLInputElement>} */ (sheet.querySelectorAll("[data-v]"))) {
       const src = /** @type {HTMLInputElement|null} */ ($(input.dataset.v ?? ""));
-      if (src) { input.value = src.value; input.style.setProperty("--fill", `${input.value}%`); input.disabled = src.disabled; }
+      if (src) {
+        if (input.value !== src.value) input.value = src.value;
+        input.style.setProperty("--fill", `${input.value}%`);
+        input.disabled = src.disabled;
+      }
     }
+    const pSrc = /** @type {HTMLInputElement|null} */ ($("player-bar-volume-player-slider"));
+    const gSrc = /** @type {HTMLInputElement|null} */ ($("player-bar-volume-global-slider"));
+    const pOk = pSrc?.dataset.supported !== "false";
+    const gOk = gSrc?.dataset.supported !== "false";
+    const pRow = /** @type {HTMLElement|null} */ (sheet.querySelector('[data-v-row="player"]'));
+    const gRow = /** @type {HTMLElement|null} */ (sheet.querySelector('[data-v-row="global"]'));
+    const note = /** @type {HTMLElement|null} */ (sheet.querySelector("[data-v-note]"));
+    if (pRow) pRow.hidden = !pOk;
+    if (gRow) gRow.hidden = !gOk;
+    if (note) note.hidden = pOk || gOk || $("player-bar-volume")?.dataset.hardware !== "true";
   };
   // The sheet mirrors the bar's buttons, and the server's answer reaches
   // them after the tap (a round trip on a slow link): follow them as they
@@ -198,6 +228,7 @@ if (moreBtn) {
     const src = proxy(tile.dataset.p ?? "");
     if (src) mirror.observe(src, { attributes: true, childList: true, subtree: true });
   }
+  $("player-bar-volume")?.addEventListener("volume-ui", () => { if (sheet.open) sync(); });
   const setOpen = (open) => {
     if (open === sheet.open) return;
     if (open) { sync(); buzz(6); sheet.showModal(); } else sheet.close();

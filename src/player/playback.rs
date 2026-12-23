@@ -396,6 +396,14 @@ struct Mounted {
     /// e.g. a Spotify preview iframe on a device not connected to Spotify.
     #[serde(default = "default_true")]
     controllable: bool,
+    /// False when the device's hardware buttons own master loudness (Android),
+    /// so the session's `global` and `muted` dials do not scale it.
+    #[serde(default = "default_true")]
+    global_volume: bool,
+    /// False when the device cannot scale this source's volume in software
+    /// (e.g. Spotify playing in the Spotify app on Android).
+    #[serde(default = "default_true")]
+    player_volume: bool,
 }
 
 fn default_true() -> bool {
@@ -1925,6 +1933,8 @@ mod tests {
                 identifier: "v".into(),
                 artist: None,
                 controllable: true,
+                global_volume: true,
+                player_volume: true,
             });
         }
         (dir, hub)
@@ -2121,6 +2131,8 @@ mod tests {
             identifier: "sp".into(),
             artist: None,
             controllable: true,
+            global_volume: true,
+            player_volume: true,
         });
         assert_eq!(
             (s.artist(), s.uncredited()),
@@ -2402,6 +2414,27 @@ mod tests {
         assert_eq!(hub.lock().position_ms, 0);
         hub.media_key(MediaKey::SeekBy(90_000));
         assert_eq!(hub.lock().position_ms, 60_000);
+    }
+
+    #[test]
+    fn mounted_volume_flags_default_true_and_round_trip() {
+        let legacy: Mounted =
+            serde_json::from_value(json!({ "provider": "youtube", "identifier": "v1" })).unwrap();
+        assert!(legacy.controllable);
+        assert!(legacy.global_volume);
+        assert!(legacy.player_volume);
+
+        let android_sp: Mounted = serde_json::from_value(json!({
+            "provider": "spotify",
+            "identifier": "sp1",
+            "controllable": true,
+            "global_volume": false,
+            "player_volume": false,
+        }))
+        .unwrap();
+        let out = serde_json::to_value(&android_sp).unwrap();
+        assert_eq!(out["global_volume"], json!(false));
+        assert_eq!(out["player_volume"], json!(false));
     }
 
     #[test]

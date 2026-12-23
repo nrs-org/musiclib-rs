@@ -68,6 +68,7 @@ export const Player = (() => {
   const seekInput = document.getElementById("player-bar-seek");
   const timeElapsedEl = document.getElementById("player-bar-time-elapsed");
   const timeTotalEl = document.getElementById("player-bar-time-total");
+  const volumeBar = document.getElementById("player-bar-volume");
   const muteBtn = document.getElementById("player-bar-mute");
   const volumePlayerSlider = document.getElementById("player-bar-volume-player-slider");
   const volumeGlobalSlider = document.getElementById("player-bar-volume-global-slider");
@@ -553,12 +554,27 @@ export const Player = (() => {
     return isActive() ? provider : snap?.mounted?.provider || null;
   }
 
-  // A bare "other" embed has no programmatic control at all.
+  // A bare "other" embed has no programmatic control at all. Native mobile
+  // devices let hardware buttons own master volume (`global_volume: false`),
+  // and Spotify in the Android app cannot scale volume at all (`player_volume: false`).
   const VOLUME_PROVIDERS = ["youtube", "spotify", "soundcloud", "nicovideo"];
 
-  function volumeControllable() {
+  function hardwareGlobalVolume() {
+    return !isActive() && (snap?.mounted?.global_volume === false || (Native.available && isHere()));
+  }
+
+  function hardwarePlayerVolume() {
+    return !isActive() && (snap?.mounted?.player_volume === false || (Native.available && isHere() && volumeProvider() === "spotify"));
+  }
+
+  function globalVolumeControllable() {
     if (isActive()) return VOLUME_PROVIDERS.includes(provider);
-    return snap?.mounted?.controllable !== false && VOLUME_PROVIDERS.includes(volumeProvider());
+    return snap?.mounted?.controllable !== false && !hardwareGlobalVolume() && VOLUME_PROVIDERS.includes(volumeProvider());
+  }
+
+  function playerVolumeControllable() {
+    if (isActive()) return VOLUME_PROVIDERS.includes(provider);
+    return snap?.mounted?.controllable !== false && !hardwarePlayerVolume() && VOLUME_PROVIDERS.includes(volumeProvider());
   }
 
   function playerVolume() {
@@ -566,27 +582,41 @@ export const Player = (() => {
   }
 
   function setVolumeUI() {
-    const controllable = volumeControllable();
+    const globalOk = globalVolumeControllable();
+    const playerOk = playerVolumeControllable();
+    const hwGlobal = hardwareGlobalVolume();
+    const hwPlayer = hardwarePlayerVolume();
     volumeGlobalSlider.value = String(volumeGlobal);
     volumePlayerSlider.value = String(playerVolume());
     paintRange(volumeGlobalSlider);
     paintRange(volumePlayerSlider);
-    // Muted disables both dials on top of whatever the provider already
-    // dictates — there's nothing to drag them to while the effective
-    // volume is pinned to zero.
-    volumeGlobalSlider.disabled = !controllable || muted;
-    volumePlayerSlider.disabled = !controllable || muted;
-    const silent = muted || volumeGlobal === 0 || playerVolume() === 0;
-    muteBtn.disabled = !controllable;
+    // Muted disables both dials when global volume applies — there's nothing
+    // to drag them to while the effective volume is pinned to zero. When a
+    // phone's hardware buttons own master volume (`!globalOk`), desktop mute
+    // does not silence it, so the per-provider balance stays live.
+    volumeGlobalSlider.disabled = !globalOk || muted;
+    volumePlayerSlider.disabled = !playerOk || (globalOk && muted);
+    volumeGlobalSlider.dataset.supported = String(globalOk);
+    volumePlayerSlider.dataset.supported = String(playerOk);
+    volumeGlobalSlider.title = hwGlobal
+      ? "Global volume — uses the device's volume buttons"
+      : "Global volume — scales everything";
+    volumePlayerSlider.title = hwPlayer
+      ? "Player volume — this source uses the device's volume buttons"
+      : "Player volume — balance between sources";
+    if (volumeBar) volumeBar.dataset.hardware = String(hwGlobal);
+    const silent = (globalOk && (muted || volumeGlobal === 0)) || (playerOk && playerVolume() === 0);
+    muteBtn.disabled = !globalOk;
     muteBtn.innerHTML = svgIcon(silent ? "volume-x" : "volume-2", 14);
     muteBtn.setAttribute("aria-label", silent ? "Unmute" : "Mute");
-    muteBtn.setAttribute("aria-pressed", String(muted));
+    muteBtn.setAttribute("aria-pressed", String(globalOk && muted));
     // The per-player dial's icon names whichever provider it's actually
     // scoped to right now — headphones is the fallback for "other"
     // embeds and the no-track-loaded state, which have no such mark.
     const p = volumeProvider();
     volumePlayerIcon.innerHTML = svgIcon(p in PLATFORM_COLOR ? p : "headphones", 14);
     volumePlayerIcon.style.color = PLATFORM_COLOR[p] || "";
+    volumeBar?.dispatchEvent(new CustomEvent("volume-ui"));
   }
 
   function applyVolume() {
@@ -612,10 +642,16 @@ export const Player = (() => {
     const p = volumeProvider();
     if (!p) return;
     volumeByProvider[p] = Number(volumePlayerSlider.value);
-    muted = false;
-    applyVolume();
-    setVolumeUI();
-    sendVolume({ by_provider: { [p]: volumeByProvider[p] }, muted: false });
+    if (globalVolumeControllable()) {
+      muted = false;
+      applyVolume();
+      setVolumeUI();
+      sendVolume({ by_provider: { [p]: volumeByProvider[p] }, muted: false });
+    } else {
+      applyVolume();
+      setVolumeUI();
+      sendVolume({ by_provider: { [p]: volumeByProvider[p] } });
+    }
   });
 
   muteBtn.addEventListener("click", () => {

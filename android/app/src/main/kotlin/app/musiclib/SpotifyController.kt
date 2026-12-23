@@ -387,7 +387,6 @@ class SpotifyController(
     fun seek(positionMs: Long) = control("seek", false, { it.playerApi.seekTo(positionMs).await(3, TimeUnit.SECONDS).isSuccessful }) {
         api("PUT", "/me/player/seek?position_ms=$positionMs${deviceQuery("&")}")
     }
-    fun setVolume(percent: Int) { api("PUT", "/me/player/volume?volume_percent=${percent.coerceIn(0, 100)}${deviceQuery("&")}") }
 
     private fun deviceQuery(prefix: String = "?") = deviceId?.let { "${prefix}device_id=$it" } ?: ""
 

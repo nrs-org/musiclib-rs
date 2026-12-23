@@ -89,7 +89,6 @@ class PlaybackDevice(
     @Volatile private var spLocalOurs = false
     private var spAtEndSince = 0L
     private var spRestarts = 0
-    private var spVolume = -1
     private var spTitle = ""
     private var spArtist = ""
     private var loggedSeq = -1L
@@ -449,7 +448,6 @@ class PlaybackDevice(
                     if (wantSp) resumeSpotify() else spotifyIo.execute { runCatching { sp.pause() } }
                 }
             }
-            applyVolume(s)
             return
         }
         if (seek != lastSeekSeq) {
@@ -469,15 +467,11 @@ class PlaybackDevice(
     }
 
     private fun applyVolume(s: JSONObject) {
-        val v = s.optJSONObject("volume") ?: return
-        val perProvider = v.optJSONObject("by_provider")?.optInt(provider, 100) ?: 100
-        val muted = v.optBoolean("muted")
-        if (spotifyMode) {
-            val pct = if (muted) 0 else Math.round(v.optInt("global", 80) * perProvider / 100f)
-            if (pct != spVolume) { spVolume = pct; spotifyIo.execute { runCatching { sp.setVolume(pct) } } }
-            return
-        }
-        player.volume = if (muted) 0f else (v.optInt("global", 80) / 100f) * (perProvider / 100f)
+        if (spotifyMode) return
+        // Hardware buttons own master loudness on Android; only the per-provider
+        // balance scales ExoPlayer (default 100%, matching Spotify's output).
+        val perProvider = s.optJSONObject("volume")?.optJSONObject("by_provider")?.optInt(provider, 100) ?: 100
+        player.volume = perProvider.coerceIn(0, 100) / 100f
     }
 
     /** Candidate sources in order: the one the server picked, then the
@@ -792,7 +786,10 @@ class PlaybackDevice(
             JSONObject().put("playing", lastSnapPlaying).put("position_ms", from).put(
                 "mounted",
                 JSONObject().put("provider", provider).put("identifier", src.optString("identifier"))
-                    .put("controllable", true).put("artist", stream.author ?: JSONObject.NULL),
+                    .put("controllable", true)
+                    .put("global_volume", false)
+                    .put("player_volume", true)
+                    .put("artist", stream.author ?: JSONObject.NULL),
             ),
         )
     }
@@ -817,7 +814,6 @@ class PlaybackDevice(
         spNulls = 0
         spIdle = 0
         spAtEndSince = 0L
-        spVolume = -1
         spTitle = title
         spArtist = artist
         ready = true
@@ -826,13 +822,15 @@ class PlaybackDevice(
         spotifyForeground(title to artist)
         player.stop()
         player.clearMediaItems()
-        applyVolume(s)
         report(
             // What the session wants by now: a stale value would come back as a command.
             JSONObject().put("playing", lastSnapPlaying).put("position_ms", startAt).put(
                 "mounted",
                 JSONObject().put("provider", "spotify").put("identifier", src.optString("identifier"))
-                    .put("controllable", true).put("artist", JSONObject.NULL),
+                    .put("controllable", true)
+                    .put("global_volume", false)
+                    .put("player_volume", false)
+                    .put("artist", JSONObject.NULL),
             ),
         )
         main.removeCallbacks(spotifyPoll)
