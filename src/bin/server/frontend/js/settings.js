@@ -497,21 +497,42 @@ export const Settings = (() => {
   function spotifyEdgeControls() {
     const box = el("input", { type: "checkbox" });
     box.checked = getSpotifyEdgeStream();
-    const select = el(
-      "select",
-      { "aria-label": "Edge Spotify stream quality", className: "block mt-2.5 w-full max-w-[360px]" },
-      SPOTIFY_EDGE_QUALITIES.map(([value, label]) => el("option", { value, text: label })),
+    let current = getSpotifyEdgeQuality();
+    const shortLabel = (v) => (v === "flac" ? "FLAC" : v);
+    const note = el("p", { className: "sub mt-2 mb-0" });
+    const buttons = SPOTIFY_EDGE_QUALITIES.map(([value]) =>
+      el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        text: shortLabel(value),
+        onclick: () => {
+          current = value;
+          setSpotifyEdgeQuality(value);
+          sync();
+        },
+      }),
     );
-    select.value = getSpotifyEdgeQuality();
-    select.disabled = !box.checked;
+    const row = el("div", { className: "flex flex-wrap gap-1.5 mt-2.5", role: "group", "aria-label": "Edge Spotify stream quality" }, buttons);
+    function sync() {
+      const enabled = box.checked;
+      buttons.forEach((btn, i) => {
+        const active = SPOTIFY_EDGE_QUALITIES[i][0] === current;
+        btn.disabled = !enabled;
+        btn.setAttribute("aria-pressed", String(active));
+        btn.className = active ? "btn btn-sm btn-primary" : "btn btn-sm";
+      });
+      const desc = SPOTIFY_EDGE_QUALITIES.find(([v]) => v === current)?.[1] || "";
+      note.textContent = enabled ? `${desc}. Applies from the next track or seek.` : "Using the Spotify app (App Remote).";
+    }
     box.onchange = () => {
       setSpotifyEdgeStream(box.checked);
-      select.disabled = !box.checked;
+      sync();
     };
-    select.onchange = () => setSpotifyEdgeQuality(select.value);
+    sync();
     return [
       el("label", { className: "cursor-pointer mix-check inline-flex items-center gap-1.5 [&_input]:[accent-color:var(--brass)] [&_input]:m-0" }, [box, el("span", { text: "Stream Spotify from edge server" })]),
-      select,
+      row,
+      note,
     ];
   }
 
