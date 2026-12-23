@@ -177,11 +177,11 @@ Before=$unit
 
 [Service]
 User=soloist
-RuntimeDirectory=soloist-audio
+RuntimeDirectory=soloist-audio soloist-audio/rt
 RuntimeDirectoryMode=0755
 Environment=HOME=$data
-Environment=XDG_RUNTIME_DIR=/run/soloist-audio
-Environment=PULSE_RUNTIME_PATH=/run/soloist-audio
+Environment=XDG_RUNTIME_DIR=/run/soloist-audio/rt
+Environment=PULSE_RUNTIME_PATH=/run/soloist-audio/rt
 ExecStart=$pulse_bin -n --daemonize=no --exit-idle-time=-1 --disallow-exit --disable-shm=yes --log-target=stderr -L "module-null-sink sink_name=spotify format=s16le rate=48000 channels=2" -L "module-native-protocol-unix auth-anonymous=1 socket=$pulse_socket"
 Restart=on-failure
 RestartSec=3
