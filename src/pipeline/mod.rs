@@ -2,6 +2,8 @@
 //! populated music DB, plus its dedup and progress helpers. Shared by the
 //! `import` and `dedup` binaries.
 
+mod album_load;
+mod album_match;
 pub mod dedup;
 pub mod embedding;
 mod embedding_gpu;
@@ -10,6 +12,7 @@ pub(crate) mod ffi;
 pub mod flush;
 pub mod importer;
 pub mod ingest;
+mod merge_guard;
 pub mod pair_facts;
 pub mod progress;
 pub(crate) mod script_file;

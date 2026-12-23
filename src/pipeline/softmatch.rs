@@ -24,7 +24,9 @@ use crate::musicdb::{
     SoftIdentityProjection, SongGroups, SourceRow, extra_derivations, extra_derived_entry,
     extra_objects, merge_songs,
 };
+use crate::pipeline::album_load;
 use crate::pipeline::dedup::DedupConfig;
+use crate::pipeline::merge_guard::{MergeGuard, Objection};
 use crate::pipeline::state::{ImportPhase, ImportProgress};
 use crate::providers::FetchProvider;
 
@@ -1109,7 +1111,9 @@ where
 {
     let started = Instant::now();
     let has_batch = ctx.ast.iter_functions().any(|f| f.name == "decide_batch");
-    let avail = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // At least two, also under a CPU quota: a batch waits for the GPU, and
+    // another thread can work on the next one meanwhile.
+    let avail = std::thread::available_parallelism().map_or(2, |n| n.get().max(2));
     let (threads, chunk_size) = if has_batch {
         (avail, BATCH_SCORE_CHUNK)
     } else {
@@ -1590,7 +1594,7 @@ fn verdict_name(v: &Verdict) -> &'static str {
 struct ChannelMask(u16);
 
 impl ChannelMask {
-    const CHANNELS: [(&'static str, u16); 7] = [
+    const CHANNELS: [(&'static str, u16); 8] = [
         ("exact_name", 1 << 0),
         ("token", 1 << 1),
         ("char_ngram", 1 << 2),
@@ -1598,6 +1602,7 @@ impl ChannelMask {
         ("tracklist", 1 << 4),
         ("tracklist_overlap", 1 << 5),
         ("semantic_ann", 1 << 6),
+        ("album", 1 << 7),
     ];
 
     fn insert(&mut self, channel: &'static str) {
@@ -1672,7 +1677,7 @@ fn add_candidate(
         .insert(channel);
 }
 
-fn compact_normalized(value: &str) -> String {
+pub(crate) fn compact_normalized(value: &str) -> String {
     normalize(value).replace(' ', "")
 }
 
@@ -1687,6 +1692,20 @@ fn char_trigrams(value: &str) -> BTreeSet<String> {
     (0..=chars.len() - 3)
         .map(|index| chars[index..index + 3].iter().collect())
         .collect()
+}
+
+/// How much larger than `candidate_max_block` a block of equal names may be:
+/// a popular song has over a hundred entries, and equal names are never the
+/// noise the cap is for.
+pub(crate) const EXACT_NAME_BLOCKS: usize = 4;
+
+/// The five-second blocks of an artist with hundreds of songs outgrow the cap
+/// and are dropped whole, and a title in another script (命題 / Meidai) has no
+/// other channel. One-second blocks stay small enough for those artists too:
+/// two tracks share one when their lengths differ by up to a second.
+pub(crate) fn duration_seconds(duration_ms: i64) -> [i64; 2] {
+    let second = duration_ms / 1_000;
+    [second, second + 1]
 }
 
 fn emit_blocks<K: Eq + std::hash::Hash>(
@@ -1723,6 +1742,7 @@ fn generate_bounded_candidates(
     let mut tokens: HashMap<(String, String), Vec<i64>> = HashMap::new();
     let mut grams: HashMap<(String, String), Vec<i64>> = HashMap::new();
     let mut duration_credit: HashMap<(i64, i64), Vec<i64>> = HashMap::new();
+    let mut second_credit: HashMap<(i64, i64), Vec<i64>> = HashMap::new();
     let mut tracklists: HashMap<Vec<i64>, Vec<i64>> = HashMap::new();
     let mut tracks: HashMap<i64, Vec<i64>> = HashMap::new();
 
@@ -1765,6 +1785,12 @@ fn generate_bounded_candidates(
                             .or_default()
                             .push(entry.entry_id);
                     }
+                    for second in duration_seconds(duration) {
+                        second_credit
+                            .entry((peer, second))
+                            .or_default()
+                            .push(entry.entry_id);
+                    }
                 }
             }
         }
@@ -1781,12 +1807,25 @@ fn generate_bounded_candidates(
     }
 
     let mut output = CandidateChannels::new();
-    emit_blocks(exact, "exact_name", max_block, focus, &mut output);
+    emit_blocks(
+        exact,
+        "exact_name",
+        max_block * EXACT_NAME_BLOCKS,
+        focus,
+        &mut output,
+    );
     emit_blocks(tokens, "token", max_block, focus, &mut output);
     emit_blocks(
         duration_credit,
         "duration_credit",
         max_block,
+        focus,
+        &mut output,
+    );
+    emit_blocks(
+        second_credit,
+        "duration_credit",
+        max_block * EXACT_NAME_BLOCKS,
         focus,
         &mut output,
     );
@@ -2375,6 +2414,9 @@ fn block_keys_for_entry(entry: &EntryInfo) -> Vec<String> {
                 for nearby in [bucket - 1, bucket, bucket + 1] {
                     keys.push(format!("dur|{peer}|{nearby}"));
                 }
+                for second in duration_seconds(duration) {
+                    keys.push(format!("sec|{peer}|{second}"));
+                }
             }
         }
     }
@@ -2441,7 +2483,7 @@ pub async fn backfill_block_key_index(db: &MusicDb) -> anyhow::Result<usize> {
 /// Entry ids sharing `key` with the caller, or empty if the block is larger
 /// than `max_block` (a hub — too generic to be useful, matching the in-memory
 /// blocker's cutoff in `emit_blocks`).
-async fn capped_block_members(
+pub(crate) async fn capped_block_members(
     db: &MusicDb,
     key: &str,
     max_block: usize,
@@ -2525,7 +2567,7 @@ async fn generate_focused_candidates(
                 add_block_candidates(
                     db,
                     &key,
-                    max_block,
+                    max_block * EXACT_NAME_BLOCKS,
                     entry.entry_id,
                     "exact_name",
                     &focus_set,
@@ -2563,6 +2605,19 @@ async fn generate_focused_candidates(
                             db,
                             &key,
                             max_block,
+                            entry.entry_id,
+                            "duration_credit",
+                            &focus_set,
+                            &mut output,
+                            &mut candidate_ids,
+                        )
+                        .await?;
+                    }
+                    for second in duration_seconds(duration) {
+                        add_block_candidates(
+                            db,
+                            &format!("sec|{peer}|{second}"),
+                            max_block * EXACT_NAME_BLOCKS,
                             entry.entry_id,
                             "duration_credit",
                             &focus_set,
@@ -3506,6 +3561,73 @@ pub async fn edition_parent_repairs(db: &MusicDb) -> anyhow::Result<EditionParen
     Ok(repairs)
 }
 
+/// Confidence of a MERGE from the whole-album step.
+const ALBUM_CONFIDENCE: f64 = 0.97;
+
+/// The guard over every track cluster a MERGE verdict touches.
+async fn track_merge_guard<T>(
+    db: &MusicDb,
+    known: &KnownRelations,
+    entries: &HashMap<i64, EntryInfo>,
+    scored: &[(Arc<EntryInfo>, Arc<EntryInfo>, T)],
+    verdicts: &[Scored],
+    merges: &[usize],
+) -> anyhow::Result<MergeGuard> {
+    let mut guard = MergeGuard::default();
+    for &i in merges {
+        let (a, b, _) = &scored[i];
+        if a.entry_type != "track" {
+            continue;
+        }
+        for id in [a.entry_id, b.entry_id] {
+            let root = known.canon(id);
+            match known.identity.members_by_component.get(&root) {
+                Some(members) => guard.cluster(root, members),
+                None => guard.cluster(root, &[id]),
+            }
+        }
+    }
+    let ids: HashSet<i64> = guard.entries().collect();
+    for ((a, b, _), scored) in scored.iter().zip(verdicts) {
+        let same = match scored.verdict {
+            Verdict::Merge { .. } => true,
+            Verdict::Distinct | Verdict::Relate { .. } => false,
+            Verdict::Defer { .. } => continue,
+        };
+        if ids.contains(&a.entry_id) && ids.contains(&b.entry_id) {
+            guard.vote(a.entry_id, b.entry_id, same);
+        }
+    }
+    let missing: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|id| !entries.contains_key(id))
+        .collect();
+    let loaded = entry_infos_by_ids(db, &missing).await?;
+    let mut entry_of: HashMap<&Pair, i64> = HashMap::new();
+    for &id in &ids {
+        if let Some(e) = entries.get(&id).or_else(|| loaded.get(&id)) {
+            guard.titles(id, e.aliases.iter().map(|t| normalize(t)));
+            // Only entries on a release have a slot to look up.
+            if !e.track_positions.is_empty() {
+                entry_of.extend(e.pairs.iter().map(|p| (p, id)));
+            }
+        }
+    }
+    let pairs: Vec<Pair> = entry_of.keys().map(|&p| p.clone()).collect();
+    for row in db.child_rows_for_child_pairs(&pairs).await? {
+        let child = (row.child_source, row.child_identifier);
+        if let (Some(&id), Some(track)) = (entry_of.get(&child), row.track_no) {
+            let disc = (
+                (row.parent_source, row.parent_identifier),
+                row.disc_no.unwrap_or(1),
+            );
+            guard.slot(id, disc, track);
+        }
+    }
+    Ok(guard)
+}
+
 /// Score candidate pairs with cascade: after each merge, update the winner's
 /// `EntryInfo` in memory, re-embed it if its title changed, and seed new KNN
 /// candidates for it into the work queue. This converges to a fixed point within
@@ -3532,6 +3654,7 @@ async fn score_candidates(
     config: &SoftMatchConfig,
     embed_cache: Option<&EmbeddingCache>,
     precomputed: Option<CandidateChannels>,
+    album: &[(i64, i64)],
 ) -> anyhow::Result<HashMap<String, [usize; 4]>> {
     let soft_identity = &known.identity;
     let mut stats: HashMap<String, [usize; 4]> = HashMap::new();
@@ -3555,6 +3678,16 @@ async fn score_candidates(
             config.candidate_ngram_k,
         ),
     };
+    // Tracks the whole-album step aligned are candidates whatever the
+    // retrieval found; their verdict is set below.
+    let album_pairs: HashSet<(i64, i64)> = album
+        .iter()
+        .map(|&(a, b)| candidate_pair(a, b))
+        .filter(|(a, b)| a != b && entries.contains_key(a) && entries.contains_key(b))
+        .collect();
+    for &pair in &album_pairs {
+        candidate_channels.entry(pair).or_default().insert("album");
+    }
     let mut queued: HashSet<(i64, i64)> = candidate_channels.keys().copied().collect();
     let mut lexical_pairs: Vec<(i64, i64)> = queued.iter().copied().collect();
     lexical_pairs.sort_unstable();
@@ -3682,9 +3815,27 @@ async fn score_candidates(
         &|id| known.canon(id),
         progress,
     );
-    let verdicts = verdicts
+    let mut verdicts = verdicts
         .into_iter()
         .collect::<anyhow::Result<Vec<Scored>>>()?;
+    // The same tracklist settles what the titles could not.
+    let mut album_slots: HashSet<usize> = HashSet::new();
+    for (i, (a, b, _)) in to_score.iter().enumerate() {
+        if album_pairs.contains(&candidate_pair(a.entry_id, b.entry_id)) {
+            album_slots.insert(i);
+            if !matches!(verdicts[i].verdict, Verdict::Merge { .. }) {
+                verdicts[i] = Scored {
+                    verdict: Verdict::Merge {
+                        confidence: ALBUM_CONFIDENCE,
+                        reason: "album: same tracklist".into(),
+                    },
+                    origin: "album".into(),
+                    model_version: None,
+                    map: RhaiMap::new(),
+                };
+            }
+        }
+    }
 
     fn count(stats: &mut HashMap<String, [usize; 4]>, entry_type: &str, verdict: &Verdict) {
         let counters = stats.entry(entry_type.to_owned()).or_insert([0; 4]);
@@ -3707,6 +3858,8 @@ async fn score_candidates(
         .filter(|&i| matches!(verdicts[i].verdict, Verdict::Merge { .. }))
         .collect();
     merges.sort_by_key(|&i| strength(&verdicts[i].verdict));
+    let mut guard = track_merge_guard(db, known, &entries, &to_score, &verdicts, &merges).await?;
+    let (mut same_disc, mut outvoted) = (0usize, 0usize);
     for (done, &i) in merges.iter().enumerate() {
         if done % APPLY_REPORT_EVERY == 0 {
             report(
@@ -3718,13 +3871,48 @@ async fn score_candidates(
             );
         }
         let (ea, eb, channels) = &to_score[i];
+        let (ra, rb) = (run.find(ea.entry_id), run.find(eb.entry_id));
+        // The votes against an album merge are the title-based verdicts it
+        // overrides.
+        if ra != rb
+            && let Some(objection) = guard.objection(ra, rb)
+            && !(album_slots.contains(&i) && matches!(objection, Objection::Outvoted { .. }))
+        {
+            tracing::debug!(
+                "Not merging entry {} and {}: {objection:?}",
+                ea.entry_id,
+                eb.entry_id
+            );
+            verdicts[i].verdict = match objection {
+                Objection::SameDisc(..) => {
+                    same_disc += 1;
+                    Verdict::Distinct
+                }
+                Objection::Outvoted { .. } => {
+                    outvoted += 1;
+                    Verdict::Defer {
+                        confidence: verdicts[i].verdict.confidence(),
+                        reason: "outvoted by the clusters' other pairs".into(),
+                    }
+                }
+            };
+            continue;
+        }
         let scored = verdicts[i].clone();
         let verdict = apply_candidate(db, ea, eb, channels.as_ref(), scored, None, config).await?;
         if let Verdict::Merge { .. } = verdict {
             parents.merge(known.canon(ea.entry_id), known.canon(eb.entry_id));
             run.union(ea.entry_id, eb.entry_id);
+            let root = run.find(ea.entry_id);
+            guard.join(root, if root == ra { rb } else { ra });
         }
         count(&mut stats, &ea.entry_type, &verdict);
+    }
+    if same_disc + outvoted > 0 {
+        info!(
+            "Merge guard: {same_disc} merge(s) of two songs on one disc dropped, \
+             {outvoted} outvoted by their clusters' other pairs"
+        );
     }
     for ((ea, _, _), scored) in to_score.iter().zip(&verdicts) {
         if matches!(scored.verdict, Verdict::Distinct | Verdict::Defer { .. }) {
@@ -4310,6 +4498,14 @@ pub async fn match_db(
     let t_embed = t2.elapsed();
     info!("Embedding phase in {t_embed:.2?}");
 
+    let t5 = Instant::now();
+    let album = album_load::all(db).await?.pairs();
+    info!(
+        "Whole-album step: {} track pair(s) in {:.2?}",
+        album.len(),
+        t5.elapsed()
+    );
+
     let t4 = Instant::now();
     let stats = score_candidates(
         db,
@@ -4322,6 +4518,7 @@ pub async fn match_db(
         config,
         embed_cache.as_deref(),
         None,
+        &album,
     )
     .await?;
     let t_score = t4.elapsed();
@@ -4448,6 +4645,17 @@ async fn match_focus(
     )
     .await?;
     lap.mark("candidates");
+    let mut entries = entries;
+    let album = album_load::focused(db, &focus_entries, config.candidate_max_block)
+        .await?
+        .pairs();
+    let missing: Vec<i64> = album
+        .iter()
+        .flat_map(|&(a, b)| [a, b])
+        .filter(|id| !entries.contains_key(id))
+        .collect();
+    entries.extend(entry_infos_by_ids(db, &missing).await?);
+    lap.mark("album pairs");
     // Every entry the run asks the relation snapshot about is a focus entry
     // or a candidate (clusters are reached through the neighbourhood).
     let known = Arc::new(KnownRelations::load_around(db, entries.keys().copied()).await?);
@@ -4464,6 +4672,7 @@ async fn match_focus(
         config,
         embed_cache.as_deref(),
         Some(candidate_channels),
+        &album,
     )
     .await;
     lap.mark("score");
@@ -4471,14 +4680,14 @@ async fn match_focus(
 }
 
 /// Wall-clock laps for the soft-dedup phases, logged at debug level.
-struct Lap(Instant);
+pub(crate) struct Lap(Instant);
 
 impl Lap {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Instant::now())
     }
 
-    fn mark(&mut self, phase: &str) {
+    pub(crate) fn mark(&mut self, phase: &str) {
         tracing::debug!("softmatch timing: {phase} in {:.2?}", self.0.elapsed());
         self.0 = Instant::now();
     }
@@ -4891,6 +5100,29 @@ mod tests {
     }
 
     #[test]
+    fn a_prolific_artists_songs_still_meet_by_length() {
+        // Sixty songs within five seconds: more than a block holds.
+        let mut entries: HashMap<i64, EntryInfo> = (0..60)
+            .map(|i| {
+                let title = format!("曲{i}");
+                (
+                    i,
+                    titled_entry(i, &title, "musicbrainz", vec![180_000 + 80 * i]),
+                )
+            })
+            .collect();
+        entries.insert(100, titled_entry(100, "Meidai", "spotify", vec![181_400]));
+        entries.insert(101, titled_entry(101, "Other", "spotify", vec![190_000]));
+        for e in entries.values_mut() {
+            e.entry_type = "track".into();
+            e.peer_entry_ids = vec![99];
+        }
+        let candidates = generate_bounded_candidates(&entries, None, 50, 30);
+        assert!(candidates[&(10, 100)].contains("duration_credit"));
+        assert!(!candidates.contains_key(&(10, 101)));
+    }
+
+    #[test]
     fn bounded_candidates_use_partial_release_tracklists() {
         let mut a = titled_entry(1, "Edition A", "musicbrainz", vec![]);
         let mut b = titled_entry(2, "Edition B", "discogs", vec![]);
@@ -5116,6 +5348,7 @@ mod tests {
             &config,
             None,
             Some(channels),
+            &[],
         )
         .await
         .unwrap();
@@ -5135,6 +5368,85 @@ mod tests {
             edition_pairs(detached).await.is_empty(),
             "blocked by different_song"
         );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Two songs on one disc stay apart whatever the script says, also when
+    /// a third entry would join them.
+    #[tokio::test]
+    async fn merges_never_join_two_songs_of_one_disc() {
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let summer = insert_track(&db, "spotify", "s", "Summer Session", 200_000).await;
+        let autumn = insert_track(&db, "spotify", "a", "Autumn Session", 200_000).await;
+        let other = insert_track(&db, "youtube", "o", "Session", 200_000).await;
+        let album = db
+            .insert_entry(Some(crate::providers::types::EntryType::Release))
+            .await
+            .unwrap();
+        db.upsert_stub_pair("spotify", "album", album, None, None)
+            .await
+            .unwrap();
+        for (id, track) in [("s", 3), ("a", 5)] {
+            db.insert_child_edge(
+                "spotify",
+                "album",
+                "spotify",
+                id,
+                Some(1),
+                Some(track),
+                None,
+            )
+            .await
+            .unwrap();
+        }
+
+        let dir = std::env::temp_dir().join(format!("one-disc-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("match.rhai");
+        std::fs::write(&path, r#"fn decide(ctx, a, b) { merge(0.99, "same") }"#).unwrap();
+        let ctx = load_script(path.to_str().unwrap(), None, None, None)
+            .await
+            .unwrap();
+        let known = KnownRelations::load(&db).await.unwrap();
+        let entries = entry_infos_by_ids(&db, &[summer, autumn, other])
+            .await
+            .unwrap();
+        let channels: CandidateChannels = [(summer, autumn), (summer, other), (autumn, other)]
+            .into_iter()
+            .map(|pair| (pair, ChannelMask(1)))
+            .collect();
+        let config = SoftMatchConfig {
+            script_path: path.display().to_string(),
+            apply_relates: true,
+            embed_db_path: None,
+            embed_dim: 256,
+            embed_k: 20,
+            embed_sim_threshold: 0.45,
+            embed_max_pages: 1,
+            candidate_max_block: 50,
+            candidate_ngram_k: 30,
+            verbose_decisions: false,
+            http_client: None,
+            progress: None,
+        };
+        let stats = score_candidates(
+            &db,
+            entries,
+            None,
+            &ctx,
+            &known,
+            &HashMap::new(),
+            &[],
+            &config,
+            None,
+            Some(channels),
+            &[],
+        )
+        .await
+        .unwrap();
+        assert_eq!(stats["track"], [1, 0, 2, 0]);
+        let identity = db.soft_identity_projection().await.unwrap();
+        assert!(!identity.are_same(summer, autumn));
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -5210,6 +5522,7 @@ mod tests {
             &config,
             None,
             Some(channels),
+            &[],
         )
         .await
         .unwrap();
@@ -5311,6 +5624,7 @@ mod tests {
             &config,
             None,
             Some(channels),
+            &[],
         )
         .await
         .unwrap();
@@ -5503,6 +5817,110 @@ mod tests {
             "same year"
         );
         assert_eq!(later("0-XX-XX XX:XX:XX", "2021-03-04"), None, "no year");
+    }
+
+    /// One disc of `titles` on a provider, as the importer stores a tracklist.
+    async fn insert_disc(
+        db: &MusicDb,
+        source: &str,
+        id: &str,
+        titles: &[&str],
+        lens: &[i64],
+    ) -> Vec<i64> {
+        let release = db
+            .insert_entry(Some(crate::providers::types::EntryType::Release))
+            .await
+            .unwrap();
+        db.upsert_stub_pair(source, id, release, None, None)
+            .await
+            .unwrap();
+        let mut tracks = Vec::new();
+        for (i, (title, &ms)) in titles.iter().zip(lens).enumerate() {
+            let track_id = format!("{id}-{i}");
+            tracks.push(insert_track(db, source, &track_id, title, ms).await);
+            db.insert_child_edge(
+                source,
+                id,
+                source,
+                &track_id,
+                Some(1),
+                Some(i as i32 + 1),
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        tracks
+    }
+
+    /// Two providers' discs of the same lengths merge track for track, in
+    /// the online and in the full scan, though the script calls every pair
+    /// distinct and every title but two is in another language.
+    #[tokio::test]
+    async fn album_pairs_merge_whatever_the_script_says() {
+        let lens = [200_000, 215_000, 180_000, 240_000, 199_000];
+        let dir = std::env::temp_dir().join(format!("album-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("match.rhai");
+        std::fs::write(&path, "fn decide(ctx, a, b) { distinct() }").unwrap();
+        let config = SoftMatchConfig {
+            script_path: path.display().to_string(),
+            apply_relates: true,
+            embed_db_path: None,
+            embed_dim: 256,
+            embed_k: 20,
+            embed_sim_threshold: 0.45,
+            embed_max_pages: 1,
+            candidate_max_block: 50,
+            candidate_ngram_k: 30,
+            verbose_decisions: false,
+            http_client: None,
+            progress: None,
+        };
+        for full in [false, true] {
+            let db = MusicDb::new("sqlite::memory:").await.unwrap();
+            let en = insert_disc(
+                &db,
+                "spotify",
+                "en",
+                &["Glider", "Moon", "Three", "Four", "Five"],
+                &lens,
+            )
+            .await;
+            let ja = insert_disc(
+                &db,
+                "musicbrainz",
+                "ja",
+                &["グライダー", "Moon", "三", "四", "five"],
+                &lens.map(|ms| ms + 600),
+            )
+            .await;
+            // The same lengths with other titles share nothing to go on.
+            insert_disc(
+                &db,
+                "musicbrainz",
+                "other",
+                &["a", "b", "c", "d", "e"],
+                &lens,
+            )
+            .await;
+            if full {
+                match_db(&db, &DedupConfig::default(), &[], &config)
+                    .await
+                    .unwrap();
+            } else {
+                backfill_block_key_index(&db).await.unwrap();
+                match_changed_entries(&db, &DedupConfig::default(), &[], &config)
+                    .await
+                    .unwrap();
+            }
+            let identity = db.soft_identity_projection().await.unwrap();
+            for (a, b) in en.iter().zip(&ja) {
+                assert!(identity.are_same(*a, *b), "full scan: {full}");
+            }
+            assert!(!identity.are_same(en[0], en[1]));
+        }
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// Online soft-dedup checks new entries, skips them once checked, and

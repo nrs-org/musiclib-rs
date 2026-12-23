@@ -958,6 +958,23 @@ fn register_memory(m: &mut Module) {
         Ok(Dynamic::from(buf))
     });
 
+    // ffi::f64_array([floats]) -> Buf   (packed `double[]`, freed like any `buf`)
+    m.set_native_fn("f64_array", |vals: rhai::Array| -> RhaiResult {
+        let buf = Buf::new(vals.len() * std::mem::size_of::<f64>())?;
+        let out = buf.0.ptr as *mut f64;
+        for (i, d) in vals.iter().enumerate() {
+            let v = d.as_float().map_err(|_| {
+                err(format!(
+                    "ffi: f64_array expects floats, got {}",
+                    d.type_name()
+                ))
+            })?;
+            // SAFETY: `buf` has `vals.len()` f64 slots.
+            unsafe { out.add(i).write_unaligned(v) };
+        }
+        Ok(Dynamic::from(buf))
+    });
+
     // buf.ptr() -> Ptr, buf.len() -> INT
     FuncRegistration::new("ptr")
         .with_namespace(FnNamespace::Global)

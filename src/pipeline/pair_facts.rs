@@ -23,6 +23,10 @@ const CREDITED_CAP: i64 = 500;
 
 pub struct PairFactsSource {
     conn: Mutex<Connection>,
+    /// Artist entry -> the entry its soft-identity cluster goes by, for
+    /// artists in one: without it a song credited to 角巻わため and its upload
+    /// by "Tsunomaki Watame - Topic" have two different artists.
+    artists: HashMap<i64, i64>,
     cache: Mutex<HashMap<(String, String), Value>>,
 }
 
@@ -57,6 +61,7 @@ impl PairFactsSource {
             )?;
         }
         Ok(Self {
+            artists: artist_clusters(&conn)?,
             conn: Mutex::new(conn),
             cache: Mutex::new(HashMap::new()),
         })
@@ -68,10 +73,38 @@ impl PairFactsSource {
         if let Some(v) = self.cache.lock().unwrap().get(&key) {
             return Ok(v.clone());
         }
-        let v = build(&self.conn.lock().unwrap(), source, identifier)?;
+        let v = build(
+            &self.conn.lock().unwrap(),
+            &self.artists,
+            source,
+            identifier,
+        )?;
         self.cache.lock().unwrap().insert(key, v.clone());
         Ok(v)
     }
+}
+
+/// Every soft-merged artist entry with its cluster's lowest entry id.
+fn artist_clusters(c: &Connection) -> rusqlite::Result<HashMap<i64, i64>> {
+    fn root(parent: &HashMap<i64, i64>, mut id: i64) -> i64 {
+        while let Some(&p) = parent.get(&id).filter(|&&p| p != id) {
+            id = p;
+        }
+        id
+    }
+    let mut parent: HashMap<i64, i64> = HashMap::new();
+    let mut links = c.prepare(
+        "SELECT r.entry_a, r.entry_b FROM entry_relation r JOIN entry e ON e.id = r.entry_a \
+         WHERE r.kind = 'same_identity' AND r.enabled AND e.entry_type = 'artist'",
+    )?;
+    for link in links.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
+        let (a, b): (i64, i64) = link?;
+        let (ra, rb) = (root(&parent, a), root(&parent, b));
+        for id in [a, b, ra, rb] {
+            parent.insert(id, ra.min(rb));
+        }
+    }
+    Ok(parent.keys().map(|&id| (id, root(&parent, id))).collect())
 }
 
 fn entry_of(c: &Connection, s: &str, i: &str) -> rusqlite::Result<Option<i64>> {
@@ -110,6 +143,31 @@ fn best_name(c: &Connection, s: &str, i: &str) -> rusqlite::Result<Option<String
     Ok(None)
 }
 
+fn cluster(artists: &HashMap<i64, i64>, entry: Option<i64>) -> Option<i64> {
+    entry.map(|e| *artists.get(&e).unwrap_or(&e))
+}
+
+/// `(entry id, name)` of a pair's main listed artists, in credit order.
+fn main_artists(
+    c: &Connection,
+    artists: &HashMap<i64, i64>,
+    s: &str,
+    i: &str,
+) -> rusqlite::Result<Vec<(Option<i64>, Option<String>)>> {
+    let rows: Vec<(String, String, Option<i64>)> = c
+        .prepare_cached(
+            "SELECT c.artist_source, c.artist_identifier, es.entry_id FROM contribution c \
+             LEFT JOIN entry_source es ON es.source = c.artist_source AND es.identifier = c.artist_identifier \
+             WHERE c.source = ?1 AND c.identifier = ?2 AND c.role = 'listed_artist' AND c.main_artist \
+             ORDER BY c.id",
+        )?
+        .query_map(params![s, i], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    rows.into_iter()
+        .map(|(s, i, e)| Ok((cluster(artists, e), best_name(c, &s, &i)?)))
+        .collect()
+}
+
 /// A pair's first name in `names` order, as a correlated subquery over the
 /// pair columns `{s}`/`{i}` of the enclosing query.
 fn first_name_sql(s: &str, i: &str) -> String {
@@ -122,7 +180,7 @@ fn first_name_sql(s: &str, i: &str) -> String {
 // Related pairs (artists, parents, children, credited items) are resolved to
 // entry ids, types and names with joins in the listing query itself rather
 // than a query per related pair: an artist lists up to CREDITED_CAP items.
-fn build(c: &Connection, s: &str, i: &str) -> anyhow::Result<Value> {
+fn build(c: &Connection, artists: &HashMap<i64, i64>, s: &str, i: &str) -> anyhow::Result<Value> {
     type SourceRow = (
         Option<i64>,
         Option<String>,
@@ -184,6 +242,16 @@ fn build(c: &Connection, s: &str, i: &str) -> anyhow::Result<Value> {
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
+    // A track credited only through its release (most Spotify and Discogs
+    // tracks) also lists that release's main artists.
+    let uncredited_track = entry_type.as_deref() == Some("track")
+        && !contributions.iter().any(|(_, _, role, main, _, _)| {
+            *main
+                || matches!(
+                    role.as_deref(),
+                    Some("listed_artist" | "uploader" | "vocal")
+                )
+        });
     let contributions: Vec<Value> = contributions
         .into_iter()
         .map(|(as_, ai, role, main, artist_entry, own_name)| {
@@ -195,7 +263,7 @@ fn build(c: &Connection, s: &str, i: &str) -> anyhow::Result<Value> {
             };
             Ok(json!({
                 "artist": [as_, ai],
-                "artist_entry_id": artist_entry,
+                "artist_entry_id": cluster(artists, artist_entry),
                 "artist_name": artist_name,
                 "role": role,
                 "main": main,
@@ -209,20 +277,31 @@ fn build(c: &Connection, s: &str, i: &str) -> anyhow::Result<Value> {
         Option<i64>,
         Option<i64>,
         Option<String>,
+        String,
+        String,
     );
     let parents: Vec<Value> = c
         .prepare_cached(&format!(
-            "SELECT es.entry_id, e.entry_type, ch.disc_no, ch.track_no, {} FROM entry_child ch \
+            "SELECT es.entry_id, e.entry_type, ch.disc_no, ch.track_no, {}, \
+             ch.parent_source, ch.parent_identifier FROM entry_child ch \
              LEFT JOIN entry_source es ON es.source = ch.parent_source AND es.identifier = ch.parent_identifier \
              LEFT JOIN entry e ON e.id = es.entry_id \
              WHERE ch.child_source = ?1 AND ch.child_identifier = ?2",
             first_name_sql("ch.parent_source", "ch.parent_identifier"),
         ))?
         .query_map(params![s, i], |r| {
-            let (e, t, disc, track, name): ParentRow =
-                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
-            Ok(json!({"entry_id": e, "entry_type": t, "disc": disc, "track": track, "name": name}))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
         })?
+        .collect::<rusqlite::Result<Vec<ParentRow>>>()?
+        .into_iter()
+        .map(|(e, t, disc, track, name, ps, pi)| {
+            let mut v =
+                json!({"entry_id": e, "entry_type": t, "disc": disc, "track": track, "name": name});
+            if uncredited_track && t.as_deref() == Some("release") {
+                v["artists"] = json!(main_artists(c, artists, &ps, &pi)?);
+            }
+            Ok(v)
+        })
         .collect::<rusqlite::Result<_>>()?;
 
     let children: Vec<Value> = c
@@ -276,6 +355,23 @@ fn build(c: &Connection, s: &str, i: &str) -> anyhow::Result<Value> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn soft_merged_artists_go_by_one_entry() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE entry (id INTEGER, entry_type TEXT);
+             CREATE TABLE entry_relation (entry_a INTEGER, entry_b INTEGER, kind TEXT, enabled INTEGER);
+             INSERT INTO entry VALUES (1,'artist'),(2,'artist'),(3,'artist'),(4,'artist'),(5,'artist'),
+                 (6,'artist'),(8,'track'),(9,'track');
+             INSERT INTO entry_relation VALUES (3,4,'same_identity',1),(1,2,'same_identity',1),
+                 (2,4,'same_identity',1),(5,6,'same_identity',0),(8,9,'same_identity',1);",
+        )
+        .unwrap();
+        let mut got: Vec<_> = artist_clusters(&c).unwrap().into_iter().collect();
+        got.sort_unstable();
+        assert_eq!(got, [(1, 1), (2, 1), (3, 1), (4, 1)]);
+    }
+
     /// Golden check against the Python reference facts
     /// (learned-matcher's `train/export_parity.py`), when the gitignored
     /// snapshot and fixture are present.
@@ -292,7 +388,9 @@ mod tests {
             );
             return;
         }
-        let src = PairFactsSource::open(&db).unwrap();
+        let mut src = PairFactsSource::open(&db).unwrap();
+        // The reference lists raw entry ids.
+        src.artists.clear();
         let mut n = 0;
         for line in std::fs::read_to_string(fixture).unwrap().lines() {
             let want: Value = serde_json::from_str(line).unwrap();
@@ -309,6 +407,7 @@ mod tests {
             g.as_object_mut().unwrap().remove("credited_names");
             for p in g["parents"].as_array_mut().unwrap() {
                 p.as_object_mut().unwrap().remove("name");
+                p.as_object_mut().unwrap().remove("artists");
             }
             for k in ["parents", "children"] {
                 for v in [&mut g, &mut w] {
