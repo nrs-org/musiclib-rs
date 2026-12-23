@@ -133,7 +133,7 @@ User=soloist
 StateDirectory=soloist
 ProtectProc=invisible
 Environment=PULSE_SERVER=unix:$pulse_socket
-Environment=PULSE_LATENCY_MSEC=100
+Environment=PULSE_LATENCY_MSEC=250
 ExecStart=/bin/sh -c 'exec $root/bin/soloist --api-key "\$(cat /etc/soloist/api-key)" --device-name $name --data-dir $data --ws $ws --initial-volume 100 --cache-size $cache_mb'
 Restart=on-failure
 RestartSec=5
@@ -202,7 +202,7 @@ User=soloist
 StateDirectory=soloist
 ProtectProc=invisible
 Environment=PULSE_SERVER=unix:$pulse_socket
-Environment=PULSE_LATENCY_MSEC=100
+Environment=PULSE_LATENCY_MSEC=250
 ExecStart=/bin/sh -c 'exec $root/bin/soloist --api-key "\$(cat /etc/soloist/api-key)" --device-name $name --data-dir $data --ws $ws --initial-volume 100 --cache-size $cache_mb'
 Restart=on-failure
 RestartSec=5
