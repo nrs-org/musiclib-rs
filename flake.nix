@@ -44,6 +44,17 @@
           musiclib-edge-discord = pkgs.callPackage ./nix/edge-discord.nix { inherit musiclib-edge; };
           default = musiclib;
         }
+        # The edge for an ARM box (`./deploy-edge`), cross-compiled on the PC.
+        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          musiclib-edge-aarch64 =
+            let
+              cross = pkgs.pkgsCross.aarch64-multiplatform;
+            in
+            cross.callPackage ./nix/musiclib-edge.nix {
+              craneLib = crane.mkLib cross;
+              ui-css = pkgs.callPackage ./nix/ui-css.nix { };
+            };
+        }
       );
 
       # The edge server on a NixOS VPS (docs/plan-edge-server.md).

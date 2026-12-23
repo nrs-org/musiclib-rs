@@ -39,9 +39,16 @@ cleanup() {
 trap cleanup EXIT
 ssh "${ssh_options[@]}" -o ControlPersist=300 -MNf "$host"
 remote() { ssh "${ssh_options[@]}" -o BatchMode=yes -T "$host" "$@"; }
+remote_sudo() {
+  if remote "sudo -n true" 2>/dev/null; then
+    remote "sudo -n $*"
+  else
+    ssh "${ssh_options[@]}" -t "$host" "sudo $*"
+  fi
+}
 
 status() {
-  echo "== VPS service"
+  echo "== Edge service"
   remote "systemctl is-active $unit" || true
   echo "== helper (account status, as the helper sees it)"
   remote "curl -fsS --max-time 10 http://127.0.0.1:$helper_port/account" || echo "(helper not reachable)"
@@ -51,23 +58,31 @@ status() {
     -d '{\"method\":\"GET\",\"url\":\"https://www.youtube.com/generate_204\"}'" || true
 }
 
-# Builds the helper here and pins it at $root on the VPS.
+# Builds the helper and pins it at $root on the edge host.
 push() {
-  echo "Building ytmusicapi-server…"
-  local pkg
-  pkg=$(nix build .#ytmusicapi-server --no-link --print-out-paths)
-  [[ $pkg =~ ^/nix/store/[a-z0-9]{32}-ytmusicapi-server$ && -x $pkg/bin/ytmusicapi-server ]] \
+  local arch pkg
+  arch=$(remote "uname -m")
+  echo "Building ytmusicapi-server for $arch…"
+  if [[ $arch == aarch64 ]]; then
+    pkg=$(NIX_SSHOPTS="-F $config -S $socket" nix build --eval-store auto --store "ssh-ng://$host" \
+      .#packages.aarch64-linux.ytmusicapi-server --no-link --print-out-paths)
+  else
+    pkg=$(nix build .#ytmusicapi-server --no-link --print-out-paths)
+  fi
+  [[ $pkg =~ ^/nix/store/[a-z0-9]{32}-ytmusicapi-server$ ]] \
     || { echo "Unexpected Nix output: $pkg" >&2; exit 1; }
-  nix path-info -r "$pkg" | grep -v -- '-ytmusicapi-server$' \
-    | remote 'xargs -r -n1 nix-store --realise >/dev/null || true'
-  NIX_SSHOPTS="-F $config -S $socket" nix copy --no-check-sigs --substitute-on-destination \
-    --to "ssh://$host?remote-program=sudo%20-n%20nix-store" "$pkg"
-  remote "sudo -n mkdir -p $(dirname "$root") && sudo -n nix-store --realise $pkg --add-root $root >/dev/null"
+  if ! remote "test -x $pkg/bin/ytmusicapi-server"; then
+    nix path-info -r "$pkg" | grep -v -- '-ytmusicapi-server$' \
+      | remote 'xargs -r -n1 nix-store --realise >/dev/null || true'
+    NIX_SSHOPTS="-F $config -S $socket" nix copy --no-check-sigs --substitute-on-destination \
+      --to "ssh://$host?remote-program=sudo%20-n%20nix-store" "$pkg"
+  fi
+  remote_sudo "sh -c 'mkdir -p $(dirname "$root") && /nix/var/nix/profiles/default/bin/nix-store --realise $pkg --add-root $root >/dev/null'"
 }
 
 update() {
   push
-  remote "sudo -n systemctl restart $unit"
+  remote_sudo "systemctl restart $unit"
   sleep 3
   status
 }
@@ -75,9 +90,16 @@ update() {
 cookies() {
   local file=${1:-${YOUTUBE_COOKIES_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/musiclib-rs/youtube-cookies.txt}}
   [[ -r $file ]] || { echo "No cookies file at $file." >&2; exit 1; }
-  remote "sudo -n install -d -m 750 -o ytmusicapi -g ytmusicapi $data && sudo -n install -m 600 -o ytmusicapi -g ytmusicapi /dev/stdin $data/youtube-cookies.txt" < "$file"
-  remote "sudo -n systemctl restart $unit"
-  echo "Copied $file to the VPS."
+  if remote "sudo -n true" 2>/dev/null; then
+    remote "sudo -n install -d -m 750 -o ytmusicapi -g ytmusicapi $data && sudo -n install -m 600 -o ytmusicapi -g ytmusicapi /dev/stdin $data/youtube-cookies.txt" < "$file"
+    remote "sudo -n systemctl restart $unit"
+  else
+    local tmp
+    tmp=$(remote "mktemp /tmp/yt-cookies.XXXXXX")
+    remote "chmod 600 '$tmp' && cat > '$tmp'" < "$file"
+    remote_sudo "sh -c 'install -d -m 750 -o ytmusicapi -g ytmusicapi $data && install -m 600 -o ytmusicapi -g ytmusicapi \"$tmp\" $data/youtube-cookies.txt && rm -f \"$tmp\" && systemctl restart $unit'"
+  fi
+  echo "Copied $file to the edge host."
 }
 
 setup() {

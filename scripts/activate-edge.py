@@ -2,7 +2,9 @@
 
 import fcntl
 import json
+import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -16,6 +18,14 @@ SERVICE = "musiclib-edge.service"
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+def root_prefix():
+    return [] if os.geteuid() == 0 else ["sudo", "-n"]
+
+
+def nix_store_bin():
+    return shutil.which("nix-store") or "/nix/var/nix/profiles/default/bin/nix-store"
+
+
 def installed(root):
     if not root.is_symlink():
         raise RuntimeError(f"Expected an existing Nix symlink at {root}")
@@ -23,7 +33,7 @@ def installed(root):
 
 
 def pin(root, package):
-    subprocess.run(["sudo", "-n", "nix-store", "--realise", str(package),
+    subprocess.run(root_prefix() + [nix_store_bin(), "--realise", str(package),
                     "--add-root", str(root)], check=True, stdout=subprocess.DEVNULL)
     if installed(root) != package:
         raise RuntimeError(f"{root} did not switch to {package}")
@@ -47,7 +57,7 @@ def healthy(check_spotify):
 
 
 def restart(check_spotify):
-    subprocess.run(["sudo", "-n", "systemctl", "restart", SERVICE], check=True)
+    subprocess.run(root_prefix() + ["systemctl", "restart", SERVICE], check=True)
     deadline = time.monotonic() + 45
     while not healthy(check_spotify):
         if time.monotonic() >= deadline:

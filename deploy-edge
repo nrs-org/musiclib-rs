@@ -3,7 +3,9 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 config="${XDG_CONFIG_HOME:-$HOME/.config}/musiclib-rs/deploy.ssh"
+signing_key="${XDG_CONFIG_HOME:-$HOME/.config}/musiclib-rs/nix-signing.sec"
 host=musiclib-deploy
+package="${EDGE_PACKAGE:-.#musiclib-edge-aarch64}"
 usage() { echo "Usage: $0 [--dry-run | --rollback]"; }
 if (( $# > 1 )); then usage >&2; exit 2; fi
 case "${1:-}" in
@@ -32,9 +34,13 @@ trap cleanup EXIT
 
 target=--rollback
 if [[ ${1:-} != --rollback ]]; then
-  echo "Building musiclib-edge with Discord…"
-  target=$(nix build --impure .#musiclib-edge-discord --out-link "$work/result" --print-out-paths)
-  [[ $target =~ ^/nix/store/[a-z0-9]{32}-musiclib-edge-discord-[a-zA-Z0-9.+_-]+$ && -x $target/bin/musiclib-edge ]] || {
+  echo "Building ${package}…"
+  nix_args=(build "$package" --out-link "$work/result" --print-out-paths)
+  if [[ "$package" == *discord* ]]; then
+    nix_args=(build --impure "$package" --out-link "$work/result" --print-out-paths)
+  fi
+  target=$(nix "${nix_args[@]}")
+  [[ $target =~ ^/nix/store/[a-z0-9]{32}-musiclib-edge(-[a-zA-Z0-9.+_-]+)?$ && -x $target/bin/musiclib-edge ]] || {
     echo "Unexpected Nix output: $target" >&2
     exit 1
   }
@@ -48,9 +54,24 @@ fi
 
 ssh "${ssh_options[@]}" -o ControlPersist=120 -o ServerAliveInterval=15 -MNf "$host"
 if [[ $target != --rollback ]]; then
-  echo "Copying the build to the VPS…"
-  NIX_SSHOPTS="-S $socket -oBatchMode=yes -oProxyCommand=false" nix copy \
-    --to "ssh://$host?remote-program=sudo%20-n%20nix-store" "$target"
+  echo "Copying the build to the edge host…"
+  if [[ -r "$signing_key" ]]; then
+    nix store sign -k "$signing_key" -r "$target"
+    NIX_SSHOPTS="-F $config -S $socket -oBatchMode=yes -oProxyCommand=false" nix copy \
+      --substitute-on-destination --to "ssh-ng://$host" "$target"
+  else
+    NIX_SSHOPTS="-S $socket -oBatchMode=yes -oProxyCommand=false" nix copy \
+      --to "ssh://$host?remote-program=sudo%20-n%20nix-store" "$target"
+  fi
 fi
 echo "Activating and checking the edge player…"
-ssh "${ssh_options[@]}" -o BatchMode=yes -T "$host" python3 - "$target" < scripts/activate-edge.py
+if ssh "${ssh_options[@]}" -o BatchMode=yes -T "$host" sudo -n true 2>/dev/null; then
+  ssh "${ssh_options[@]}" -o BatchMode=yes -T "$host" python3 - "$target" < scripts/activate-edge.py
+else
+  remote_script=$(ssh "${ssh_options[@]}" -o BatchMode=yes -T "$host" mktemp /tmp/activate-edge.XXXXXX)
+  ssh "${ssh_options[@]}" -o BatchMode=yes -T "$host" "cat > '$remote_script'" < scripts/activate-edge.py
+  rc=0
+  ssh "${ssh_options[@]}" -t "$host" "sudo python3 '$remote_script' '$target'" || rc=$?
+  ssh "${ssh_options[@]}" -o BatchMode=yes -T "$host" "rm -f '$remote_script'" >/dev/null 2>&1 || true
+  exit "$rc"
+fi

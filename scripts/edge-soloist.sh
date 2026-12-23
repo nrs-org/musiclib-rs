@@ -19,11 +19,11 @@ set -euo pipefail
 
 config="${XDG_CONFIG_HOME:-$HOME/.config}/musiclib-rs/deploy.ssh"
 host=musiclib-deploy
-ws=${SOLOIST_WS:-100.125.208.110:9090}
-name=${SOLOIST_NAME:-vps-soloist}
+ws=${SOLOIST_WS:-100.120.163.9:9090}
+name=${SOLOIST_NAME:-fraude-soloist}
 key_file=${SOLOIST_KEY_FILE:-$HOME/.config/soloist/api-key}
-root=/opt/soloist       # GC root of the running build on the VPS
-data=/var/lib/soloist   # its data directory on the VPS
+root=/opt/soloist       # GC root of the running build on the edge host
+data=/var/lib/soloist   # its data directory on the edge host
 unit=soloist.service
 
 usage() { echo "Usage: $0 setup|status|update|reauth" >&2; exit 2; }
@@ -41,36 +41,52 @@ trap cleanup EXIT
 # One connection, so the key passphrase is asked once.
 ssh "${ssh_options[@]}" -o ControlPersist=300 -MNf "$host"
 remote() { ssh "${ssh_options[@]}" -o BatchMode=yes -T "$host" "$@"; }
+remote_sudo() {
+  if remote "sudo -n true" 2>/dev/null; then
+    remote "sudo -n $*"
+  else
+    ssh "${ssh_options[@]}" -t "$host" "sudo $*"
+  fi
+}
 
 status() {
-  echo "== VPS service"
+  echo "== Edge service"
   remote "systemctl is-active $unit; $root/bin/soloist -V 2>&1 | head -2" || true
   echo "== login (soloist ctl status)"
   remote "$root/bin/soloist ctl -w $ws status" || echo "(daemon not reachable)"
 }
 
-# Puts `$1` (a Soloist store path) on the VPS and pins it at $root.
+# Puts `$1` (a Soloist store path) on the edge host and pins it at $root.
 push_pkg() {
   local pkg=$1
-  [[ $pkg =~ ^/nix/store/[a-z0-9]{32}-soloist-[0-9.]+$ && -x $pkg/bin/soloist ]] \
+  [[ $pkg =~ ^/nix/store/[a-z0-9]{32}-soloist-[0-9.]+$ ]] \
     || { echo "Not a Soloist store path: $pkg" >&2; exit 1; }
-  echo "Deploying $pkg ($("$pkg/bin/soloist" -V 2>&1 | head -2 | tr '\n' ' '))"
-  # The VPS fetches the dependencies itself; only Soloist is sent from here.
-  nix path-info -r "$pkg" | grep -v -- '-soloist-' \
-    | remote 'xargs -r -n1 nix-store --realise >/dev/null || true'
-  NIX_SSHOPTS="-F $config -S $socket" nix copy --no-check-sigs --substitute-on-destination \
-    --to "ssh://$host?remote-program=sudo%20-n%20nix-store" "$pkg"
-  remote "sudo -n mkdir -p $(dirname "$root") && sudo -n nix-store --realise $pkg --add-root $root >/dev/null"
+  echo "Deploying $pkg"
+  if ! remote "test -x $pkg/bin/soloist"; then
+    nix path-info -r "$pkg" | grep -v -- '-soloist-' \
+      | remote 'xargs -r -n1 nix-store --realise >/dev/null || true'
+    NIX_SSHOPTS="-F $config -S $socket" nix copy --no-check-sigs --substitute-on-destination \
+      --to "ssh://$host?remote-program=sudo%20-n%20nix-store" "$pkg"
+  fi
+  remote_sudo "sh -c 'mkdir -p $(dirname "$root") && /nix/var/nix/profiles/default/bin/nix-store --realise $pkg --add-root $root >/dev/null'"
 }
 
 update() {
   local pkg=${SOLOIST_PKG:-}
   if [[ -z $pkg ]]; then
-    echo "Building the current nixpkgs#soloist…"
-    pkg=$(nix build nixpkgs#soloist --no-link --print-out-paths)
+    local arch
+    arch=$(remote "uname -m")
+    echo "Building the current nixpkgs#soloist for $arch…"
+    if [[ $arch == aarch64 ]]; then
+      pkg=$(NIXPKGS_ALLOW_UNFREE=1 NIX_SSHOPTS="-F $config -S $socket" nix build --impure \
+        --eval-store auto --store "ssh-ng://$host" \
+        nixpkgs#legacyPackages.aarch64-linux.soloist --no-link --print-out-paths)
+    else
+      pkg=$(NIXPKGS_ALLOW_UNFREE=1 nix build --impure nixpkgs#soloist --no-link --print-out-paths)
+    fi
   fi
   push_pkg "$pkg"
-  remote "sudo -n systemctl restart $unit"
+  remote_sudo "systemctl restart $unit"
   sleep 5
   status
 }
