@@ -11,6 +11,9 @@ if (Native.available) {
   configure();
   // The server or the provider order changed: the service follows.
   setInterval(configure, 30_000);
+  // Android may have stopped the service while the app was away: start it now.
+  document.addEventListener("visibilitychange", () => document.hidden || configure());
+  window.addEventListener("nativeplayerneeded", configure);
 
   let claimed = false;
   // A server switch must reach the service now, not at the next 30 s tick:
@@ -23,8 +26,9 @@ if (Native.available) {
     // This page's own device is silent here, so playback landing on it is
     // always wrong: hand it to the native device. Otherwise claim an idle
     // session once per page load, and leave a device the user chose alone.
+    // Playing on no device is a play pressed here while the service was away.
     const onPage = snap.active_device === Remote.deviceId;
-    const idle = !snap.active_device && !claimed;
+    const idle = !snap.active_device && (snap.playing || !claimed);
     if (!onPage && !idle) return;
     claimed = true;
     if (performance.now() - lastTransfer < 3000) return;

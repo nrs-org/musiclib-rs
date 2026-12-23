@@ -84,6 +84,17 @@ class PlaybackService : MediaSessionService() {
             shutDown()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_WAKE) {
+            // The app came to the screen. onCreate has already started the device
+            // if Android had killed this service.
+            val d = device
+            if (d == null) {
+                stopSelf(startId) // no server known yet: the page configures one
+                return START_NOT_STICKY
+            }
+            d.reconnectIfSilent(20_000)
+            holdForeground()
+        }
         if (intent?.action == ACTION_CONFIGURE) {
             val server = intent.getStringExtra(EXTRA_SERVER)
             val id = intent.getStringExtra(EXTRA_DEVICE)
@@ -230,6 +241,8 @@ class PlaybackService : MediaSessionService() {
         private const val HOLD_CHANNEL = "hold"
         private const val MEDIA3_NOTIFICATION = 1001
         const val ACTION_STOP = "app.musiclib.STOP"
+        /** The app is on screen: have the device connected now, not when its timeouts run out. */
+        const val ACTION_WAKE = "app.musiclib.WAKE"
         private const val SPOTIFY_NOTIFICATION = 7301
         const val ACTION_CONFIGURE = "app.musiclib.CONFIGURE"
         const val EXTRA_SERVER = "server"

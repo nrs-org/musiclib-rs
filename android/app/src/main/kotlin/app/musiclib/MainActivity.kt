@@ -201,6 +201,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        runCatching { startService(Intent(this, PlaybackService::class.java).setAction(PlaybackService.ACTION_WAKE)) }
+    }
+
     override fun onDestroy() {
         web.destroy()
         super.onDestroy()

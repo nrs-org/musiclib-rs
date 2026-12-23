@@ -16,6 +16,12 @@ import { Native } from "./native-bridge.js";
 // its embed really did (`report`).
 /** How long a tapped control shows as pending before giving up on a snapshot. */
 const PENDING_MS = 6000;
+/** How long a command that starts playback waits for the shell's player to connect. */
+const PLAYER_WAIT_MS = 20_000;
+/** Commands that make their sender the active device when there is none (`claim_if_idle`). */
+const STARTS_PLAYBACK = new Set([
+  "play", "toggle", "next", "prev", "jump", "set_queue", "queue", "shuffle_library", "replace_current", "select_source",
+]);
 
 export const Remote = (() => {
   const DEVICE_KEY = "playback_device_id";
@@ -77,7 +83,7 @@ export const Remote = (() => {
   const pendingEls = new Set();
   let pendingTimer = 0;
   const emit = (snap) => {
-    for (const fn of listeners) fn(snap);
+    for (const fn of [...listeners]) fn(snap); // a copy: a listener may remove itself
   };
   const clearPending = () => {
     for (const e of pendingEls) e.removeAttribute("data-pending");
@@ -115,7 +121,7 @@ export const Remote = (() => {
    * produce, shown at once and replaced by the server's own when it
    * arrives (or put back if the command fails or nothing comes).
    */
-  function command(cmd, opts = {}) {
+  async function command(cmd, opts = {}) {
     const { el, predict } = opts;
     if (el) {
       el.setAttribute("data-pending", "");
@@ -126,6 +132,7 @@ export const Remote = (() => {
       emit(snapshot);
     }
     clearTimeout(pendingTimer);
+    pendingTimer = 0;
     const revert = () => {
       clearPending();
       if (confirmed && snapshot !== confirmed) {
@@ -133,10 +140,42 @@ export const Remote = (() => {
         emit(snapshot);
       }
     };
-    pendingTimer = window.setTimeout(revert, PENDING_MS);
-    return postJson("/api/playback/command", { device_id: deviceId, ...cmd }).catch((err) => {
+    try {
+      if (needsPlayer(cmd)) await playerOnline();
+      clearTimeout(pendingTimer); // another command may have set it meanwhile
+      pendingTimer = window.setTimeout(revert, PENDING_MS);
+      // Sent as the device that plays: in the native shell that isn't this
+      // page, which would otherwise become the active device and stay silent.
+      return await postJson("/api/playback/command", { device_id: playHereId, ...cmd });
+    } catch (err) {
       revert();
       throw err;
+    }
+  }
+
+  // ---- the native shell's player may still be connecting ----
+  // After the phone slept this page is back before the shell's service is.
+  const isOnline = () => !!confirmed?.devices?.some((d) => d.id === playHereId);
+
+  function needsPlayer(cmd) {
+    if (!Native.available || isOnline()) return false;
+    if (cmd.type === "transfer") return cmd.to === playHereId;
+    const active = confirmed?.active_device;
+    return STARTS_PLAYBACK.has(cmd.type) && (!active || active === deviceId);
+  }
+
+  /** Resolves once the server lists the shell's player; rejects after `PLAYER_WAIT_MS`. */
+  function playerOnline() {
+    window.dispatchEvent(new Event("nativeplayerneeded"));
+    return new Promise((resolve, reject) => {
+      const done = (settle) => {
+        clearTimeout(timer);
+        listeners.splice(listeners.indexOf(check), 1);
+        settle();
+      };
+      const check = () => isOnline() && done(resolve);
+      const timer = setTimeout(() => done(() => reject(new Error("this phone's player isn't connected to the server"))), PLAYER_WAIT_MS);
+      listeners.push(check);
     });
   }
 

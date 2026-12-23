@@ -27,6 +27,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
@@ -113,6 +115,10 @@ class PlaybackDevice(
 
     @Volatile private var running = false
     private var sse: Thread? = null
+    @Volatile private var sseConn: HttpURLConnection? = null
+    /** When the server was last heard (it pings every 15 s). Counts time asleep. */
+    @Volatile private var lastHeard = SystemClock.elapsedRealtime()
+    private val sseRetryNow = Semaphore(0)
     // Makes YouTube requests for the server's helper (docs/plan-yt-relay.md).
     private val relay = RelayWorker(server, deviceId)
 
@@ -177,6 +183,7 @@ class PlaybackDevice(
 
     private val progressTick = object : Runnable {
         override fun run() {
+            reconnectIfSilent(SILENT_MS)
             if (ready && player.isPlaying) playLog.progress(player.currentPosition / 1000.0)
             // The server hears position every other tick, like the page.
             if (ready && player.isPlaying && player.duration > 0 && tick++ % 2 == 0) {
@@ -195,6 +202,7 @@ class PlaybackDevice(
     companion object {
         private const val TAG = "musiclib"
         private const val MAX_SKIPS = 3
+        private const val SILENT_MS = 45_000L
         private const val SOURCES_TTL_MS = 5 * 60_000L
         private const val STREAM_FAIL_RETRY_MS = 30_000L
         /** Stream URLs are bound to a short lifetime; YouTube's last hours, the rest less. */
@@ -240,6 +248,22 @@ class PlaybackDevice(
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
+    /**
+     * Opens the event feed again when nothing was heard for [silentMs]. After
+     * the phone slept its socket is dead, but the read timeout doesn't count
+     * the time asleep: for most of a minute the server wouldn't list this
+     * device, and nothing could be played on it.
+     */
+    fun reconnectIfSilent(silentMs: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (!running || now - lastHeard < silentMs) return
+        lastHeard = now // give the new connection its time
+        Log.i(TAG, "event stream: silent, reconnecting")
+        sseRetryNow.release()
+        val stale = sseConn ?: return
+        Thread({ runCatching { stale.disconnect() } }, "musiclib-sse-close").start() // no sockets on the main thread
+    }
+
     private fun runSse() {
         var backoff = 1000L
         while (running) {
@@ -249,11 +273,14 @@ class PlaybackDevice(
                 c.setRequestProperty("Accept", "text/event-stream")
                 c.connectTimeout = 10_000
                 c.readTimeout = 40_000 // the server pings every 15 s
+                sseConn = c
                 val data = StringBuilder()
                 c.inputStream.bufferedReader().useLines { lines ->
                     backoff = 1000L
+                    sseRetryNow.drainPermits()
                     for (line in lines) {
                         if (!running) break
+                        lastHeard = SystemClock.elapsedRealtime()
                         if (line.startsWith("data:")) data.append(line.removePrefix("data:").trimStart())
                         else if (line.isEmpty() && data.isNotEmpty()) {
                             val text = data.toString()
@@ -267,8 +294,8 @@ class PlaybackDevice(
                 Log.w(TAG, "event stream: ${e.javaClass.simpleName}: ${e.message}")
             }
             if (!running) return
-            try { Thread.sleep(backoff) } catch (_: InterruptedException) { return }
-            backoff = (backoff * 2).coerceAtMost(15_000)
+            val now = try { sseRetryNow.tryAcquire(backoff, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return }
+            backoff = if (now) 1000L else (backoff * 2).coerceAtMost(15_000)
         }
     }
 
