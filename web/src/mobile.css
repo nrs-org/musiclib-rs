@@ -17,6 +17,19 @@ body { overflow-x: clip; }
 
 /* No 300ms tap delay, no double-tap zoom on controls. */button, a, input, select, summary, label, [role="button"], [role="tab"], [role="option"] { touch-action: manipulation; }
 
+/* daisyUI 5 opts <select> into `appearance: base-select`, which replaces
+   Android WebView's native picker dialog with a broken top-layer popover.
+   Keep `appearance: none` so the OS opens its native picker while preserving
+   daisyUI's border, padding, and chevron. */
+:is(.select, .select select) {
+  -webkit-appearance: none;
+  appearance: none;
+}
+:is(.select, .select select) option {
+  background-color: var(--color-base-100);
+  color: var(--color-base-content);
+}
+
 /* Tapping a control should not start a text selection or a callout. */button,
 .nav-item,
 .bar-btn,
