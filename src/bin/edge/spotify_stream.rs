@@ -61,6 +61,8 @@ const END_DRAIN_DELAY: Duration = Duration::from_millis(450);
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long startup waits for a seek to settle before capturing PCM.
 const SEEK_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long fast-resume waits before falling back to a full track reload.
+const FAST_RESUME_TIMEOUT: Duration = Duration::from_millis(1200);
 /// Poll interval while watching a playing track for completion.
 const WATCH_POLL: Duration = Duration::from_millis(1500);
 /// Bounded channel of encoded Ogg/Opus chunks (~2-3 s cushion at 160 kbps).
@@ -127,10 +129,21 @@ struct ActiveStream {
     cancel: watch::Sender<Option<CancelReason>>,
 }
 
+#[derive(Clone, Debug, Default)]
+struct LastLoaded {
+    track_id: Option<String>,
+    duration_ms: u64,
+    /// Approximate track position last seen on Soloist (for skipping redundant seeks on resume).
+    last_pos_ms: u64,
+    /// True once volume=100 & repeat=off have been configured on Soloist.
+    configured: bool,
+}
+
 pub struct Streamer {
     config: Option<Config>,
     next_id: AtomicU64,
     active: Mutex<Option<ActiveStream>>,
+    last: Mutex<LastLoaded>,
     /// Serializes Soloist startup commands across rapid skips/seeks.
     start_lock: tokio::sync::Mutex<()>,
 }
@@ -145,6 +158,7 @@ impl Streamer {
             config,
             next_id: AtomicU64::new(1),
             active: Mutex::new(None),
+            last: Mutex::new(LastLoaded::default()),
             start_lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -271,54 +285,134 @@ impl Streamer {
         }
 
         let mut ws = cfg.connect_soloist().await?;
-        let prev_state = get_state(&mut ws).await.ok();
-        let prev_id = prev_state.as_ref().and_then(|s| s.track_id.clone());
+        let last = self.last.lock().unwrap().clone();
+        let prev_id = last.track_id.clone();
 
-        // Silence anything stale and make sure Soloist outputs full-scale audio once.
-        ws.send(json!({ "command": "pause" })).await?;
-        ws.send(json!({ "command": "set_volume", "volume": 100 }))
-            .await?;
-        ws.send(json!({ "command": "set_repeat_context", "enabled": false }))
-            .await?;
-        ws.send(json!({ "command": "set_repeat_track", "enabled": false }))
-            .await?;
+        // Only configure volume and repeat once (avoids 3 extra commands on every track/seek).
+        if !last.configured {
+            ws.send(json!({ "command": "set_volume", "volume": 100 }))
+                .await?;
+            ws.send(json!({ "command": "set_repeat_context", "enabled": false }))
+                .await?;
+            ws.send(json!({ "command": "set_repeat_track", "enabled": false }))
+                .await?;
+            self.last.lock().unwrap().configured = true;
+        }
 
         let uri = format!("spotify:track:{requested_id}");
+        let same_track = prev_id.as_deref() == Some(requested_id.as_str());
         let mut eos_tx_opt: Option<oneshot::Sender<()>> = None;
         let mut audio_rx_opt: Option<mpsc::Receiver<Bytes>> = None;
 
-        // When starting near 0, spawn capture *before* play so beat 1 is never clipped
-        // (the PCM bridge trims leading digital zeros). When starting mid-track, seek
-        // first so the client never hears a blip from 0:00.
-        if pos_ms <= 1500 {
-            let (eos_tx, audio_rx) = spawn_pipeline(&cfg, true, cancel_rx.clone())?;
-            eos_tx_opt = Some(eos_tx);
-            audio_rx_opt = Some(audio_rx);
-        }
-
-        ws.send(json!({ "command": "play", "uri": uri })).await?;
-
-        let confirmed =
-            wait_for_playing(&mut ws, &requested_id, prev_id.as_deref(), &mut cancel_rx).await?;
-
-        let actual_id = confirmed.track_id.clone().unwrap_or(requested_id.clone());
-        let duration_ms = confirmed.duration_ms;
-        let mut start_ms = confirmed.position_ms;
-
-        if pos_ms > 1500 {
-            let target = if duration_ms > 2000 {
-                pos_ms.min(duration_ms - 1500)
+        // Fast path: seeking or resuming the track that Soloist already has loaded.
+        // Avoids `play(uri)` (which reloads from Spotify CDN from 0:00).
+        let fast_confirmed = if same_track {
+            let target = if last.duration_ms > 2000 {
+                pos_ms.min(last.duration_ms - 1500)
             } else {
                 pos_ms
             };
-            ws.send(json!({ "command": "seek", "position_ms": target }))
-                .await?;
-            let after_seek = wait_for_seek(&mut ws, &actual_id, target, &mut cancel_rx).await;
-            start_ms = after_seek.map_or(target, |s| s.position_ms);
-
-            let (eos_tx, audio_rx) = spawn_pipeline(&cfg, false, cancel_rx.clone())?;
+            let need_seek = target.abs_diff(last.last_pos_ms) > 1000;
+            if need_seek {
+                ws.send(json!({ "command": "seek", "position_ms": target }))
+                    .await?;
+            }
+            // Start parec + ffmpeg in parallel with resume/seek so process startup overlaps.
+            let (eos_tx, audio_rx) = spawn_pipeline(&cfg, !need_seek, cancel_rx.clone())?;
             eos_tx_opt = Some(eos_tx);
             audio_rx_opt = Some(audio_rx);
+            ws.send(json!({ "command": "play" })).await?;
+
+            if need_seek {
+                wait_for_seek_timeout(
+                    &mut ws,
+                    &requested_id,
+                    target,
+                    FAST_RESUME_TIMEOUT,
+                    &mut cancel_rx,
+                )
+                .await
+            } else {
+                wait_for_playing_timeout(
+                    &mut ws,
+                    &requested_id,
+                    None,
+                    FAST_RESUME_TIMEOUT,
+                    &mut cancel_rx,
+                )
+                .await
+                .ok()
+            }
+        } else {
+            None
+        };
+
+        let used_fast = fast_confirmed.is_some();
+        let (actual_id, duration_ms, start_ms) = if let Some(st) = fast_confirmed {
+            let actual_id = st.track_id.unwrap_or_else(|| requested_id.clone());
+            let duration_ms = if st.duration_ms > 0 {
+                st.duration_ms
+            } else {
+                last.duration_ms
+            };
+            (actual_id, duration_ms, st.position_ms)
+        } else {
+            // Full track load (new track, or fast-resume fell back because another device took over).
+            // Drop any fast-path pipeline if we're starting mid-track so we don't capture 0:00.
+            if pos_ms > 1500 {
+                eos_tx_opt = None;
+                audio_rx_opt = None;
+            } else if eos_tx_opt.is_none() {
+                let (eos_tx, audio_rx) = spawn_pipeline(&cfg, true, cancel_rx.clone())?;
+                eos_tx_opt = Some(eos_tx);
+                audio_rx_opt = Some(audio_rx);
+            }
+
+            ws.send(json!({ "command": "play", "uri": uri })).await?;
+
+            let confirmed = wait_for_playing_timeout(
+                &mut ws,
+                &requested_id,
+                prev_id.as_deref(),
+                START_TIMEOUT,
+                &mut cancel_rx,
+            )
+            .await?;
+
+            let actual_id = confirmed.track_id.clone().unwrap_or(requested_id.clone());
+            let duration_ms = confirmed.duration_ms;
+            let mut start_ms = confirmed.position_ms;
+
+            if pos_ms > 1500 {
+                let target = if duration_ms > 2000 {
+                    pos_ms.min(duration_ms - 1500)
+                } else {
+                    pos_ms
+                };
+                ws.send(json!({ "command": "seek", "position_ms": target }))
+                    .await?;
+                // Spawn pipeline in parallel with waiting for seek to settle.
+                let (eos_tx, audio_rx) = spawn_pipeline(&cfg, false, cancel_rx.clone())?;
+                eos_tx_opt = Some(eos_tx);
+                audio_rx_opt = Some(audio_rx);
+                let after_seek = wait_for_seek_timeout(
+                    &mut ws,
+                    &actual_id,
+                    target,
+                    SEEK_TIMEOUT,
+                    &mut cancel_rx,
+                )
+                .await;
+                start_ms = after_seek.map_or(target, |s| s.position_ms);
+            }
+            (actual_id, duration_ms, start_ms)
+        };
+
+        {
+            let mut l = self.last.lock().unwrap();
+            l.track_id = Some(actual_id.clone());
+            l.duration_ms = duration_ms;
+            l.last_pos_ms = start_ms;
         }
 
         let eos_tx = eos_tx_opt.expect("pipeline started");
@@ -329,11 +423,13 @@ impl Streamer {
             track = actual_id,
             start_ms,
             duration_ms,
+            fast = used_fast,
             "spotify edge stream started"
         );
 
         tokio::spawn(watch_playback(
             ws,
+            Arc::clone(self),
             stream_id,
             actual_id.clone(),
             start_ms,
@@ -442,29 +538,15 @@ fn parse_state(v: &Value) -> Option<PlaybackState> {
     })
 }
 
-async fn get_state(ws: &mut Soloist) -> anyhow::Result<PlaybackState> {
-    ws.send(json!({ "command": "get_state" })).await?;
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        let rem = deadline.saturating_duration_since(Instant::now());
-        let Some(ev) = ws.event_timeout(rem).await? else {
-            break;
-        };
-        if let Some(st) = parse_state(&ev) {
-            return Ok(st);
-        }
-    }
-    bail!("Soloist did not answer get_state")
-}
-
-async fn wait_for_playing(
+async fn wait_for_playing_timeout(
     ws: &mut Soloist,
     requested_id: &str,
     prev_id: Option<&str>,
+    limit: Duration,
     cancel_rx: &mut watch::Receiver<Option<CancelReason>>,
 ) -> anyhow::Result<PlaybackState> {
-    let deadline = Instant::now() + START_TIMEOUT;
-    let mut poll_at = Instant::now() + Duration::from_millis(400);
+    let deadline = Instant::now() + limit;
+    let mut poll_at = Instant::now() + Duration::from_millis(80);
     // Accept a regional-equivalent track id if Soloist plays a different track than prev_id.
     let mut alt_seen: Option<(Instant, PlaybackState)> = None;
     loop {
@@ -476,21 +558,21 @@ async fn wait_for_playing(
             if let Some((_, st)) = alt_seen {
                 return Ok(st);
             }
-            bail!("Soloist did not start spotify:track:{requested_id} in {START_TIMEOUT:?}");
+            bail!("Soloist did not start spotify:track:{requested_id} in {limit:?}");
         }
         if let Some((since, ref st)) = alt_seen {
-            if since.elapsed() >= Duration::from_millis(400) {
+            if since.elapsed() >= Duration::from_millis(250) {
                 return Ok(st.clone());
             }
         }
         if now >= poll_at {
             ws.send(json!({ "command": "get_state" })).await?;
-            poll_at = now + Duration::from_millis(400);
+            poll_at = now + Duration::from_millis(80);
         }
         let wait = poll_at
             .min(deadline)
             .saturating_duration_since(Instant::now())
-            .max(Duration::from_millis(20));
+            .max(Duration::from_millis(15));
         tokio::select! {
             _ = cancel_rx.changed() => {
                 if cancel_rx.borrow().is_some() {
@@ -516,14 +598,15 @@ async fn wait_for_playing(
     }
 }
 
-async fn wait_for_seek(
+async fn wait_for_seek_timeout(
     ws: &mut Soloist,
     track_id: &str,
     target_ms: u64,
+    limit: Duration,
     cancel_rx: &mut watch::Receiver<Option<CancelReason>>,
 ) -> Option<PlaybackState> {
-    let deadline = Instant::now() + SEEK_TIMEOUT;
-    let mut poll_at = Instant::now() + Duration::from_millis(250);
+    let deadline = Instant::now() + limit;
+    let mut poll_at = Instant::now() + Duration::from_millis(60);
     while Instant::now() < deadline {
         if cancel_rx.borrow().is_some() {
             return None;
@@ -531,12 +614,12 @@ async fn wait_for_seek(
         let now = Instant::now();
         if now >= poll_at {
             let _ = ws.send(json!({ "command": "get_state" })).await;
-            poll_at = now + Duration::from_millis(250);
+            poll_at = now + Duration::from_millis(60);
         }
         let wait = poll_at
             .min(deadline)
             .saturating_duration_since(Instant::now())
-            .max(Duration::from_millis(20));
+            .max(Duration::from_millis(15));
         tokio::select! {
             _ = cancel_rx.changed() => {
                 if cancel_rx.borrow().is_some() {
@@ -560,8 +643,10 @@ async fn wait_for_seek(
 
 /// Watches Soloist while a track streams: resumes after radio harvests,
 /// detects track end (flushing Ogg EOS cleanly), and pauses Soloist on cancel.
+#[allow(clippy::too_many_arguments)]
 async fn watch_playback(
     mut ws: Soloist,
+    streamer: Arc<Streamer>,
     stream_id: u64,
     track_id: String,
     start_ms: u64,
@@ -699,6 +784,13 @@ async fn watch_playback(
                         seen_playing = true;
                     }
                     last_pos_ms = st.position_ms;
+                    let mut l = streamer.last.lock().unwrap();
+                    if l.track_id.as_deref() == Some(track_id.as_str()) {
+                        l.last_pos_ms = st.position_ms;
+                        if duration_ms > 0 {
+                            l.duration_ms = duration_ms;
+                        }
+                    }
                 }
             }
         }
@@ -721,8 +813,8 @@ fn spawn_pipeline(
             "--format=s16le",
             "--rate=48000",
             "--channels=2",
-            "--latency-msec=40",
-            "--process-time-msec=20",
+            "--latency-msec=15",
+            "--process-time-msec=10",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -757,7 +849,7 @@ fn spawn_pipeline(
             "-frame_duration",
             "20",
             "-page_duration",
-            "200000",
+            "40000",
             "-flush_packets",
             "1",
             "-f",
