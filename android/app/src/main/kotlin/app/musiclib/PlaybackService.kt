@@ -142,11 +142,13 @@ class PlaybackService : MediaSessionService() {
             val providers = intent.getStringExtra(EXTRA_PROVIDERS)
             val hasEdgePref = intent.hasExtra(EXTRA_SPOTIFY_EDGE_STREAM)
             val edgePref = intent.getBooleanExtra(EXTRA_SPOTIFY_EDGE_STREAM, true)
+            val edgeQuality = intent.getStringExtra(EXTRA_SPOTIFY_EDGE_QUALITY)
             if (!server.isNullOrBlank() && !id.isNullOrBlank()) {
                 prefs().edit().putString(KEY_SERVER, server).putString(KEY_DEVICE, id)
                     .apply {
                         if (providers != null) putString(KEY_PROVIDERS, providers)
                         if (hasEdgePref) putBoolean(KEY_SPOTIFY_EDGE_STREAM, edgePref)
+                        if (!edgeQuality.isNullOrBlank()) putString(KEY_SPOTIFY_EDGE_QUALITY, edgeQuality)
                     }.apply()
                 startDevice(server, id)
                 // The app is on screen right now, the only moment Android 12+
@@ -185,6 +187,7 @@ class PlaybackService : MediaSessionService() {
         if (current != null && current.server == server.trimEnd('/') && current.deviceId == id) {
             current.providerOrder = savedProviders()
             current.preferEdgeSpotify = savedEdgeSpotifyPref()
+            current.edgeSpotifyQuality = savedEdgeSpotifyQuality()
             return
         }
         current?.stop()
@@ -202,6 +205,7 @@ class PlaybackService : MediaSessionService() {
         ).also {
             it.providerOrder = savedProviders()
             it.preferEdgeSpotify = savedEdgeSpotifyPref()
+            it.edgeSpotifyQuality = savedEdgeSpotifyQuality()
             it.start()
         }
     }
@@ -358,6 +362,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun savedEdgeSpotifyPref(): Boolean = prefs().getBoolean(KEY_SPOTIFY_EDGE_STREAM, true)
 
+    private fun savedEdgeSpotifyQuality(): String = prefs().getString(KEY_SPOTIFY_EDGE_QUALITY, "160k") ?: "160k"
+
     private fun prefs() = getSharedPreferences("musiclib", Context.MODE_PRIVATE)
 
     override fun onGetSession(info: MediaSession.ControllerInfo) = session
@@ -385,10 +391,12 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_DEVICE = "device"
         const val EXTRA_PROVIDERS = "providers"
         const val EXTRA_SPOTIFY_EDGE_STREAM = "spotify_edge_stream"
+        const val EXTRA_SPOTIFY_EDGE_QUALITY = "spotify_edge_quality"
         private const val KEY_SERVER = "server"
         private const val KEY_DEVICE = "device"
         private const val KEY_PROVIDERS = "providers"
         private const val KEY_SPOTIFY_EDGE_STREAM = "spotify_edge_stream"
+        private const val KEY_SPOTIFY_EDGE_QUALITY = "spotify_edge_quality"
     }
 }
 

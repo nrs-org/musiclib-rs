@@ -7,7 +7,7 @@ import { api } from "./api.js";
 import { PLATFORM_COLOR, providerLabel } from "./consts.js";
 import { svgIcon } from "./icons.js";
 import { Native } from "./native-bridge.js";
-import { getAllowedProviders, getProviderPreference, getMirrorVideo, getSmartTransitions, getSpotifyEdgeStream, setAllowedProviders, setMirrorVideo, setProviderPreference, setSmartTransitions, setSpotifyEdgeStream } from "./prefs.js";
+import { SPOTIFY_EDGE_QUALITIES, getAllowedProviders, getProviderPreference, getMirrorVideo, getSmartTransitions, getSpotifyEdgeQuality, getSpotifyEdgeStream, setAllowedProviders, setMirrorVideo, setProviderPreference, setSmartTransitions, setSpotifyEdgeQuality, setSpotifyEdgeStream } from "./prefs.js";
 import { Recommend } from "./recommend.js";
 import { Server } from "./server.js";
 import { el } from "./util.js";
@@ -465,7 +465,7 @@ export const Settings = (() => {
               text:
                 "Stream Spotify audio from the edge server into the built-in player instead of controlling the Spotify app via App Remote (when the server supports it). Turn off to fall back to the Spotify app.",
             }),
-            spotifyEdgeStreamCheck(),
+            ...spotifyEdgeControls(),
           ]),
         ].filter(Boolean)),
         el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [
@@ -494,11 +494,25 @@ export const Settings = (() => {
     return el("label", { className: "mix-check" }, [box, el("span", { text: "Show video mirror" })]);
   }
 
-  function spotifyEdgeStreamCheck() {
+  function spotifyEdgeControls() {
     const box = el("input", { type: "checkbox" });
     box.checked = getSpotifyEdgeStream();
-    box.onchange = () => setSpotifyEdgeStream(box.checked);
-    return el("label", { className: "cursor-pointer mix-check inline-flex items-center gap-1.5 [&_input]:[accent-color:var(--brass)] [&_input]:m-0" }, [box, el("span", { text: "Stream Spotify from edge server" })]);
+    const select = el(
+      "select",
+      { "aria-label": "Edge Spotify stream quality", className: "block mt-2.5 w-full max-w-[360px]" },
+      SPOTIFY_EDGE_QUALITIES.map(([value, label]) => el("option", { value, text: label })),
+    );
+    select.value = getSpotifyEdgeQuality();
+    select.disabled = !box.checked;
+    box.onchange = () => {
+      setSpotifyEdgeStream(box.checked);
+      select.disabled = !box.checked;
+    };
+    select.onchange = () => setSpotifyEdgeQuality(select.value);
+    return [
+      el("label", { className: "cursor-pointer mix-check inline-flex items-center gap-1.5 [&_input]:[accent-color:var(--brass)] [&_input]:m-0" }, [box, el("span", { text: "Stream Spotify from edge server" })]),
+      select,
+    ];
   }
 
   function smartTransitionsCheck() {

@@ -2,12 +2,12 @@
 // (see native-bridge.js) and keep this page from also mounting embeds.
 import { Backend } from "./backend.js";
 import { Native } from "./native-bridge.js";
-import { getProviderPreference, getSpotifyEdgeStream } from "./prefs.js";
+import { getProviderPreference, getSpotifyEdgeQuality, getSpotifyEdgeStream } from "./prefs.js";
 import { Remote } from "./remote.js";
 
 if (Native.available) {
   const serverUrl = () => new URL(Backend.url("/"), location.href).href.replace(/\/+$/, "");
-  const configure = () => Native.configure(serverUrl(), getProviderPreference(), getSpotifyEdgeStream());
+  const configure = () => Native.configure(serverUrl(), getProviderPreference(), getSpotifyEdgeStream(), getSpotifyEdgeQuality());
   configure();
   // The server or the provider order changed: the service follows.
   setInterval(configure, 30_000);

@@ -117,6 +117,42 @@ fn env_or(key: &str, default: &str) -> String {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Encoding {
+    Opus(&'static str),
+    Flac,
+}
+
+impl Encoding {
+    fn parse(raw: Option<&str>, default: &str) -> Self {
+        let pick = |s: &str| match s.trim().to_ascii_lowercase().as_str() {
+            "96k" | "96" => Some(Self::Opus("96k")),
+            "128k" | "128" => Some(Self::Opus("128k")),
+            "160k" | "160" => Some(Self::Opus("160k")),
+            "256k" | "256" => Some(Self::Opus("256k")),
+            "flac" | "lossless" => Some(Self::Flac),
+            _ => None,
+        };
+        raw.and_then(pick)
+            .or_else(|| pick(default))
+            .unwrap_or(Self::Opus("160k"))
+    }
+
+    fn content_type(self) -> &'static str {
+        match self {
+            Self::Opus(_) => "audio/ogg",
+            Self::Flac => "audio/flac",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Opus(b) => b,
+            Self::Flac => "flac",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CancelReason {
     /// A newer stream request replaced this one (do NOT pause Soloist).
     Replaced,
@@ -244,6 +280,7 @@ impl Streamer {
             .get("pos_ms")
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(0);
+        let encoding = Encoding::parse(params.get("quality").map(String::as_str), &cfg.bitrate);
 
         let stream_id = self.next_id.fetch_add(1, Ordering::AcqRel);
         let (cancel_tx, cancel_rx) = watch::channel(None);
@@ -251,7 +288,7 @@ impl Streamer {
         self.install_active(stream_id, cancel_tx);
 
         match self
-            .start_stream(cfg, stream_id, track_id, pos_ms, cancel_rx)
+            .start_stream(cfg, stream_id, track_id, pos_ms, encoding, cancel_rx)
             .await
         {
             Ok(resp) => resp,
@@ -273,6 +310,7 @@ impl Streamer {
         stream_id: u64,
         requested_id: String,
         pos_ms: u64,
+        encoding: Encoding,
         mut cancel_rx: watch::Receiver<Option<CancelReason>>,
     ) -> anyhow::Result<HyperResponse> {
         let _start_guard = self.start_lock.lock().await;
@@ -325,7 +363,7 @@ impl Streamer {
                     .await?;
             }
             // Start parec + ffmpeg in parallel with resume/seek so process startup overlaps.
-            let (eos_tx, audio_rx) = spawn_pipeline(&cfg, !need_seek, cancel_rx.clone())?;
+            let (eos_tx, audio_rx) = spawn_pipeline(&cfg, encoding, !need_seek, cancel_rx.clone())?;
             eos_tx_opt = Some(eos_tx);
             audio_rx_opt = Some(audio_rx);
             ws.send(json!({ "command": "play" })).await?;
@@ -370,7 +408,7 @@ impl Streamer {
                 eos_tx_opt = None;
                 audio_rx_opt = None;
             } else if eos_tx_opt.is_none() {
-                let (eos_tx, audio_rx) = spawn_pipeline(&cfg, true, cancel_rx.clone())?;
+                let (eos_tx, audio_rx) = spawn_pipeline(&cfg, encoding, true, cancel_rx.clone())?;
                 eos_tx_opt = Some(eos_tx);
                 audio_rx_opt = Some(audio_rx);
             }
@@ -399,7 +437,7 @@ impl Streamer {
                 ws.send(json!({ "command": "seek", "position_ms": target }))
                     .await?;
                 // Spawn pipeline in parallel with waiting for seek to settle.
-                let (eos_tx, audio_rx) = spawn_pipeline(&cfg, false, cancel_rx.clone())?;
+                let (eos_tx, audio_rx) = spawn_pipeline(&cfg, encoding, false, cancel_rx.clone())?;
                 eos_tx_opt = Some(eos_tx);
                 audio_rx_opt = Some(audio_rx);
                 let after_seek = wait_for_seek_timeout(
@@ -431,6 +469,7 @@ impl Streamer {
             track = actual_id,
             start_ms,
             duration_ms,
+            quality = encoding.label(),
             fast = used_fast,
             "spotify edge stream started"
         );
@@ -456,7 +495,7 @@ impl Streamer {
 
         let resp = Response::builder()
             .status(StatusCode::OK)
-            .header("Content-Type", "audio/ogg")
+            .header("Content-Type", encoding.content_type())
             .header("Cache-Control", "no-store")
             .header("X-Accel-Buffering", "no")
             .header("X-Spotify-Track-Id", actual_id)
@@ -818,9 +857,10 @@ async fn watch_playback(
     }
 }
 
-/// Spawns `parec` -> PCM bridge (leading silence trim + harvest mute) -> `ffmpeg` (Ogg/Opus).
+/// Spawns `parec` -> PCM bridge (leading silence trim + harvest mute) -> `ffmpeg` (Ogg/Opus or FLAC).
 fn spawn_pipeline(
     cfg: &Config,
+    encoding: Encoding,
     trim_leading_silence: bool,
     mut cancel_rx: watch::Receiver<Option<CancelReason>>,
 ) -> anyhow::Result<(oneshot::Sender<()>, mpsc::Receiver<Bytes>)> {
@@ -844,23 +884,25 @@ fn spawn_pipeline(
         .spawn()
         .with_context(|| format!("spawning {}", cfg.parec))?;
 
-    let mut ffmpeg = Command::new(&cfg.ffmpeg)
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "s16le",
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            "-i",
-            "pipe:0",
+    let mut ffmpeg_args: Vec<&str> = vec![
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "s16le",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-i",
+        "pipe:0",
+    ];
+    match encoding {
+        Encoding::Opus(bitrate) => ffmpeg_args.extend([
             "-c:a",
             "libopus",
             "-b:a",
-            &cfg.bitrate,
+            bitrate,
             "-vbr",
             "on",
             "-compression_level",
@@ -876,7 +918,22 @@ fn spawn_pipeline(
             "-f",
             "ogg",
             "pipe:1",
-        ])
+        ]),
+        Encoding::Flac => ffmpeg_args.extend([
+            "-c:a",
+            "flac",
+            "-compression_level",
+            "3",
+            "-flush_packets",
+            "1",
+            "-f",
+            "flac",
+            "pipe:1",
+        ]),
+    }
+
+    let mut ffmpeg = Command::new(&cfg.ffmpeg)
+        .args(&ffmpeg_args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1024,6 +1081,26 @@ mod tests {
         assert_eq!(parse_track_id(""), None);
         assert_eq!(parse_track_id("not-a-track"), None);
         assert_eq!(parse_track_id("spotify:album:3zTtxetvDIMMREHrj4MhKm"), None);
+    }
+
+    #[test]
+    fn parse_encoding_maps_valid_qualities_and_falls_back() {
+        assert_eq!(Encoding::parse(Some("96k"), "160k"), Encoding::Opus("96k"));
+        assert_eq!(
+            Encoding::parse(Some("128k"), "160k"),
+            Encoding::Opus("128k")
+        );
+        assert_eq!(
+            Encoding::parse(Some("256k"), "160k"),
+            Encoding::Opus("256k")
+        );
+        assert_eq!(Encoding::parse(Some("flac"), "160k"), Encoding::Flac);
+        assert_eq!(Encoding::Flac.content_type(), "audio/flac");
+        assert_eq!(
+            Encoding::parse(Some("bogus"), "128k"),
+            Encoding::Opus("128k")
+        );
+        assert_eq!(Encoding::parse(None, "160k"), Encoding::Opus("160k"));
     }
 
     #[test]

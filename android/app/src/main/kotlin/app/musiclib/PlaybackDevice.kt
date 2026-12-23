@@ -97,6 +97,8 @@ class PlaybackDevice(
     @Volatile private var edgeSpotifyStream = false
     /** User toggle from Settings: disable to force App Remote even when the edge supports streaming. */
     @Volatile var preferEdgeSpotify = true
+    /** Stream quality passed to `/api/spotify/stream?quality=...` (`96k`, `128k`, `160k`, `256k`, `flac`). */
+    @Volatile var edgeSpotifyQuality = "160k"
     @Volatile private var capsFetched = false
     private fun useEdgeSpotify(): Boolean = edgeSpotifyStream && preferEdgeSpotify
     private var edgeSpotify = false
@@ -927,10 +929,12 @@ class PlaybackDevice(
     // ---- Spotify via edge audio stream (ExoPlayer plays Ogg/Opus from Soloist) ----
 
     private fun edgeSpotifyItem(trackId: String, posMs: Long, title: String, artist: String, art: ByteArray?): MediaItem {
-        val url = "$server/api/spotify/stream?track=${enc(trackId)}&pos_ms=$posMs&sid=${++edgeSpotifySid}"
+        val q = edgeSpotifyQuality
+        val url = "$server/api/spotify/stream?track=${enc(trackId)}&pos_ms=$posMs&quality=${enc(q)}&sid=${++edgeSpotifySid}"
+        val mime = if (q == "flac") MimeTypes.AUDIO_FLAC else MimeTypes.AUDIO_OGG
         return MediaItem.Builder()
             .setUri(url)
-            .setMimeType(MimeTypes.AUDIO_OGG)
+            .setMimeType(mime)
             .setMediaMetadata(
                 MediaMetadata.Builder().setTitle(title).setArtist(artist.ifEmpty { null })
                     .apply { if (art != null) setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }

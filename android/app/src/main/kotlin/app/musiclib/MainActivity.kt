@@ -196,7 +196,8 @@ class MainActivity : ComponentActivity() {
                         .putExtra(PlaybackService.EXTRA_SERVER, msg.optString("serverUrl"))
                         .putExtra(PlaybackService.EXTRA_DEVICE, msg.optString("deviceId"))
                         .putExtra(PlaybackService.EXTRA_PROVIDERS, msg.optJSONArray("providerOrder")?.toString())
-                        .putExtra(PlaybackService.EXTRA_SPOTIFY_EDGE_STREAM, msg.optBoolean("spotifyEdgeStream", true)),
+                        .putExtra(PlaybackService.EXTRA_SPOTIFY_EDGE_STREAM, msg.optBoolean("spotifyEdgeStream", true))
+                        .putExtra(PlaybackService.EXTRA_SPOTIFY_EDGE_QUALITY, msg.optString("spotifyEdgeQuality", "160k")),
                 )
             }
         }

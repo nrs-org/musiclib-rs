@@ -27,15 +27,16 @@ export const Native = {
   },
 
   /// Tells the shell which server to play from (`serverUrl`, absolute),
-  /// this device's provider order (Settings), and whether to stream Spotify
-  /// audio from the edge server instead of using App Remote.
-  configure(serverUrl, providerOrder, spotifyEdgeStream = true) {
+  /// this device's provider order (Settings), and whether/at what quality to
+  /// stream Spotify audio from the edge server instead of using App Remote.
+  configure(serverUrl, providerOrder, spotifyEdgeStream = true, spotifyEdgeQuality = "160k") {
     const json = JSON.stringify({
       cmd: "configure",
       serverUrl,
       deviceId: this.deviceId,
       providerOrder,
       spotifyEdgeStream,
+      spotifyEdgeQuality,
     });
     if (window.MusiclibNative) window.MusiclibNative.send(json); // Android
     else window.webkit?.messageHandlers?.musiclib?.postMessage(json); // iOS

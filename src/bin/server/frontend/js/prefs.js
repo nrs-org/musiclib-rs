@@ -125,6 +125,31 @@ export function setSpotifyEdgeStream(on) {
   window.dispatchEvent(new Event("nativeconfigchange"));
 }
 
+export const SPOTIFY_EDGE_QUALITY_KEY = "spotify_edge_quality";
+export const SPOTIFY_EDGE_QUALITIES = [
+  ["96k", "Opus 96 kbps (~45 MB/hr)"],
+  ["128k", "Opus 128 kbps (~60 MB/hr)"],
+  ["160k", "Opus 160 kbps (~75 MB/hr)"],
+  ["256k", "Opus 256 kbps (~120 MB/hr)"],
+  ["flac", "FLAC lossless (~400 MB/hr, no re-encode)"],
+];
+
+export function getSpotifyEdgeQuality() {
+  try {
+    const v = localStorage.getItem(SPOTIFY_EDGE_QUALITY_KEY);
+    if (v && SPOTIFY_EDGE_QUALITIES.some(([id]) => id === v)) return v;
+  } catch {}
+  return "160k";
+}
+
+export function setSpotifyEdgeQuality(quality) {
+  if (!SPOTIFY_EDGE_QUALITIES.some(([id]) => id === quality)) return;
+  try {
+    localStorage.setItem(SPOTIFY_EDGE_QUALITY_KEY, quality);
+  } catch {}
+  window.dispatchEvent(new Event("nativeconfigchange"));
+}
+
 export function sortByProviderPreference(sources) {
   const order = getProviderPreference();
   const rank = (provider) => {
