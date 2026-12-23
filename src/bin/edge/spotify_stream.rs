@@ -834,8 +834,8 @@ fn spawn_pipeline(
             "--format=s16le",
             "--rate=48000",
             "--channels=2",
-            "--latency-msec=15",
-            "--process-time-msec=10",
+            "--latency-msec=80",
+            "--process-time-msec=25",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -864,13 +864,13 @@ fn spawn_pipeline(
             "-vbr",
             "on",
             "-compression_level",
-            "5",
+            "3",
             "-application",
             "audio",
             "-frame_duration",
             "20",
             "-page_duration",
-            "40000",
+            "100000",
             "-flush_packets",
             "1",
             "-f",
