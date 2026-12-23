@@ -135,6 +135,8 @@ struct LastLoaded {
     duration_ms: u64,
     /// Approximate track position last seen on Soloist (for skipping redundant seeks on resume).
     last_pos_ms: u64,
+    /// True while Soloist was last confirmed as the active Spotify Connect device.
+    active: bool,
     /// True once volume=100 & repeat=off have been configured on Soloist.
     configured: bool,
 }
@@ -288,6 +290,11 @@ impl Streamer {
         let last = self.last.lock().unwrap().clone();
         let prev_id = last.track_id.clone();
 
+        // Always claim Spotify Connect playback before play/seek (idempotent when
+        // already active; prevents play from forwarding to another Spotify device
+        // and streaming silence from our null sink).
+        ws.send(json!({ "command": "activate" })).await?;
+
         // Only configure volume and repeat once (avoids 3 extra commands on every track/seek).
         if !last.configured {
             ws.send(json!({ "command": "set_volume", "volume": 100 }))
@@ -300,7 +307,7 @@ impl Streamer {
         }
 
         let uri = format!("spotify:track:{requested_id}");
-        let same_track = prev_id.as_deref() == Some(requested_id.as_str());
+        let same_track = last.active && prev_id.as_deref() == Some(requested_id.as_str());
         let mut eos_tx_opt: Option<oneshot::Sender<()>> = None;
         let mut audio_rx_opt: Option<mpsc::Receiver<Bytes>> = None;
 
@@ -413,6 +420,7 @@ impl Streamer {
             l.track_id = Some(actual_id.clone());
             l.duration_ms = duration_ms;
             l.last_pos_ms = start_ms;
+            l.active = true;
         }
 
         let eos_tx = eos_tx_opt.expect("pipeline started");
@@ -505,6 +513,7 @@ impl Drop for GuardedAudioStream {
 #[derive(Clone, Debug, Default)]
 struct PlaybackState {
     playing: bool,
+    is_active: bool,
     track_id: Option<String>,
     duration_ms: u64,
     position_ms: u64,
@@ -515,6 +524,7 @@ fn parse_state(v: &Value) -> Option<PlaybackState> {
         return None;
     }
     let playing = v.get("status").and_then(Value::as_str) == Some("playing");
+    let is_active = v.get("is_active").and_then(Value::as_bool).unwrap_or(false);
     let item = v.get("item");
     let track_id = item
         .filter(|i| i.get("entity_type").and_then(Value::as_str) == Some("track"))
@@ -532,6 +542,7 @@ fn parse_state(v: &Value) -> Option<PlaybackState> {
         .unwrap_or(0);
     Some(PlaybackState {
         playing,
+        is_active,
         track_id,
         duration_ms,
         position_ms,
@@ -547,6 +558,7 @@ async fn wait_for_playing_timeout(
 ) -> anyhow::Result<PlaybackState> {
     let deadline = Instant::now() + limit;
     let mut poll_at = Instant::now() + Duration::from_millis(80);
+    let mut activated_retry = false;
     // Accept a regional-equivalent track id if Soloist plays a different track than prev_id.
     let mut alt_seen: Option<(Instant, PlaybackState)> = None;
     loop {
@@ -582,6 +594,13 @@ async fn wait_for_playing_timeout(
             ev = ws.event_timeout(wait) => {
                 let Some(ev) = ev? else { continue };
                 let Some(st) = parse_state(&ev) else { continue };
+                if !st.is_active {
+                    if !activated_retry {
+                        activated_retry = true;
+                        let _ = ws.send(json!({ "command": "activate" })).await;
+                    }
+                    continue;
+                }
                 if !st.playing {
                     continue;
                 }
@@ -629,7 +648,8 @@ async fn wait_for_seek_timeout(
             ev = ws.event_timeout(wait) => {
                 let Ok(Some(ev)) = ev else { continue };
                 let Some(st) = parse_state(&ev) else { continue };
-                if st.track_id.as_deref() == Some(track_id)
+                if st.is_active
+                    && st.track_id.as_deref() == Some(track_id)
                     && st.playing
                     && st.position_ms.abs_diff(target_ms) <= 3500
                 {
@@ -733,6 +753,7 @@ async fn watch_playback(
                     continue;
                 }
                 let Some(st) = parse_state(&ev) else { continue };
+                streamer.last.lock().unwrap().active = st.is_active;
                 let ours = st.track_id.as_deref() == Some(track_id.as_str());
                 if ours && st.duration_ms > 0 {
                     duration_ms = st.duration_ms;
@@ -1017,6 +1038,7 @@ mod tests {
         let v = json!({
             "type": "playback_state",
             "status": "playing",
+            "is_active": true,
             "item": {
                 "uri": "spotify:track:3zTtxetvDIMMREHrj4MhKm",
                 "entity_type": "track",
@@ -1074,6 +1096,7 @@ mod tests {
                                 let st = json!({
                                     "type": "playback_state",
                                     "status": "playing",
+                                    "is_active": true,
                                     "item": {
                                         "uri": format!("spotify:track:{track_id}"),
                                         "entity_type": "track",
@@ -1096,6 +1119,7 @@ mod tests {
                                 let st = json!({
                                     "type": "playback_state",
                                     "status": if playing { "playing" } else { "paused" },
+                                    "is_active": true,
                                     "item": {
                                         "uri": format!("spotify:track:{track_id}"),
                                         "entity_type": "track",
