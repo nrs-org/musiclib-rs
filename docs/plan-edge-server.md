@@ -60,7 +60,7 @@ working copy and appends it to the outbox, under one lock.
 
 ## Edge storage (`--data-dir`, default `<data dir>/edge`)
 
-The PC exporter in nrs-next (`scripts/edge-snapshot.sql`) reads a single
+The PC exporter (`scripts/edge-snapshot.sql`) reads a single
 transaction from the full database. It builds a fresh SQLite file with
 application id `MLED` and schema version 1. Pair ids are integers local to
 that snapshot. They replace repeated strings on aliases, credits, artwork
@@ -105,7 +105,9 @@ Each op has an outbox sequence, a random id and a time. Entries are named
 by id and by their anchor pair (`EntryRef`), so they still resolve after an
 identity split or merge. Rows the edge creates get ids from
 `EDGE_ID_BASE = 1 << 40` up; the PC maps them to its own ids in
-`edge_id_map`. `edge_op_applied` records every op the PC has seen (applied
+`edge_id_map`. An edge set up afresh hands out the same ids again, so the
+map is kept per outbox epoch (the others wait in `edge_id_map_other`).
+`edge_op_applied` records every op the PC has seen (applied
 or rejected), which makes applying idempotent and gives the watermark. The snapshot
 carries the id map and just the highest settled sequence per epoch.
 The full ops and rejection details stay on the PC.
@@ -116,10 +118,11 @@ and `FromEdge` (the PC applying edge ops; lenient, maps ids).
 
 ## Sync
 
-`scripts/edge-sync.py` in nrs-next, run by its `nrs-cron` job `edge-sync`
+`scripts/edge-sync.py`, run by the nrs-next `nrs-cron` job `edge-sync`
 (hourly at :40):
 
-1. `GET <edge>/api/edge/ops`, then `POST <pc>/api/edge/apply {epoch, ops}`.
+1. `GET <edge>/api/edge/ops`, then `POST <pc>/api/edge/apply {epoch, ops}`,
+   even with no ops: `epoch` also picks which edge's ids `edge_id_map` holds.
    Ops that can't apply (entry gone, profiles conflict, NRS refused) are
    recorded as rejected (`GET /api/edge/rejected`) and don't stop the
    batch. An internal error (NRS down) stops it; the rest stay in the

@@ -31,11 +31,10 @@ Every hour, your PC pulls in the edits made on the edge, then sends the edge a
 fresh copy of the library. The copy goes over SSH, and only the parts that
 changed are sent.
 
-**Pending:** that sync script, `scripts/edge-sync.py`, isn't in this repo yet.
-For now it's in nrs-next, together with the code that builds the compact copy,
-and both will move here. It reads its settings from
-`~/.config/musiclib-rs/edge.env`: the edge's address, the SSH destination and
-the data folder on the VPS.
+The script that does this is `scripts/edge-sync.py`. The nrs-next stack runs it
+every hour; without nrs-next, run it from cron or a systemd timer. It reads its
+settings from `~/.config/musiclib-rs/edge.env`: the edge's address, the SSH
+destination and the data folder on the VPS.
 
 ## Setting it up
 
