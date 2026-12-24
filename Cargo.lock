@@ -2743,6 +2743,7 @@ dependencies = [
  "reqwest",
  "rhai",
  "rusqlite",
+ "rustix 1.1.4",
  "sea-orm",
  "serde",
  "serde_json",

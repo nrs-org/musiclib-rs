@@ -1,24 +1,26 @@
 //! Edge Spotify audio streaming: plays a Spotify track on the local Soloist
-//! daemon into a headless PulseAudio null sink, captures its monitor PCM with
-//! `parec`, encodes real-time Ogg/Opus with `ffmpeg`, and serves it as a
-//! chunked HTTP audio stream to ExoPlayer on the phone.
+//! daemon into a headless PulseAudio pipe sink, reads the PCM from its FIFO
+//! ([`Capture`]), encodes Ogg/Opus with `ffmpeg`, and serves it as a chunked
+//! HTTP audio stream to ExoPlayer on the phone.
 //!
 //! This lets the Android app play Spotify through ExoPlayer like YouTube and
 //! Niconico instead of juggling Spotify App Remote, while keeping Spotify
 //! traffic on the home box's residential IP.
 //!
-//! Routes (enabled when both `SOLOIST_WS` and `SPOTIFY_STREAM_PULSE` are set):
+//! Routes (enabled when both `SOLOIST_WS` and `SPOTIFY_STREAM_FIFO` are set):
 //!
 //! - `GET /api/spotify/stream?track=<id>&pos_ms=<ms>`: plays the track on
 //!   Soloist, waits for playback confirmation, and streams `audio/ogg` (Opus).
 //!   Response headers carry `X-Spotify-Track-Id`, `X-Spotify-Duration-Ms`, and
 //!   `X-Spotify-Start-Ms`. The HTTP body reaches clean EOF (Ogg EOS) when the
-//!   track finishes; disconnecting mid-stream pauses Soloist.
+//!   track finishes; disconnecting mid-stream pauses Soloist, unless another
+//!   request follows within [`DISCONNECT_GRACE`] (a seek reconnects).
 //! - `POST /api/spotify/stream/pause`: stops any active stream and pauses
 //!   Soloist immediately.
 
 use std::{
     convert::Infallible,
+    path::PathBuf,
     pin::Pin,
     process::Stdio,
     sync::{
@@ -41,7 +43,8 @@ use musiclib_rs::player::{
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
-    process::Command,
+    net::unix::pipe,
+    process::{Child, Command},
     sync::{mpsc, oneshot, watch},
 };
 use tracing::{debug, info, warn};
@@ -51,12 +54,32 @@ pub const PAUSE: &str = "/api/spotify/stream/pause";
 
 /// 48 kHz, 16-bit signed LE, stereo = 192,000 bytes/sec.
 const BYTES_PER_SEC: usize = 48_000 * 2 * 2;
-/// 20 ms PCM frame chunk (matches Opus 20 ms frames).
+/// Most PCM read from the FIFO at once (20 ms).
 const PCM_CHUNK_BYTES: usize = BYTES_PER_SEC / 50;
-/// Trim at most this much leading digital silence before first audio arrives.
-const MAX_LEAD_SILENCE_BYTES: usize = BYTES_PER_SEC * 3;
-/// Wait this long after Soloist reports track end so PulseAudio + ffmpeg flush the tail.
-const END_DRAIN_DELAY: Duration = Duration::from_millis(450);
+/// How far the capture may run ahead of real time. Soloist keeps 1-2 s of
+/// decoded audio queued in PulseAudio; taking part of it at once after a seek
+/// fills the player's start buffer without waiting for it in real time.
+const BURST_BYTES: usize = BYTES_PER_SEC * 7 / 10;
+/// Size of the sink's FIFO (85 ms). It is always full while Soloist plays, so it
+/// holds back the first sound after a seek by as much.
+const PIPE_BYTES: usize = 16 * 1024;
+/// The pipe sink writes nothing while Soloist's stream is stopped or flushed.
+/// A silence this long on the FIFO separates the audio before a seek or a
+/// track change from the audio after it.
+const SEGMENT_GAP: Duration = Duration::from_millis(60);
+/// Go live without a gap if none shows up this long after Soloist confirmed.
+const GAP_TIMEOUT: Duration = Duration::from_millis(600);
+/// How long a dropped stream keeps Soloist playing. A seek drops the stream and
+/// opens the next one, and seeking is faster while Soloist still plays.
+const DISCONNECT_GRACE: Duration = Duration::from_millis(1500);
+/// Soloist reports a track's end while up to 2 s of it are still queued in
+/// PulseAudio. The queue has run dry after a silence this long on the FIFO.
+const END_GAP: Duration = Duration::from_millis(120);
+/// Longest wait for that queue.
+const END_DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long autoplay is watched for after a track. Soloist ignores a pause
+/// while it still loads the next track.
+const AUTOPLAY_WATCH: Duration = Duration::from_secs(6);
 /// How long startup waits for Soloist to confirm the requested track is playing.
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long startup waits for a seek to settle before capturing PCM.
@@ -65,8 +88,12 @@ const SEEK_TIMEOUT: Duration = Duration::from_secs(3);
 const FAST_RESUME_TIMEOUT: Duration = Duration::from_millis(1200);
 /// Poll interval while watching a playing track for completion.
 const WATCH_POLL: Duration = Duration::from_millis(1500);
-/// Bounded channel of encoded Ogg/Opus chunks (~2-3 s cushion at 160 kbps).
+/// When to start the spare encoder: once the stream before it is running.
+const SPARE_DELAY: Duration = Duration::from_secs(1);
+/// Bounded channel of encoded Ogg/Opus chunks (~2 s of 20 ms pages).
 const AUDIO_CHANNEL_CHUNKS: usize = 96;
+/// Bounded channel of PCM chunks between the capture and ffmpeg.
+const PCM_CHANNEL_CHUNKS: usize = 16;
 
 pub fn handles(path: &str) -> bool {
     matches!(path, STREAM | PAUSE)
@@ -74,9 +101,7 @@ pub fn handles(path: &str) -> bool {
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    pub pulse: String,
-    pub source: String,
-    pub parec: String,
+    pub fifo: PathBuf,
     pub ffmpeg: String,
     pub bitrate: String,
     pub soloist_ws: Option<String>,
@@ -87,14 +112,12 @@ impl Config {
         if !spotify_radio::configured() {
             return None;
         }
-        let pulse = std::env::var("SPOTIFY_STREAM_PULSE").ok()?;
-        if pulse.trim().is_empty() {
+        let fifo = std::env::var("SPOTIFY_STREAM_FIFO").ok()?;
+        if fifo.trim().is_empty() {
             return None;
         }
         Some(Self {
-            pulse,
-            source: env_or("SPOTIFY_STREAM_SOURCE", "spotify.monitor"),
-            parec: env_or("SPOTIFY_STREAM_PAREC", "parec"),
+            fifo: fifo.into(),
             ffmpeg: env_or("SPOTIFY_STREAM_FFMPEG", "ffmpeg"),
             bitrate: env_or("SPOTIFY_STREAM_BITRATE", "160k"),
             soloist_ws: None,
@@ -169,8 +192,6 @@ struct ActiveStream {
 struct LastLoaded {
     track_id: Option<String>,
     duration_ms: u64,
-    /// Approximate track position last seen on Soloist (for skipping redundant seeks on resume).
-    last_pos_ms: u64,
     /// True while Soloist was last confirmed as the active Spotify Connect device.
     active: bool,
     /// True once volume=100 & repeat=off have been configured on Soloist.
@@ -179,6 +200,10 @@ struct LastLoaded {
 
 pub struct Streamer {
     config: Option<Config>,
+    capture: Arc<Capture>,
+    /// An idle encoder for the next stream. Starting one costs the edge box
+    /// 100 ms of CPU, which Soloist needs for the seek at that moment.
+    spare: Mutex<Option<(Encoding, Child)>>,
     next_id: AtomicU64,
     active: Mutex<Option<ActiveStream>>,
     last: Mutex<LastLoaded>,
@@ -191,9 +216,16 @@ impl Streamer {
         Self::with_config(Config::from_env())
     }
 
+    /// Needs a Tokio runtime when `config` is set: it starts the FIFO reader.
     pub fn with_config(config: Option<Config>) -> Self {
+        let capture = Arc::new(Capture::default());
+        if let Some(cfg) = &config {
+            tokio::spawn(Arc::clone(&capture).run(cfg.fifo.clone()));
+        }
         Self {
             config,
+            capture,
+            spare: Mutex::new(None),
             next_id: AtomicU64::new(1),
             active: Mutex::new(None),
             last: Mutex::new(LastLoaded::default()),
@@ -203,6 +235,34 @@ impl Streamer {
 
     pub fn available(&self) -> bool {
         self.config.is_some()
+    }
+
+    /// The spare encoder if it is alive and of the right kind, else a new one.
+    /// Prepares the next spare once this stream has had time to start.
+    fn take_encoder(self: &Arc<Self>, cfg: &Config, encoding: Encoding) -> anyhow::Result<Child> {
+        let spare = self.spare.lock().unwrap().take();
+        let spare = spare
+            .filter(|(e, _)| *e == encoding)
+            .and_then(|(_, mut child)| matches!(child.try_wait(), Ok(None)).then_some(child));
+        let ffmpeg = match spare {
+            Some(child) => child,
+            None => spawn_ffmpeg(cfg, encoding)?,
+        };
+        if !clock_held_up() {
+            return Ok(ffmpeg);
+        }
+        let (streamer, cfg) = (Arc::clone(self), cfg.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(SPARE_DELAY).await;
+            let mut spare = streamer.spare.lock().unwrap();
+            if spare.is_none() {
+                match spawn_ffmpeg(&cfg, encoding) {
+                    Ok(child) => *spare = Some((encoding, child)),
+                    Err(e) => warn!("no spare encoder: {e:#}"),
+                }
+            }
+        });
+        Ok(ffmpeg)
     }
 
     fn cancel_active(&self, reason: CancelReason) {
@@ -230,6 +290,19 @@ impl Streamer {
         }
     }
 
+    /// Whether no other stream was requested after this one.
+    fn is_latest(&self, stream_id: u64) -> bool {
+        self.next_id.load(Ordering::Acquire) == stream_id + 1
+    }
+
+    /// The track ended: Soloist moves on, so playing it again needs a load.
+    fn forget_loaded(&self, stream_id: u64) {
+        let mut last = self.last.lock().unwrap();
+        if self.is_latest(stream_id) {
+            last.active = false;
+        }
+    }
+
     fn is_current(&self, stream_id: u64) -> bool {
         self.active
             .lock()
@@ -248,7 +321,7 @@ impl Streamer {
             return respond::error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "spotify_stream_unconfigured",
-                "Spotify edge streaming is not configured (set SOLOIST_WS and SPOTIFY_STREAM_PULSE)",
+                "Spotify edge streaming is not configured (set SOLOIST_WS and SPOTIFY_STREAM_FIFO)",
             );
         };
         match (method, path) {
@@ -284,7 +357,7 @@ impl Streamer {
 
         let stream_id = self.next_id.fetch_add(1, Ordering::AcqRel);
         let (cancel_tx, cancel_rx) = watch::channel(None);
-        // Immediately stop any prior stream so its parec/ffmpeg exit before we start.
+        // Immediately stop any prior stream so its ffmpeg exits before we start.
         self.install_active(stream_id, cancel_tx);
 
         match self
@@ -330,7 +403,7 @@ impl Streamer {
 
         // Always claim Spotify Connect playback before play/seek (idempotent when
         // already active; prevents play from forwarding to another Spotify device
-        // and streaming silence from our null sink).
+        // and leaving our sink silent).
         ws.send(json!({ "command": "activate" })).await?;
 
         // Only configure volume and repeat once (avoids 3 extra commands on every track/seek).
@@ -346,73 +419,47 @@ impl Streamer {
 
         let uri = format!("spotify:track:{requested_id}");
         let same_track = last.active && prev_id.as_deref() == Some(requested_id.as_str());
-        let mut eos_tx_opt: Option<oneshot::Sender<()>> = None;
-        let mut audio_rx_opt: Option<mpsc::Receiver<Bytes>> = None;
+
+        let ffmpeg = self.take_encoder(&cfg, encoding)?;
+        let (eos_tx, audio_rx) =
+            spawn_pipeline(ffmpeg, self.capture.tap(stream_id), cancel_rx.clone())?;
 
         // Fast path: seeking or resuming the track that Soloist already has loaded.
-        // Avoids `play(uri)` (which reloads from Spotify CDN from 0:00).
-        let fast_confirmed = if same_track {
-            let target = if last.duration_ms > 2000 {
-                pos_ms.min(last.duration_ms - 1500)
-            } else {
-                pos_ms
-            };
-            let need_seek = target.abs_diff(last.last_pos_ms) > 1000;
-            if need_seek {
-                ws.send(json!({ "command": "seek", "position_ms": target }))
-                    .await?;
-            }
-            // Start parec + ffmpeg in parallel with resume/seek so process startup overlaps.
-            let (eos_tx, audio_rx) = spawn_pipeline(&cfg, encoding, !need_seek, cancel_rx.clone())?;
-            eos_tx_opt = Some(eos_tx);
-            audio_rx_opt = Some(audio_rx);
-            ws.send(json!({ "command": "play" })).await?;
-
-            if need_seek {
-                wait_for_seek_timeout(
-                    &mut ws,
-                    &requested_id,
-                    target,
-                    FAST_RESUME_TIMEOUT,
-                    &mut cancel_rx,
-                )
-                .await
-            } else {
-                wait_for_playing_timeout(
-                    &mut ws,
-                    &requested_id,
-                    None,
-                    FAST_RESUME_TIMEOUT,
-                    &mut cancel_rx,
-                )
-                .await
-                .ok()
+        // Avoids `play(uri)` (which reloads from Spotify CDN from 0:00). It always
+        // seeks: Soloist runs ahead of what the listener has heard.
+        let fast = if same_track {
+            let target = clamp_position(pos_ms, last.duration_ms);
+            let seeked = seek_and_play(
+                &mut ws,
+                &requested_id,
+                target,
+                FAST_RESUME_TIMEOUT,
+                &mut cancel_rx,
+            )
+            .await;
+            match seeked {
+                Ok(st) => st.map(|st| (st, target)),
+                // Soloist refuses while it changes tracks. Loading works then.
+                Err(e) => {
+                    warn!(stream_id, "loading the track again: {e:#}");
+                    None
+                }
             }
         } else {
             None
         };
 
-        let used_fast = fast_confirmed.is_some();
-        let (actual_id, duration_ms, start_ms) = if let Some(st) = fast_confirmed {
-            let actual_id = st.track_id.unwrap_or_else(|| requested_id.clone());
+        let used_fast = fast.is_some();
+        let (actual_id, duration_ms, start_ms) = if let Some((st, target)) = fast {
             let duration_ms = if st.duration_ms > 0 {
                 st.duration_ms
             } else {
                 last.duration_ms
             };
-            (actual_id, duration_ms, st.position_ms)
+            (requested_id, duration_ms, target)
         } else {
             // Full track load (new track, or fast-resume fell back because another device took over).
-            // Drop any fast-path pipeline if we're starting mid-track so we don't capture 0:00.
-            if pos_ms > 1500 {
-                eos_tx_opt = None;
-                audio_rx_opt = None;
-            } else if eos_tx_opt.is_none() {
-                let (eos_tx, audio_rx) = spawn_pipeline(&cfg, encoding, true, cancel_rx.clone())?;
-                eos_tx_opt = Some(eos_tx);
-                audio_rx_opt = Some(audio_rx);
-            }
-
+            self.capture.rearm(stream_id);
             ws.send(json!({ "command": "play", "uri": uri })).await?;
 
             let confirmed = wait_for_playing_timeout(
@@ -424,45 +471,28 @@ impl Streamer {
             )
             .await?;
 
-            let actual_id = confirmed.track_id.clone().unwrap_or(requested_id.clone());
+            let actual_id = confirmed.track_id.clone().unwrap_or(requested_id);
             let duration_ms = confirmed.duration_ms;
-            let mut start_ms = confirmed.position_ms;
-
+            let mut start_ms = 0;
             if pos_ms > 1500 {
-                let target = if duration_ms > 2000 {
-                    pos_ms.min(duration_ms - 1500)
-                } else {
-                    pos_ms
-                };
-                ws.send(json!({ "command": "seek", "position_ms": target }))
-                    .await?;
-                // Spawn pipeline in parallel with waiting for seek to settle.
-                let (eos_tx, audio_rx) = spawn_pipeline(&cfg, encoding, false, cancel_rx.clone())?;
-                eos_tx_opt = Some(eos_tx);
-                audio_rx_opt = Some(audio_rx);
-                let after_seek = wait_for_seek_timeout(
-                    &mut ws,
-                    &actual_id,
-                    target,
-                    SEEK_TIMEOUT,
-                    &mut cancel_rx,
-                )
-                .await;
-                start_ms = after_seek.map_or(target, |s| s.position_ms);
+                start_ms = clamp_position(pos_ms, duration_ms);
+                self.capture.rearm(stream_id);
+                let seeked =
+                    seek_and_play(&mut ws, &actual_id, start_ms, SEEK_TIMEOUT, &mut cancel_rx);
+                if seeked.await?.is_none() {
+                    bail!("Soloist did not seek to {start_ms} ms in {SEEK_TIMEOUT:?}");
+                }
             }
             (actual_id, duration_ms, start_ms)
         };
+        self.capture.commit(stream_id);
 
         {
             let mut l = self.last.lock().unwrap();
             l.track_id = Some(actual_id.clone());
             l.duration_ms = duration_ms;
-            l.last_pos_ms = start_ms;
             l.active = true;
         }
-
-        let eos_tx = eos_tx_opt.expect("pipeline started");
-        let audio_rx = audio_rx_opt.expect("pipeline started");
 
         info!(
             stream_id,
@@ -507,7 +537,8 @@ impl Streamer {
     }
 }
 
-/// Yields encoded Ogg/Opus frames; dropping early (client disconnect) pauses Soloist.
+/// Yields encoded Ogg/Opus frames; dropping early (client disconnect)
+/// pauses Soloist after [`DISCONNECT_GRACE`].
 struct GuardedAudioStream {
     rx: mpsc::Receiver<Bytes>,
     streamer: Arc<Streamer>,
@@ -537,8 +568,11 @@ impl Drop for GuardedAudioStream {
                 stream_id = self.stream_id,
                 "spotify stream client disconnected"
             );
-            self.streamer
-                .cancel_if_current(self.stream_id, CancelReason::Stopped);
+            let (streamer, stream_id) = (Arc::clone(&self.streamer), self.stream_id);
+            tokio::spawn(async move {
+                tokio::time::sleep(DISCONNECT_GRACE).await;
+                streamer.cancel_if_current(stream_id, CancelReason::Stopped);
+            });
         } else {
             // Natural EOS: clear active slot if it is still ours without sending pause.
             let mut guard = self.streamer.active.lock().unwrap();
@@ -600,6 +634,9 @@ async fn wait_for_playing_timeout(
     let mut activated_retry = false;
     // Accept a regional-equivalent track id if Soloist plays a different track than prev_id.
     let mut alt_seen: Option<(Instant, PlaybackState)> = None;
+    // Until Soloist answers `play`, it reports what it played before, which can
+    // be an autoplayed track.
+    let mut answered = false;
     loop {
         if cancel_rx.borrow().is_some() {
             bail!("cancelled while waiting for track start");
@@ -632,7 +669,9 @@ async fn wait_for_playing_timeout(
             }
             ev = ws.event_timeout(wait) => {
                 let Some(ev) = ev? else { continue };
-                let Some(st) = parse_state(&ev) else { continue };
+                answered |= ev.get("type").and_then(Value::as_str) == Some("command_result")
+                    && ev.get("command").and_then(Value::as_str) == Some("play");
+                let Some(st) = parse_state(&ev).filter(|_| answered) else { continue };
                 if !st.is_active {
                     if !activated_retry {
                         activated_retry = true;
@@ -656,48 +695,50 @@ async fn wait_for_playing_timeout(
     }
 }
 
-async fn wait_for_seek_timeout(
+/// Seeks in the loaded track and plays, and waits until Soloist has done the
+/// seek. It answers commands in order, so the state asked for first tells which
+/// track the seek applied to. `None` if that is not `track_id` on this device,
+/// or on a timeout.
+async fn seek_and_play(
     ws: &mut Soloist,
     track_id: &str,
-    target_ms: u64,
+    position_ms: u64,
     limit: Duration,
     cancel_rx: &mut watch::Receiver<Option<CancelReason>>,
-) -> Option<PlaybackState> {
+) -> anyhow::Result<Option<PlaybackState>> {
+    ws.send(json!({ "command": "get_state" })).await?;
+    ws.send(json!({ "command": "seek", "position_ms": position_ms }))
+        .await?;
+    ws.send(json!({ "command": "play" })).await?;
     let deadline = Instant::now() + limit;
-    let mut poll_at = Instant::now() + Duration::from_millis(60);
-    while Instant::now() < deadline {
-        if cancel_rx.borrow().is_some() {
-            return None;
-        }
-        let now = Instant::now();
-        if now >= poll_at {
-            let _ = ws.send(json!({ "command": "get_state" })).await;
-            poll_at = now + Duration::from_millis(60);
-        }
-        let wait = poll_at
-            .min(deadline)
-            .saturating_duration_since(Instant::now())
-            .max(Duration::from_millis(15));
+    let mut state = None;
+    while Instant::now() < deadline && cancel_rx.borrow().is_none() {
+        let wait = deadline.saturating_duration_since(Instant::now());
         tokio::select! {
-            _ = cancel_rx.changed() => {
-                if cancel_rx.borrow().is_some() {
-                    return None;
-                }
-            }
+            _ = cancel_rx.changed() => {}
             ev = ws.event_timeout(wait) => {
-                let Ok(Some(ev)) = ev else { continue };
-                let Some(st) = parse_state(&ev) else { continue };
-                if st.is_active
-                    && st.track_id.as_deref() == Some(track_id)
-                    && st.playing
-                    && st.position_ms.abs_diff(target_ms) <= 3500
+                let Some(ev) = ev? else { break };
+                if ev.get("type").and_then(Value::as_str) == Some("command_result")
+                    && ev.get("command").and_then(Value::as_str) == Some("seek")
                 {
-                    return Some(st);
+                    return Ok(state.filter(|st: &PlaybackState| {
+                        st.is_active && st.track_id.as_deref() == Some(track_id)
+                    }));
                 }
+                state = parse_state(&ev).or(state);
             }
         }
     }
-    None
+    Ok(None)
+}
+
+/// Keeps a requested position clear of the track's end.
+fn clamp_position(pos_ms: u64, duration_ms: u64) -> u64 {
+    if duration_ms > 2000 {
+        pos_ms.min(duration_ms - 1500)
+    } else {
+        pos_ms
+    }
 }
 
 /// Watches Soloist while a track streams: resumes after radio harvests,
@@ -718,6 +759,7 @@ async fn watch_playback(
     let mut seen_playing = true;
     let mut at_end_since: Option<Instant> = None;
     let mut was_harvesting = false;
+    let mut harvested = false;
     let mut poll_at = Instant::now() + WATCH_POLL;
 
     loop {
@@ -734,6 +776,7 @@ async fn watch_playback(
             was_harvesting = true;
         } else if was_harvesting {
             was_harvesting = false;
+            harvested = true;
             info!(
                 stream_id,
                 track = track_id,
@@ -828,14 +871,27 @@ async fn watch_playback(
                         stuck_at_end,
                         "spotify track finished; flushing stream EOS"
                     );
-                    if autoplay_advanced || stuck_at_end {
+                    // Pausing also stops what is still queued, so that comes last.
+                    // After a radio harvest the stream holds more than the track.
+                    let whole = if harvested || duration_ms == 0 {
+                        u64::MAX
+                    } else {
+                        duration_ms.saturating_sub(start_ms)
+                    };
+                    let cancelled = tokio::select! {
+                        _ = streamer.capture.drain(stream_id, whole) => false,
+                        _ = cancel_rx.changed() => true,
+                    };
+                    let replaced = *cancel_rx.borrow() == Some(CancelReason::Replaced);
+                    if (autoplay_advanced || stuck_at_end) && !replaced {
                         let _ = ws.send(json!({ "command": "pause" })).await;
                     }
-                    tokio::select! {
-                        _ = tokio::time::sleep(END_DRAIN_DELAY) => {}
-                        _ = cancel_rx.changed() => return,
+                    if cancelled {
+                        return;
                     }
+                    streamer.forget_loaded(stream_id);
                     let _ = eos_tx.send(());
+                    hold_autoplay(ws, &streamer, stream_id).await;
                     return;
                 }
 
@@ -846,7 +902,6 @@ async fn watch_playback(
                     last_pos_ms = st.position_ms;
                     let mut l = streamer.last.lock().unwrap();
                     if l.track_id.as_deref() == Some(track_id.as_str()) {
-                        l.last_pos_ms = st.position_ms;
                         if duration_ms > 0 {
                             l.duration_ms = duration_ms;
                         }
@@ -857,33 +912,242 @@ async fn watch_playback(
     }
 }
 
-/// Spawns `parec` -> PCM bridge (leading silence trim + harvest mute) -> `ffmpeg` (Ogg/Opus or FLAC).
-fn spawn_pipeline(
-    cfg: &Config,
-    encoding: Encoding,
-    trim_leading_silence: bool,
-    mut cancel_rx: watch::Receiver<Option<CancelReason>>,
-) -> anyhow::Result<(oneshot::Sender<()>, mpsc::Receiver<Bytes>)> {
-    let mut parec = Command::new(&cfg.parec)
-        .args([
-            "--server",
-            &cfg.pulse,
-            "--device",
-            &cfg.source,
-            "--raw",
-            "--format=s16le",
-            "--rate=48000",
-            "--channels=2",
-            "--latency-msec=80",
-            "--process-time-msec=25",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .with_context(|| format!("spawning {}", cfg.parec))?;
+/// Pauses what Soloist plays by itself after a track, until another stream
+/// takes over.
+async fn hold_autoplay(mut ws: Soloist, streamer: &Streamer, stream_id: u64) {
+    let deadline = Instant::now() + AUTOPLAY_WATCH;
+    while Instant::now() < deadline {
+        if ws.send(json!({ "command": "get_state" })).await.is_err() {
+            return;
+        }
+        let event = ws.event_timeout(Duration::from_millis(250)).await;
+        if !streamer.is_latest(stream_id) || spotify_radio::is_harvesting() {
+            return;
+        }
+        let playing = event
+            .ok()
+            .flatten()
+            .and_then(|ev| parse_state(&ev))
+            .is_some_and(|st| st.playing);
+        if playing && ws.send(json!({ "command": "pause" })).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
 
+/// The one reader of the pipe sink's FIFO. It reads all the time, because the
+/// reader is the sink's clock: unread, Soloist would stand still. The PCM goes
+/// to the current [`Tap`], or nowhere.
+#[derive(Default)]
+struct Capture {
+    tap: Mutex<Option<Tap>>,
+}
+
+/// Where a stream's PCM goes, from the first sample after its seek or load.
+struct Tap {
+    stream_id: u64,
+    tx: mpsc::Sender<Vec<u8>>,
+    /// PCM since the last gap, held until Soloist confirms what it is.
+    held: Vec<u8>,
+    /// A gap was seen since the tap was armed.
+    gap_seen: bool,
+    /// When Soloist confirmed the seek or load.
+    committed: Option<Instant>,
+    /// Past the start: everything is passed on.
+    live: bool,
+    /// The reader has made room for draining the FIFO.
+    drained: bool,
+    /// Bytes passed on so far, and when the last of them were.
+    sent: u64,
+    sent_at: Instant,
+}
+
+impl Tap {
+    /// Takes the next PCM (`after_gap`: it follows a [`SEGMENT_GAP`]); returns
+    /// what to send on.
+    fn accept(&mut self, pcm: &[u8], after_gap: bool, now: Instant) -> Option<Vec<u8>> {
+        if self.live {
+            return Some(pcm.to_vec());
+        }
+        if after_gap {
+            self.gap_seen = true;
+            self.held.clear();
+        }
+        if self.gap_seen {
+            self.held.extend_from_slice(pcm);
+        }
+        let committed = self.committed?;
+        if self.gap_seen {
+            self.live = true;
+            return Some(std::mem::take(&mut self.held));
+        }
+        if now.duration_since(committed) >= GAP_TIMEOUT {
+            self.live = true;
+            return Some(pcm.to_vec());
+        }
+        None
+    }
+}
+
+impl Capture {
+    /// Points the capture at a new stream, armed for its first seek or load.
+    fn tap(&self, stream_id: u64) -> mpsc::Receiver<Vec<u8>> {
+        let (tx, rx) = mpsc::channel(PCM_CHANNEL_CHUNKS);
+        *self.tap.lock().unwrap() = Some(Tap {
+            stream_id,
+            tx,
+            held: Vec::new(),
+            gap_seen: false,
+            committed: None,
+            live: false,
+            drained: false,
+            sent: 0,
+            sent_at: Instant::now(),
+        });
+        rx
+    }
+
+    /// Waits until the stream got `whole_ms` of audio or the FIFO ran dry.
+    async fn drain(&self, stream_id: u64, whole_ms: u64) {
+        let whole = whole_ms.saturating_mul(BYTES_PER_SEC as u64 / 1000);
+        let mut deadline = Instant::now() + END_DRAIN_TIMEOUT;
+        loop {
+            let mut done = true;
+            self.with_tap(stream_id, |tap| {
+                // A full channel is a slow client, not the end.
+                let blocked = tap.tx.capacity() == 0;
+                if blocked {
+                    deadline = Instant::now() + END_DRAIN_TIMEOUT;
+                }
+                let dry = tap.sent > 0 && !blocked && tap.sent_at.elapsed() >= END_GAP;
+                done = tap.sent >= whole || dry;
+            });
+            if done || Instant::now() >= deadline {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    fn with_tap(&self, stream_id: u64, f: impl FnOnce(&mut Tap)) {
+        let mut tap = self.tap.lock().unwrap();
+        if let Some(tap) = tap.as_mut().filter(|t| t.stream_id == stream_id) {
+            f(tap);
+        }
+    }
+
+    /// Drops what was held: another seek or load is about to be sent.
+    fn rearm(&self, stream_id: u64) {
+        self.with_tap(stream_id, |tap| {
+            tap.held.clear();
+            tap.gap_seen = false;
+        });
+    }
+
+    /// Soloist confirmed: the audio since the last gap is the wanted one.
+    fn commit(&self, stream_id: u64) {
+        self.with_tap(stream_id, |tap| tap.committed = Some(Instant::now()));
+    }
+
+    async fn run(self: Arc<Self>, fifo: PathBuf) {
+        let mut warned = false;
+        loop {
+            match pipe::OpenOptions::new().open_receiver(&fifo) {
+                Ok(rx) => {
+                    warned = false;
+                    if let Err(e) = self.read_fifo(rx).await {
+                        warn!("reading {}: {e}", fifo.display());
+                    }
+                }
+                Err(e) if !warned => {
+                    warned = true;
+                    warn!("cannot open {}: {e}", fifo.display());
+                }
+                Err(_) => {}
+            }
+            // No writer: PulseAudio is not running (yet).
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    /// Reads until the FIFO has no writer any more.
+    async fn read_fifo(&self, mut rx: pipe::Receiver) -> std::io::Result<()> {
+        if let Err(e) = rustix::pipe::fcntl_setpipe_size(&rx, PIPE_BYTES) {
+            warn!("cannot shrink the PCM FIFO: {e}");
+        }
+        let mut buf = vec![0u8; PCM_CHUNK_BYTES];
+        // Bytes of an incomplete stereo frame at the start of `buf`.
+        let mut carry = 0;
+        // How many bytes may be read now. Grows in real time up to the burst.
+        let mut credit = BURST_BYTES;
+        let mut credit_at = Instant::now();
+        let mut last_data = Instant::now();
+        loop {
+            let now = Instant::now();
+            let earned = now.duration_since(credit_at).as_micros() as u64 * BYTES_PER_SEC as u64;
+            credit = (credit + (earned / 1_000_000) as usize).min(BURST_BYTES);
+            credit_at = now;
+            // A new stream throws away what the FIFO still holds: read that at
+            // once. No more than that: Soloist would refill its buffer with old
+            // audio, on the CPU time the seek needs.
+            if let Some(tap) = self.tap.lock().unwrap().as_mut().filter(|t| !t.drained) {
+                tap.drained = true;
+                credit = credit.max(PIPE_BYTES);
+            }
+            if credit < PCM_CHUNK_BYTES {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                continue;
+            }
+            let n = rx.read(&mut buf[carry..]).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            let now = Instant::now();
+            let after_gap = now.duration_since(last_data) >= SEGMENT_GAP;
+            let have = carry + n;
+            let whole = have - have % 4;
+            let out = {
+                let mut tap = self.tap.lock().unwrap();
+                tap.as_mut().and_then(|t| {
+                    if after_gap && !t.live {
+                        credit = BURST_BYTES;
+                    }
+                    let pcm = t.accept(&buf[..whole], after_gap, now)?;
+                    t.sent += pcm.len() as u64;
+                    t.sent_at = now;
+                    Some((t.tx.clone(), pcm))
+                })
+            };
+            credit = credit.saturating_sub(n);
+            buf.copy_within(whole..have, 0);
+            carry = have - whole;
+            if let Some((tx, mut pcm)) = out {
+                if spotify_radio::is_harvesting() {
+                    pcm.fill(0);
+                }
+                // A slow client holds the reader back, and with it Soloist, so
+                // nothing is lost. Closed: the stream ended.
+                if tx.send(pcm).await.is_err() {
+                    self.tap.lock().unwrap().take_if(|t| t.tx.is_closed());
+                }
+            }
+            last_data = Instant::now();
+        }
+    }
+}
+
+/// Whether the CPU always runs at full clock. If not, a spare encoder makes
+/// seeks slower: starting one is what raises the clock for Soloist's seek
+/// (measured on the TV box: 330 ms without a spare, 460 ms with one; at full
+/// clock 340 ms and 250 ms).
+fn clock_held_up() -> bool {
+    std::fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+        .is_ok_and(|governor| governor.trim() == "performance")
+}
+
+/// Starts an encoder: PCM on stdin -> Ogg/Opus or FLAC on stdout.
+fn spawn_ffmpeg(cfg: &Config, encoding: Encoding) -> anyhow::Result<Child> {
     let mut ffmpeg_args: Vec<&str> = vec![
         "-hide_banner",
         "-loglevel",
@@ -894,6 +1158,11 @@ fn spawn_pipeline(
         "48000",
         "-ac",
         "2",
+        // Raw PCM: nothing to probe for.
+        "-probesize",
+        "32",
+        "-analyzeduration",
+        "0",
         "-i",
         "pipe:0",
     ];
@@ -912,7 +1181,7 @@ fn spawn_pipeline(
             "-frame_duration",
             "20",
             "-page_duration",
-            "100000",
+            "20000",
             "-flush_packets",
             "1",
             "-f",
@@ -932,30 +1201,32 @@ fn spawn_pipeline(
         ]),
     }
 
-    let mut ffmpeg = Command::new(&cfg.ffmpeg)
+    Command::new(&cfg.ffmpeg)
         .args(&ffmpeg_args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .with_context(|| format!("spawning {}", cfg.ffmpeg))?;
+        .with_context(|| format!("spawning {}", cfg.ffmpeg))
+}
 
-    let mut parec_out = parec.stdout.take().context("parec stdout")?;
+/// Runs a stream through `ffmpeg`: tapped PCM -> body chunks.
+fn spawn_pipeline(
+    mut ffmpeg: Child,
+    mut pcm_rx: mpsc::Receiver<Vec<u8>>,
+    mut cancel_rx: watch::Receiver<Option<CancelReason>>,
+) -> anyhow::Result<(oneshot::Sender<()>, mpsc::Receiver<Bytes>)> {
     let mut ffmpeg_in = ffmpeg.stdin.take().context("ffmpeg stdin")?;
     let mut ffmpeg_out = ffmpeg.stdout.take().context("ffmpeg stdout")?;
 
     let (eos_tx, mut eos_rx) = oneshot::channel::<()>();
     let (audio_tx, audio_rx) = mpsc::channel::<Bytes>(AUDIO_CHANNEL_CHUNKS);
 
-    // Task 1: read PCM from parec, optionally trim leading zeros & mute during harvests, feed ffmpeg.
+    // Task 1: feed the tapped PCM to ffmpeg.
     let mut cancel_pcm = cancel_rx.clone();
     tokio::spawn(async move {
-        let mut buf = vec![0u8; PCM_CHUNK_BYTES];
-        let mut heard_audio = !trim_leading_silence;
-        let mut skipped = 0usize;
         let mut graceful_eos = false;
-
         loop {
             tokio::select! {
                 biased;
@@ -964,43 +1235,20 @@ fn spawn_pipeline(
                         break;
                     }
                 }
+                pcm = pcm_rx.recv() => {
+                    let Some(pcm) = pcm else { break };
+                    if ffmpeg_in.write_all(&pcm).await.is_err() {
+                        break;
+                    }
+                }
                 _ = &mut eos_rx => {
                     graceful_eos = true;
                     break;
                 }
-                res = parec_out.read(&mut buf) => {
-                    let n = match res {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => n,
-                    };
-                    let slice = &mut buf[..n];
-                    let send_slice = if !heard_audio {
-                        if let Some(offset) = first_nonzero_frame(slice) {
-                            heard_audio = true;
-                            &mut slice[offset..]
-                        } else {
-                            skipped += slice.len();
-                            if skipped >= MAX_LEAD_SILENCE_BYTES {
-                                heard_audio = true;
-                                slice
-                            } else {
-                                continue;
-                            }
-                        }
-                    } else {
-                        slice
-                    };
-                    if spotify_radio::is_harvesting() {
-                        send_slice.fill(0);
-                    }
-                    if ffmpeg_in.write_all(send_slice).await.is_err() {
-                        break;
-                    }
-                }
             }
         }
+        drop(pcm_rx);
 
-        let _ = parec.kill().await;
         if graceful_eos {
             // Closing stdin lets ffmpeg flush its remaining Opus packets and Ogg EOS page.
             let _ = ffmpeg_in.shutdown().await;
@@ -1037,13 +1285,6 @@ fn spawn_pipeline(
     });
 
     Ok((eos_tx, audio_rx))
-}
-
-/// Byte offset of the first non-zero 4-byte stereo s16le frame in `pcm`.
-fn first_nonzero_frame(pcm: &[u8]) -> Option<usize> {
-    pcm.chunks_exact(4)
-        .position(|frame| frame != [0, 0, 0, 0])
-        .map(|idx| idx * 4)
 }
 
 /// Accepts a bare 22-char track ID, `spotify:track:<id>`, or a Spotify track URL.
@@ -1103,11 +1344,70 @@ mod tests {
         assert_eq!(Encoding::parse(None, "160k"), Encoding::Opus("160k"));
     }
 
+    fn armed_tap() -> Tap {
+        Tap {
+            stream_id: 1,
+            tx: mpsc::channel(1).0,
+            held: Vec::new(),
+            gap_seen: false,
+            committed: None,
+            live: false,
+            drained: false,
+            sent: 0,
+            sent_at: Instant::now(),
+        }
+    }
+
+    #[tokio::test]
+    async fn drain_ends_at_the_whole_track_or_when_the_fifo_runs_dry() {
+        let capture = Capture::default();
+        let _rx = capture.tap(1);
+        let sent = |ms: u64| {
+            capture.with_tap(1, |t| {
+                t.sent = ms * BYTES_PER_SEC as u64 / 1000;
+                t.sent_at = Instant::now();
+            });
+        };
+        let wait = |ms| tokio::time::timeout(Duration::from_millis(60), capture.drain(1, ms));
+
+        sent(900);
+        assert!(wait(1000).await.is_err(), "100 ms are still queued");
+        sent(1000);
+        assert!(wait(1000).await.is_ok(), "all of it was sent");
+        sent(900);
+        tokio::time::sleep(END_GAP).await;
+        assert!(wait(1000).await.is_ok(), "nothing more comes");
+        capture.with_tap(1, |t| while t.tx.try_send(Vec::new()).is_ok() {});
+        assert!(wait(1000).await.is_err(), "the client is slow");
+    }
+
     #[test]
-    fn first_nonzero_frame_aligns_to_stereo_s16_frames() {
-        assert_eq!(first_nonzero_frame(&[0; 16]), None);
-        assert_eq!(first_nonzero_frame(&[0, 0, 0, 0, 0, 1, 0, 0]), Some(4));
-        assert_eq!(first_nonzero_frame(&[1, 0, 0, 0, 0, 0, 0, 0]), Some(0));
+    fn tap_starts_at_the_last_gap_before_soloist_confirmed() {
+        let now = Instant::now();
+        let mut tap = armed_tap();
+        assert_eq!(tap.accept(b"old.", false, now), None);
+        // A blip of the previous track, then the wanted audio.
+        assert_eq!(tap.accept(b"blip", true, now), None);
+        assert_eq!(tap.accept(b"new1", true, now), None);
+        assert_eq!(tap.accept(b"new2", false, now), None);
+        tap.committed = Some(now);
+        assert_eq!(
+            tap.accept(b"new3", false, now),
+            Some(b"new1new2new3".to_vec())
+        );
+        assert_eq!(tap.accept(b"new4", true, now), Some(b"new4".to_vec()));
+    }
+
+    #[test]
+    fn tap_goes_live_without_a_gap_after_a_timeout() {
+        let now = Instant::now();
+        let mut tap = armed_tap();
+        tap.committed = Some(now);
+        assert_eq!(tap.accept(b"old.", false, now), None);
+        assert_eq!(
+            tap.accept(b"new1", false, now + GAP_TIMEOUT),
+            Some(b"new1".to_vec())
+        );
     }
 
     #[test]
@@ -1131,7 +1431,7 @@ mod tests {
     }
 
     /// End-to-end test with a fake Soloist WS server and shell stub processes:
-    /// verifies startup confirmation, response headers, PCM silence trimming,
+    /// verifies startup confirmation, response headers, the start after a gap,
     /// clean EOF on track end, and pause-on-disconnect.
     #[tokio::test]
     async fn streams_track_to_clean_eof_and_pauses_on_disconnect() {
@@ -1170,6 +1470,23 @@ mod tests {
                                 playing = true;
                                 pos_ms = 0;
                                 polls = 0;
+                                // Still about an autoplayed track: not to be taken
+                                // for the requested one.
+                                let old = json!({
+                                    "type": "playback_state",
+                                    "status": "playing",
+                                    "is_active": true,
+                                    "item": {
+                                        "uri": "spotify:track:0000000000000000000000",
+                                        "entity_type": "track",
+                                        "decorations": { "playback": { "duration_ms": 9000 } }
+                                    },
+                                    "position": { "position_ms": 0 }
+                                });
+                                let _ = ws.send(Message::text(old.to_string())).await;
+                                tokio::time::sleep(Duration::from_millis(300)).await;
+                                let done = json!({ "type": "command_result", "command": "play" });
+                                let _ = ws.send(Message::text(done.to_string())).await;
                                 let st = json!({
                                     "type": "playback_state",
                                     "status": "playing",
@@ -1185,6 +1502,10 @@ mod tests {
                             }
                             "pause" => {
                                 playing = false;
+                            }
+                            "seek" => {
+                                let done = json!({ "type": "command_result", "command": "seek" });
+                                let _ = ws.send(Message::text(done.to_string())).await;
                             }
                             "get_state" => {
                                 polls += 1;
@@ -1213,34 +1534,44 @@ mod tests {
             }
         });
 
-        // Tiny temporary scripts standing in for `parec` (emits leading zeros
-        // followed by repeating non-zero PCM) and `ffmpeg` (passes stdin -> stdout).
+        // A FIFO fed like the pipe sink does, with a gap now and then, and a
+        // script standing in for `ffmpeg` (passes stdin -> stdout).
         let dir = tempfile::tempdir().unwrap();
-        let parec = dir.path().join("parec");
+        let fifo = dir.path().join("pcm");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.unwrap().success());
+        let mut sink = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+            .unwrap();
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            loop {
+                for _ in 0..10 {
+                    if sink.write_all(b"ABCDABCDABCDABCD").is_err() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                std::thread::sleep(SEGMENT_GAP * 2);
+            }
+        });
         let ffmpeg = dir.path().join("ffmpeg");
-        std::fs::write(
-            &parec,
-            "#!/bin/sh\nprintf '\\0\\0\\0\\0\\0\\0\\0\\0'\nwhile true; do printf 'ABCDABCDABCDABCD'; sleep 0.02; done\n",
-        )
-        .unwrap();
         std::fs::write(&ffmpeg, "#!/bin/sh\nexec cat\n").unwrap();
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&parec, std::fs::Permissions::from_mode(0o755)).unwrap();
             std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
         let streamer = Arc::new(Streamer::with_config(Some(Config {
-            pulse: "unix:/tmp/unused".into(),
-            source: "spotify.monitor".into(),
-            parec: parec.display().to_string(),
+            fifo,
             ffmpeg: ffmpeg.display().to_string(),
             bitrate: "160k".into(),
             soloist_ws: Some(ws_addr),
         })));
 
-        // 1. Stream until natural track completion -> clean EOF, headers set, zeros trimmed.
+        // 1. Stream until natural track completion -> clean EOF, headers set.
         let resp = streamer
             .route(&Method::GET, STREAM, &format!("track={track_id}&pos_ms=0"))
             .await;
@@ -1277,11 +1608,12 @@ mod tests {
         assert!(!collected.is_empty());
         assert!(
             collected.starts_with(b"ABCD"),
-            "leading digital silence should be trimmed, got {:?}",
+            "should start on a frame, got {:?}",
             &collected[..collected.len().min(16)]
         );
 
-        // 2. Client disconnects early -> Soloist receives pause.
+        // 2. Client disconnects early -> Soloist receives pause, but only after
+        //    the grace period in which a seek would reconnect.
         commands.lock().unwrap().clear();
         let resp2 = streamer
             .route(&Method::GET, STREAM, &format!("track={track_id}&pos_ms=0"))
@@ -1289,6 +1621,8 @@ mod tests {
         assert_eq!(resp2.status(), StatusCode::OK);
         drop(resp2);
         tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!commands.lock().unwrap().iter().any(|c| c == "pause"));
+        tokio::time::sleep(DISCONNECT_GRACE).await;
         assert!(
             commands.lock().unwrap().iter().any(|c| c == "pause"),
             "dropping client early should pause Soloist; cmds={:?}",
