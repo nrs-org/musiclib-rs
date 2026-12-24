@@ -70,6 +70,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-session:$media3")
+    // HTTP/2 for the live edge stream (EdgeHttp).
+    implementation("androidx.media3:media3-datasource-okhttp:$media3")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.webkit:webkit:1.12.1")
     // Spotify App Remote: download spotify-app-remote-release-0.8.0.aar from
