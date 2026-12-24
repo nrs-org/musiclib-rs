@@ -36,6 +36,7 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -73,7 +74,7 @@ class PlaybackService : MediaSessionService() {
         // Bypass the prefetch cache for live edge Spotify streams and forward
         // their X-Spotify-* metadata headers to PlaybackDevice.
         val source = EdgeSpotifyRoutingFactory(
-            directFactory = dataSource,
+            directFactory = OkHttpDataSource.Factory(EdgeHttp.client),
             cachedFactory = cachedSource,
             onHeaders = { trackId, startMs, durationMs ->
                 main.post { device?.onEdgeSpotifyHeaders(trackId, startMs, durationMs) }
@@ -521,7 +522,8 @@ private class SessionPlayer(
 
 /**
  * Routes `/api/spotify/stream` directly to [directFactory] (skipping the
- * prefetch cache, since live Ogg/Opus streams are not cacheable) and reports
+ * prefetch cache, since live Ogg/Opus streams are not cacheable, and keeping
+ * one connection across seeks, see [EdgeHttp]) and reports
  * the `X-Spotify-*` response headers back to [PlaybackDevice].
  */
 @OptIn(UnstableApi::class)
