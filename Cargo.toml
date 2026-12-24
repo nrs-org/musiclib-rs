@@ -144,6 +144,8 @@ sqlite-vec = "0.1.9"
 gemm = { version = "0.19", default-features = false, features = ["std"] }
 ureq = { version = "3.3.0", features = ["json"] }
 tokio-util = { version = "0.7.18", features = ["rt"] }
+# The edge sizes the FIFO it reads Spotify PCM from.
+rustix = { version = "1.1", features = ["pipe"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
 
 [dev-dependencies]

@@ -4,7 +4,7 @@
 # ./deploy-edge.
 #
 #   scripts/edge-soloist.sh setup         once: make the VPS run Soloist as a service
-#   scripts/edge-soloist.sh stream-setup  configure the headless PulseAudio null sink
+#   scripts/edge-soloist.sh stream-setup  configure the headless PulseAudio pipe sink
 #                                         + edge env vars for Spotify audio streaming
 #   scripts/edge-soloist.sh status        is it running and logged in, which build
 #   scripts/edge-soloist.sh update        copy this PC's Soloist build to the VPS
@@ -29,6 +29,7 @@ data=/var/lib/soloist   # its data directory on the edge host
 unit=soloist.service
 audio_unit=soloist-audio.service
 pulse_socket=/run/soloist-audio/pulse
+pcm_fifo=/run/soloist-audio/pcm  # the edge reads Soloist's audio here
 cache_mb=${SOLOIST_CACHE_MB:-512}
 bitrate=${SPOTIFY_STREAM_BITRATE:-160k}
 
@@ -154,25 +155,27 @@ CONF
   echo "The edge reads SOLOIST_* when it next restarts: run ./deploy-edge (the radio route is in the new build)."
 }
 
-# Sets up the headless PulseAudio null sink, points soloist.service at it
+# Sets up the headless PulseAudio pipe sink, points soloist.service at it
 # (with full-scale volume and capped cache), and enables SPOTIFY_STREAM_*
-# on musiclib-edge.service.
+# on musiclib-edge.service. The sink plays as fast as the edge reads its FIFO,
+# so run ./deploy-edge first if the edge there still captures with parec.
+# The CPU is held at full clock: a seek is 150 ms of work for Soloist at full
+# clock, but 400 ms if the clock has to rise first.
 stream_setup() {
-  local pulse_bin parec_bin ffmpeg_bin
+  local pulse_bin ffmpeg_bin
   pulse_bin=$(remote "for p in /run/current-system/sw/bin/pulseaudio /usr/bin/pulseaudio; do test -x \"\$p\" && echo \"\$p\" && break; done")
-  parec_bin=$(remote "for p in /run/current-system/sw/bin/parec /usr/bin/parec; do test -x \"\$p\" && echo \"\$p\" && break; done")
   ffmpeg_bin=$(remote "for p in /run/current-system/sw/bin/ffmpeg /usr/bin/ffmpeg; do test -x \"\$p\" && echo \"\$p\" && break; done")
-  [[ -n $pulse_bin && -n $parec_bin && -n $ffmpeg_bin ]] || {
-    echo "Missing pulseaudio/parec/ffmpeg on edge host (rebuild fraude with pulseaudio + ffmpeg-headless first)." >&2
+  [[ -n $pulse_bin && -n $ffmpeg_bin ]] || {
+    echo "Missing pulseaudio/ffmpeg on edge host (rebuild fraude with pulseaudio + ffmpeg-headless first)." >&2
     exit 1
   }
-  echo "Found: $pulse_bin, $parec_bin, $ffmpeg_bin"
+  echo "Found: $pulse_bin, $ffmpeg_bin"
 
   local tmp
   tmp=$(remote "mktemp -d /tmp/soloist-stream.XXXXXX")
   remote "cat > '$tmp/$audio_unit'" <<UNIT
 [Unit]
-Description=Headless PulseAudio null sink for Spotify Soloist streaming
+Description=Headless PulseAudio pipe sink for Spotify Soloist streaming
 Before=$unit
 
 [Service]
@@ -182,7 +185,7 @@ RuntimeDirectoryMode=0755
 Environment=HOME=$data
 Environment=XDG_RUNTIME_DIR=/run/soloist-audio/rt
 Environment=PULSE_RUNTIME_PATH=/run/soloist-audio/rt
-ExecStart=$pulse_bin -n --daemonize=no --exit-idle-time=-1 --disallow-exit --disable-shm=yes --log-target=stderr -L "module-null-sink sink_name=spotify format=s16le rate=48000 channels=2" -L "module-native-protocol-unix auth-anonymous=1 socket=$pulse_socket"
+ExecStart=$pulse_bin -n --daemonize=no --exit-idle-time=-1 --disallow-exit --disable-shm=yes --log-target=stderr -L "module-pipe-sink sink_name=spotify file=$pcm_fifo format=s16le rate=48000 channels=2" -L "module-native-protocol-unix auth-anonymous=1 socket=$pulse_socket"
 Restart=on-failure
 RestartSec=3
 
@@ -200,6 +203,7 @@ Wants=network-online.target $audio_unit
 User=soloist
 StateDirectory=soloist
 ProtectProc=invisible
+ExecStartPre=+/bin/sh -c 'echo performance > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor || true'
 Environment=PULSE_SERVER=unix:$pulse_socket
 ExecStart=/bin/sh -c 'exec $root/bin/soloist --api-key "\$(cat /etc/soloist/api-key)" --device-name $name --data-dir $data --ws $ws --initial-volume 100 --cache-size $cache_mb'
 Restart=on-failure
@@ -215,14 +219,12 @@ UNIT
 [Service]
 Environment=SOLOIST_BIN=$root/bin/soloist
 Environment=SOLOIST_WS=$ws
-Environment=SPOTIFY_STREAM_PULSE=unix:$pulse_socket
-Environment=SPOTIFY_STREAM_SOURCE=spotify.monitor
-Environment=SPOTIFY_STREAM_PAREC=$parec_bin
+Environment=SPOTIFY_STREAM_FIFO=$pcm_fifo
 Environment=SPOTIFY_STREAM_FFMPEG=$ffmpeg_bin
 Environment=SPOTIFY_STREAM_BITRATE=$bitrate
 CONF
 
-  remote_sudo "sh -c 'install -m 644 \"$tmp/$audio_unit\" /etc/systemd/system/$audio_unit && install -m 644 \"$tmp/$unit\" /etc/systemd/system/$unit && install -d /etc/systemd/system/musiclib-edge.service.d && install -m 644 \"$tmp/soloist.conf\" /etc/systemd/system/musiclib-edge.service.d/soloist.conf && rm -rf \"$tmp\" && systemctl daemon-reload && systemctl enable --now $audio_unit && systemctl restart $unit && systemctl restart musiclib-edge.service'"
+  remote_sudo "sh -c 'install -m 644 \"$tmp/$audio_unit\" /etc/systemd/system/$audio_unit && install -m 644 \"$tmp/$unit\" /etc/systemd/system/$unit && install -d /etc/systemd/system/musiclib-edge.service.d && install -m 644 \"$tmp/soloist.conf\" /etc/systemd/system/musiclib-edge.service.d/soloist.conf && rm -rf \"$tmp\" && systemctl daemon-reload && systemctl enable $audio_unit && systemctl restart $audio_unit $unit && systemctl restart musiclib-edge.service'"
   sleep 4
   status
   echo "== Edge capabilities (spotify_stream)"
