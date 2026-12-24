@@ -12,6 +12,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebViewClient
 import android.net.Uri
 import android.os.Message
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import androidx.webkit.ProxyConfig
@@ -30,13 +32,13 @@ import org.json.JSONObject
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
 
-    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { askBatteryExemption() }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Without this (Android 13+) the playback notification is hidden.
-        if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else askBatteryExemption()
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -158,6 +160,22 @@ class MainActivity : ComponentActivity() {
         web.postDelayed({ loadPage() }, NODE_WAIT_MS)
     }
 
+    /**
+     * Asks once to be left out of battery optimization. Only then may Android
+     * bring [PlaybackService] back to the foreground after killing the idle
+     * process; otherwise it stops the restarted service within a minute.
+     */
+    @SuppressLint("BatteryLife")
+    private fun askBatteryExemption() {
+        val prefs = getSharedPreferences("musiclib", MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_ASKED_BATTERY, false)) return
+        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
+        prefs.edit().putBoolean(KEY_ASKED_BATTERY, true).apply()
+        runCatching {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }
+    }
+
     private fun openExternal(uri: Uri) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
@@ -216,6 +234,7 @@ class MainActivity : ComponentActivity() {
     private companion object {
         // Milestone default; a settings screen comes later.
         const val NODE_WAIT_MS = 20_000L
+        const val KEY_ASKED_BATTERY = "asked_battery_exemption"
         const val APP_URL = "https://musiclib-rs.btmxh.workers.dev/"
     }
 }

@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -39,9 +41,13 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import android.net.Uri
+import com.google.common.collect.ImmutableList
 
 /**
  * Owns the ExoPlayer and this phone's [PlaybackDevice]. As a
@@ -59,10 +65,13 @@ class PlaybackService : MediaSessionService() {
     // The first bytes of the next track, fetched ahead (see PlaybackDevice.prefetchNext).
     // The player reads through it, so a prefetched track starts without a network wait.
     private var cache: SimpleCache? = null
+    /** What Media3 last built for the shade; [onUpdateNotification] posts it again with our service types. */
+    private var mediaNotification: MediaNotification? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        setMediaNotificationProvider(NotificationProvider())
         cache = runCatching {
             val dir = java.io.File(cacheDir, "prefetch").apply { deleteRecursively(); mkdirs() }
             SimpleCache(dir, LeastRecentlyUsedCacheEvictor(48L * 1024 * 1024), StandaloneDatabaseProvider(this))
@@ -125,6 +134,10 @@ class PlaybackService : MediaSessionService() {
             shutDown()
             return START_NOT_STICKY
         }
+        // Android restarted the service after killing the process (START_STICKY).
+        // Allowed from the background only with the battery exemption
+        // (MainActivity asks for it).
+        if (intent == null && device != null) ensureForeground()
         if (intent?.action == ACTION_WAKE) {
             // The app came to the screen. onCreate has already started the device
             // if Android had killed this service.
@@ -235,15 +248,20 @@ class PlaybackService : MediaSessionService() {
         val d = device
         if (d?.inSpotifyMode == true) return
         if (hasExoTrack()) {
-            if (!isPlaybackOngoing) {
+            if (!isForeground()) {
                 main.post {
-                    if (hasExoTrack() && !isPlaybackOngoing) session?.let { onUpdateNotification(it, true) }
+                    if (hasExoTrack() && !isForeground()) session?.let { onUpdateNotification(it, true) }
                 }
             }
             return
         }
         holdForeground()
     }
+
+    /** Whether Android has this service in the foreground. [isPlaybackOngoing] only
+     *  knows what Media3 asked for, not that the system took it back. */
+    private fun isForeground(): Boolean =
+        if (Build.VERSION.SDK_INT >= 29) foregroundServiceType != 0 else isPlaybackOngoing
 
     private fun openAppIntent(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
@@ -301,13 +319,29 @@ class PlaybackService : MediaSessionService() {
      * ExoPlayer track the Media3 notification stays the foreground one; while
      * idle or in Spotify mode we keep our own foreground notification instead of
      * letting Media3 either re-post a stale track or call stopForeground(true).
+     *
+     * Android 16 also takes a service out of the foreground once its media
+     * session has been paused for 10 minutes, and stops it as "app idle" a
+     * minute later. It does so only to a service whose type is `mediaPlayback`
+     * and nothing else (ActiveServices.notifyInactiveMediaForegroundServiceLocked),
+     * so the notification Media3 posted is posted again with `specialUse` added.
+     *
+     * Media3 catches a refused foreground start only for its own calls, not for
+     * ours: uncaught, it would crash the app.
      */
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         if (device != null && !hasExoTrack()) {
             if (device?.inSpotifyMode != true) holdForeground()
             return
         }
-        super.onUpdateNotification(session, startInForegroundRequired || device != null)
+        mediaNotification = null
+        try {
+            super.onUpdateNotification(session, startInForegroundRequired || device != null)
+            val n = mediaNotification
+            if (n != null && device != null) ServiceCompat.startForeground(this, n.notificationId, n.notification, MEDIA_TYPES)
+        } catch (e: IllegalStateException) { // ForegroundServiceStartNotAllowedException is one
+            android.util.Log.w("musiclib", "media foreground refused: ${e.message}")
+        }
         // Media3 posts its notification asynchronously on the main looper; once
         // it holds foreground on id 1001, drop any leftover idle/Spotify card.
         main.post {
@@ -317,6 +351,28 @@ class PlaybackService : MediaSessionService() {
                 nm.cancel(SPOTIFY_NOTIFICATION)
             }
         }
+    }
+
+    /**
+     * Media3's own notification, except when its cover finishes decoding late:
+     * Media3 would then post it itself and, if paused by that time, leave the
+     * foreground. Building it again (the cover is cached by then) goes through
+     * [onUpdateNotification] instead.
+     */
+    private inner class NotificationProvider : MediaNotification.Provider {
+        private val media3 = DefaultMediaNotificationProvider(this@PlaybackService)
+
+        override fun createNotification(
+            mediaSession: MediaSession,
+            customLayout: ImmutableList<CommandButton>,
+            actionFactory: MediaNotification.ActionFactory,
+            onNotificationChangedCallback: MediaNotification.Provider.Callback,
+        ): MediaNotification = media3.createNotification(mediaSession, customLayout, actionFactory) {
+            main.post { if (hasExoTrack()) session?.let { onUpdateNotification(it, true) } }
+        }.also { mediaNotification = it }
+
+        override fun handleCustomCommand(session: MediaSession, action: String, extras: Bundle): Boolean =
+            media3.handleCustomCommand(session, action, extras)
     }
 
     /**
@@ -383,6 +439,8 @@ class PlaybackService : MediaSessionService() {
         private const val MEDIA3_NOTIFICATION = 1001
         private const val HOLD_NOTIFICATION = 7300
         private const val SPOTIFY_NOTIFICATION = 7301
+        private const val MEDIA_TYPES =
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         const val ACTION_STOP = "app.musiclib.STOP"
         /** The app is on screen: have the device connected now, not when its timeouts run out. */
         const val ACTION_WAKE = "app.musiclib.WAKE"
