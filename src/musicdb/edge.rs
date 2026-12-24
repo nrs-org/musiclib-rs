@@ -7,10 +7,17 @@
 //! `edge_id_map` records which row each became on the PC, and
 //! `edge_op_applied` which ops were handled, so applying a batch twice
 //! changes nothing. Both travel back to the edge with the next snapshot.
+//!
+//! An edge set up afresh hands out the same ids again, for other rows, so
+//! `edge_id_map` only ever holds the ids of the edge syncing now
+//! (`MusicDb::use_edge_epoch`). Other edges' ids wait in `edge_id_map_other`.
 
 use sea_orm::{ConnectionTrait, EntityTrait, Statement};
 
-use super::{Error, MusicDb};
+use super::{Error, MusicDb, begin_write};
+
+/// The `setting` naming the edge (outbox epoch) `edge_id_map` belongs to.
+const EPOCH_SETTING: &str = "edge_id_map_epoch";
 
 /// The first id the edge gives a row it creates. The PC's own ids never get
 /// this high, and every id still fits a JavaScript number.
@@ -24,6 +31,26 @@ pub(super) mod edge_id_map {
     #[sea_orm(table_name = "edge_id_map")]
     pub struct Model {
         /// `play`, `playlist` or `playlist_item`.
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub kind: String,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub edge_id: i64,
+        pub local_id: i64,
+    }
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+/// The ids of edges other than the one syncing now, by outbox epoch.
+pub(super) mod edge_id_map_other {
+    use sea_orm::entity::prelude::*;
+
+    #[sea_orm::model]
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "edge_id_map_other")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub epoch: String,
         #[sea_orm(primary_key, auto_increment = false)]
         pub kind: String,
         #[sea_orm(primary_key, auto_increment = false)]
@@ -79,6 +106,60 @@ pub struct EdgeOpRecord<'a> {
 }
 
 impl MusicDb {
+    /// Makes `edge_id_map` hold the ids of the edge whose outbox is `epoch`.
+    /// Call it before applying that edge's ops and before exporting a
+    /// snapshot for it, even when it has no ops: a new edge must not start
+    /// with an earlier edge's ids.
+    pub async fn use_edge_epoch(&self, epoch: &str) -> Result<(), Error> {
+        let _guard = self.write_lock.lock().await;
+        let backend = self.db.get_database_backend();
+        let txn = begin_write(&self.db).await?;
+        // Before this setting existed, every id came from the edge whose
+        // ops were applied.
+        let current: Option<String> = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                backend,
+                "SELECT COALESCE(
+                     (SELECT value FROM setting WHERE key = ?),
+                     (SELECT epoch FROM edge_op_applied ORDER BY applied_at DESC, seq DESC LIMIT 1)
+                 ) AS epoch",
+                [EPOCH_SETTING.into()],
+            ))
+            .await?
+            .map(|r| r.try_get("", "epoch"))
+            .transpose()?
+            .flatten();
+        if let Some(current) = current.filter(|c| c != epoch) {
+            for (sql, epoch) in [
+                (
+                    "INSERT OR REPLACE INTO edge_id_map_other (epoch, kind, edge_id, local_id)
+                     SELECT ?, kind, edge_id, local_id FROM edge_id_map",
+                    Some(current.as_str()),
+                ),
+                ("DELETE FROM edge_id_map", None),
+                (
+                    "INSERT INTO edge_id_map (kind, edge_id, local_id)
+                     SELECT kind, edge_id, local_id FROM edge_id_map_other WHERE epoch = ?",
+                    Some(epoch),
+                ),
+                ("DELETE FROM edge_id_map_other WHERE epoch = ?", Some(epoch)),
+            ] {
+                let values: Vec<sea_orm::Value> = epoch.map(Into::into).into_iter().collect();
+                txn.execute_raw(Statement::from_sql_and_values(backend, sql, values))
+                    .await?;
+            }
+        }
+        txn.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "INSERT INTO setting (key, value) VALUES (?, ?)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [EPOCH_SETTING.into(), epoch.into()],
+        ))
+        .await?;
+        txn.commit().await?;
+        Ok(())
+    }
+
     /// The row an edge-created id became on the PC, if the PC has applied
     /// the op that created it.
     pub async fn edge_mapped_id(&self, kind: &str, edge_id: i64) -> Result<Option<i64>, Error> {
@@ -228,5 +309,36 @@ mod tests {
         assert_eq!(rejected.len(), 1);
         assert_eq!(rejected[0].error.as_deref(), Some("gone"));
         assert_eq!(rejected[0].op["op"], "x");
+    }
+
+    /// Two edges hand out the same ids; each keeps its own mapping.
+    #[tokio::test]
+    async fn ids_are_kept_per_edge() {
+        let db = db().await;
+        // From before the epoch was recorded: known only from its ops.
+        db.map_edge_id("play", EDGE_ID_BASE, 7).await.unwrap();
+        db.record_edge_op(EdgeOpRecord {
+            uuid: "a",
+            epoch: "old",
+            seq: 1,
+            rejected: None,
+            op: "{}",
+            at: 10,
+        })
+        .await
+        .unwrap();
+        let mapped = || async { db.edge_mapped_id("play", EDGE_ID_BASE).await.unwrap() };
+
+        db.use_edge_epoch("old").await.unwrap();
+        assert_eq!(mapped().await, Some(7));
+        db.use_edge_epoch("new").await.unwrap();
+        assert_eq!(mapped().await, None);
+        db.map_edge_id("play", EDGE_ID_BASE, 8).await.unwrap();
+        db.use_edge_epoch("new").await.unwrap();
+        assert_eq!(mapped().await, Some(8));
+        db.use_edge_epoch("old").await.unwrap();
+        assert_eq!(mapped().await, Some(7));
+        db.use_edge_epoch("new").await.unwrap();
+        assert_eq!(mapped().await, Some(8));
     }
 }

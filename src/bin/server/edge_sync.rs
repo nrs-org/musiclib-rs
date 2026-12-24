@@ -9,7 +9,8 @@
 //!   applied (its playlist deleted here, profiles changed here since, ...)
 //!   is rejected and recorded. One that failed in a way that might not
 //!   recur stops the batch (`stopped`), so the watermark never passes an
-//!   op that wasn't settled.
+//!   op that wasn't settled. The sync sends every batch, even an empty one:
+//!   it also names the edge the next snapshot is for (`use_edge_epoch`).
 //! - `GET /api/edge/rejected[?limit=]`: the most recent rejected ops.
 //! - `GET /api/edge/watermark?epoch=`: the highest sequence settled.
 
@@ -88,6 +89,9 @@ async fn apply_batch(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
         Err(e) => return respond::error(StatusCode::BAD_REQUEST, "invalid_input", &e.to_string()),
     };
     batch.ops.sort_by_key(|r| r.seq);
+    if let Err(e) = state.db.use_edge_epoch(&batch.epoch).await {
+        return respond::op_error(e.into());
+    }
     let (mut applied, mut skipped) = (0usize, 0usize);
     let mut rejected = Vec::new();
     let mut stopped = None;
