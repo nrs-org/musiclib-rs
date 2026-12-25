@@ -46,8 +46,9 @@ const send = (path, init) =>
     throw err;
   });
 
-export async function api(path) {
-  const res = await send(path);
+/** @param {string} path @param {RequestInit} [init] */
+export async function api(path, init) {
+  const res = await send(path, init);
   if (!res.ok) {
     let message = res.statusText;
     try {
@@ -107,9 +108,32 @@ export async function del(path) {
   return res.json();
 }
 
+/** @type {HTMLElement | null} */
+let toast = null;
+let toastTimer = 0;
+
+function showToast(/** @type {string} */ text) {
+  clearTimeout(toastTimer);
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.className = "app-toast";
+    toast.setAttribute("role", "status");
+    document.body.append(toast);
+  }
+  toast.textContent = text;
+  toast.classList.toggle("show", !!text);
+  if (text) toastTimer = window.setTimeout(() => toast?.classList.remove("show"), 4000);
+}
+
+// The status line is part of the Search page. When it isn't on screen
+// (another page, or scrolled away) the message pops up instead.
 export function setStatus(text) {
   railStatus.hidden = !text;
   railStatus.textContent = text || "";
+  const r = railStatus.getBoundingClientRect();
+  const seen = r.height > 0 && r.bottom > 0 && r.top < window.innerHeight;
+  if (text && !seen) showToast(text);
+  else if (toast) showToast("");
 }
 
 export function catalogNo(id) {

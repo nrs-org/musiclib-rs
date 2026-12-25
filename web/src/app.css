@@ -188,3 +188,30 @@ button[data-pending] {
   html[data-busy]::before { animation: none; background-size: 100% 100%; opacity: 0.6; }
   button[data-pending] { animation: none; opacity: 0.6; }
 }
+
+/* ---- pop-up message (`setStatus` in api.js), above the player and tab bars ---- */
+.app-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tabbar-h) + var(--bar-h) + 16px);
+  z-index: 100;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 10px 16px;
+  border-radius: var(--radius-field);
+  background: var(--color-base-content);
+  color: var(--color-base-100);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s;
+}
+.app-toast.show {
+  visibility: visible;
+  opacity: 1;
+  transform: translate(-50%, 0);
+}

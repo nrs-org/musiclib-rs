@@ -45,7 +45,11 @@ export const Playlists = (() => {
     return res.json();
   }
 
-  const list = async () => (await api("/api/playlists")).playlists;
+  // Playlists are edited from everywhere (this page, other devices), and the
+  // browser may show a day-old copy (`Cache-Control`, see respond.rs): always
+  // ask the server, which answers with an empty 304 when nothing changed.
+  const FRESH = /** @type {RequestInit} */ ({ cache: "no-cache" });
+  const list = async () => (await api("/api/playlists", FRESH)).playlists;
   const create = (name) => send("POST", "/api/playlists", { name });
 
   function setPath(path, push) {
@@ -336,7 +340,7 @@ export const Playlists = (() => {
       if (shownId === id) viewEl.replaceChildren(skeletonPage(5));
     });
     try {
-      pl = await api(`/api/playlists/${id}`);
+      pl = await api(`/api/playlists/${id}`, FRESH);
       cancelSkeleton();
     } catch (err) {
       cancelSkeleton();
