@@ -65,16 +65,19 @@ CREATE VIEW entry_child AS
            l.disc_no, l.track_no, NULL AS run_id
     FROM listing l JOIN pair p ON p.id = l.parent JOIN pair c ON c.id = l.child;
 
+-- `pc_credit` and `pc_hidden_credit` are set up by edge-sync.py: the PC's
+-- credits with the user's edits applied, and the ones they hid.
 CREATE TABLE credit (
     id INTEGER PRIMARY KEY, work INTEGER NOT NULL, artist INTEGER NOT NULL,
     role TEXT NOT NULL, main_artist INTEGER NOT NULL, position INTEGER,
-    credited_name TEXT, joinphrase TEXT, attributes TEXT
+    credited_name TEXT, joinphrase TEXT, attributes TEXT, manual INTEGER NOT NULL
 );
 INSERT INTO credit
     SELECT k.id, w.id, a.id, k.role, k.main_artist,
            json_extract(k.extra, '$.index'), json_extract(k.extra, '$.credited_name'),
-           json_extract(k.extra, '$.joinphrase'), json_extract(k.extra, '$.attributes')
-    FROM pc.contribution k JOIN pair w USING(source, identifier)
+           json_extract(k.extra, '$.joinphrase'), json_extract(k.extra, '$.attributes'),
+           k.manual
+    FROM temp.pc_credit k JOIN pair w USING(source, identifier)
     JOIN pair a ON a.source = k.artist_source AND a.identifier = k.artist_identifier
     ORDER BY k.id;
 CREATE INDEX credit_work ON credit(work);
@@ -86,6 +89,20 @@ CREATE VIEW contribution AS
                        'joinphrase', k.joinphrase, 'attributes', json(k.attributes)) AS extra,
            NULL AS run_id
     FROM credit k JOIN pair w ON w.id = k.work JOIN pair a ON a.id = k.artist;
+CREATE VIEW effective_credit AS
+    SELECT k.id, w.source, w.identifier, a.source AS artist_source,
+           a.identifier AS artist_identifier, k.role, k.main_artist,
+           json_object('index', k.position, 'credited_name', k.credited_name,
+                       'joinphrase', k.joinphrase, 'attributes', json(k.attributes)) AS extra,
+           k.manual
+    FROM credit k JOIN pair w ON w.id = k.work JOIN pair a ON a.id = k.artist;
+-- Only the hidden ones: an artist's page leaves out what it lists but isn't
+-- credited on any more.
+CREATE TABLE credit_edit (
+    source TEXT, identifier TEXT, artist_source TEXT, artist_identifier TEXT, role TEXT, action TEXT
+);
+INSERT INTO credit_edit SELECT source, identifier, artist_source, artist_identifier, role, action
+    FROM temp.pc_hidden_credit;
 
 CREATE TABLE image (pair_id INTEGER PRIMARY KEY, url TEXT, width INTEGER, height INTEGER, origin TEXT);
 INSERT INTO image

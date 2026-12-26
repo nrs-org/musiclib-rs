@@ -85,12 +85,32 @@ def sqlite3_rsync():
     return ["nix", "shell", "--inputs-from", str(ROOT), "nixpkgs#sqlite-rsync", "-c", "sqlite3_rsync"]
 
 
+def pc_credits(db):
+    """The credits to export: with the user's edits applied (src/musicdb/credits.rs),
+    or as imported when the PC's server predates those."""
+    columns = "id, source, identifier, artist_source, artist_identifier, role, main_artist, extra"
+    if db.execute("SELECT 1 FROM pc.sqlite_master WHERE type = 'view' AND name = 'effective_credit'").fetchone():
+        return f"SELECT {columns}, manual FROM pc.effective_credit"
+    return f"SELECT {columns}, 0 AS manual FROM pc.contribution"
+
+
+def hidden_credits(db):
+    """The credits the user hid, or no rows from a PC whose server predates that."""
+    if db.execute("SELECT 1 FROM pc.sqlite_master WHERE type = 'table' AND name = 'credit_edit'").fetchone():
+        return "SELECT source, identifier, artist_source, artist_identifier, role, action FROM pc.credit_edit WHERE action = 'hide'"
+    return "SELECT NULL AS source, NULL AS identifier, NULL AS artist_source, NULL AS artist_identifier, NULL AS role, NULL AS action WHERE 0"
+
+
 def export_snapshot(source, destination):
     """Build a fresh file in a private temporary directory, never changing the PC DB."""
     with closing(sqlite3.connect(destination.as_uri() + "?mode=rwc", uri=True)) as db:
         db.execute("PRAGMA cache_size=-131072")
         db.execute("ATTACH DATABASE ? AS pc", (source.resolve().as_uri() + "?mode=ro",))
+        db.execute(f"CREATE TEMP VIEW pc_credit AS {pc_credits(db)}")
+        db.execute(f"CREATE TEMP VIEW pc_hidden_credit AS {hidden_credits(db)}")
         db.executescript(Path(__file__).with_name("edge-snapshot.sql").read_text())
+        db.execute("DROP VIEW temp.pc_credit")
+        db.execute("DROP VIEW temp.pc_hidden_credit")
         db.execute("DETACH DATABASE pc")
         # sqlite3_rsync expects a WAL database. Close before sending it.
         db.execute("PRAGMA journal_mode=WAL")

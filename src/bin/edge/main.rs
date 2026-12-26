@@ -150,6 +150,7 @@ impl Edge {
         let db = MusicDb::open_edge(&format!("sqlite://{}?mode=rw", file.display()))
             .await
             .with_context(|| format!("opening {}", file.display()))?;
+        db.ensure_edge_credits().await?;
         let mut core = Core::new(
             db,
             Arc::clone(&self.playback),
@@ -607,9 +608,7 @@ async fn route_request(edge: Arc<Edge>, req: Request<Incoming>) -> Result<HyperR
     let Some(core) = core else {
         return Ok(unavailable());
     };
-    if let Some(response) =
-        library::route(&core, &method, &path, &query, body.clone(), |_| {}).await
-    {
+    if let Some(response) = player_route(&core, &method, &path, &query, &body).await {
         return Ok(response);
     }
     // Spotify radio, read from the Soloist daemon beside the edge: matched
@@ -624,18 +623,34 @@ async fn route_request(edge: Arc<Edge>, req: Request<Incoming>) -> Result<HyperR
             return Ok(youtube_radio::route_matching_only(&core.db, flavor, &method, &body).await);
         }
     }
+    Ok(unanswered(&path))
+}
+
+/// The routes shared with the PC's server.
+async fn player_route(
+    core: &Core,
+    method: &Method,
+    path: &str,
+    query: &str,
+    body: &Bytes,
+) -> Option<HyperResponse> {
+    library::route(core, method, path, query, body.clone(), |_| {}).await
+}
+
+/// The answer to what no route here handles.
+fn unanswered(path: &str) -> HyperResponse {
     // The NRS drawer reads a 404 from `/api/nrs/*` as "no NRS here" and
     // hides itself. Anything else the PC's server answers (importing, jobs,
     // curation, finding sources, account logins, radio imports) says
     // where it happens instead of looking broken.
     if path.starts_with("/api/") && !path.starts_with("/api/nrs/") {
-        return Ok(respond::error(
+        return respond::error(
             StatusCode::CONFLICT,
             "pc_only",
             "This happens on the PC: this is the always-on copy of the library, for listening.",
-        ));
+        );
     }
-    Ok(respond::not_found())
+    respond::not_found()
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -722,4 +737,42 @@ async fn main() -> anyhow::Result<()> {
             Ok::<(), anyhow::Error>(())
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Credits are edited on the PC: reading them works here, every edit
+    /// route says where it happens.
+    #[tokio::test]
+    async fn credit_edits_are_pc_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new(
+            MusicDb::new("sqlite::memory:").await.unwrap(),
+            PlaybackHub::load(dir.path().join("playback.json")),
+            Arc::new(Store::new(dir.path().join("recommend_profiles.json"))),
+            Writer::Direct,
+        );
+        let body = Bytes::new();
+        let credits = player_route(&core, &Method::GET, "/api/entries/1/credits", "", &body).await;
+        assert_eq!(credits.unwrap().status(), StatusCode::OK);
+        for (method, path) in [
+            (Method::GET, "/api/entries/1/credits/edits"),
+            (Method::POST, "/api/entries/1/credits/hide"),
+            (Method::POST, "/api/entries/1/credits/add"),
+            (Method::POST, "/api/entries/1/credits/remove"),
+        ] {
+            assert!(
+                player_route(&core, &method, path, "", &body)
+                    .await
+                    .is_none()
+            );
+            let refused = unanswered(path);
+            assert_eq!(refused.status(), StatusCode::CONFLICT);
+            let body = refused.into_body().collect().await.unwrap().to_bytes();
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["code"], "pc_only", "{path}");
+        }
+    }
 }

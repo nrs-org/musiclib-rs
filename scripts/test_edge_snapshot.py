@@ -14,6 +14,27 @@ sync = runpy.run_path(str(Path(__file__).with_name("edge-sync.py")))
 
 class EdgeSnapshotTest(unittest.TestCase):
     def test_player_projection(self):
+        # A PC whose server predates credit edits has neither their table
+        # nor the view applying them.
+        self.check_projection("", [("a", "Singer", "guest", None)], [("vocals", 0)], [])
+
+    def test_credit_edits_are_applied(self):
+        self.check_projection("""
+            CREATE TABLE credit_edit(source,identifier,artist_source,artist_identifier,role,action,
+                main_artist,created_at);
+            INSERT INTO credit_edit VALUES
+                ('test','b','test','a','vocals','hide',0,1),
+                ('test','b','test','a','listed_artist','add',1,1);
+            CREATE VIEW effective_credit AS
+                SELECT id,source,identifier,artist_source,artist_identifier,role,main_artist,extra,
+                    0 AS manual FROM contribution c
+                WHERE NOT EXISTS (SELECT 1 FROM credit_edit h WHERE h.role=c.role AND h.action='hide')
+                UNION ALL
+                SELECT 4611686018427387904+rowid,source,identifier,artist_source,artist_identifier,
+                    role,main_artist,NULL,1 FROM credit_edit WHERE action='add';
+        """, [("a", None, None, None)], [("listed_artist", 1)], [("vocals", "hide")])
+
+    def check_projection(self, edits, credits, shown, hidden):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "PC library.db"
             target = Path(directory) / "edge.db"
@@ -56,7 +77,7 @@ class EdgeSnapshotTest(unittest.TestCase):
                         '{"credited_name":"Singer","attributes":["guest"],"work":"discard"}');
                     INSERT INTO edge_op_applied VALUES('a',7,'x'),('a',11,'y'),('b',5,'z');
                     INSERT INTO setting VALUES('youtube_playback','signed_in'),('private','discard');
-                """)
+                """ + edits)
                 snapshot_id = sync["export_snapshot"](source, target)
                 self.assertEqual(pc.execute("SELECT count(*) FROM setting").fetchone(), (2,))
             with closing(sqlite3.connect(target)) as db:
@@ -77,7 +98,9 @@ class EdgeSnapshotTest(unittest.TestCase):
                                  [(18,)])
                 self.assertEqual(rows("""SELECT artist_identifier, json_extract(extra,'$.credited_name'),
                     json_extract(extra,'$.attributes[0]'), json_extract(extra,'$.work')
-                    FROM contribution"""), [("a", "Singer", "guest", None)])
+                    FROM contribution"""), credits)
+                self.assertEqual(rows("SELECT role, manual FROM effective_credit"), shown)
+                self.assertEqual(rows("SELECT role, action FROM credit_edit"), hidden)
 
     def test_old_server_cannot_receive_a_snapshot(self):
         calls = []
