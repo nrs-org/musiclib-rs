@@ -1,7 +1,7 @@
 # Artist credits for NRS
 
 `GET /nrs-store/v1/entries/{store_id}` includes `extra.credits`, an array of
-the artist credits musiclib currently knows for that entry. This is an
+the artist credits musiclib currently shows for that entry. This is an
 additive, musiclib-specific field on Store Protocol 0.5. NRS can use it to
 show credit evidence and prepare artist bindings and role choices.
 
@@ -25,6 +25,7 @@ show credit evidence and prepare artist bindings and role choices.
         "renamed": false,
         "role": "instrument",
         "main_artist": false,
+        "origin": "provider",
         "source": {
           "source": "musicbrainz",
           "identifier": "https://musicbrainz.org/recording/..."
@@ -44,7 +45,9 @@ show credit evidence and prepare artist bindings and role choices.
 }
 ```
 
-Each row is one provider assertion. `artist` is a protocol entry summary;
+Each row is one assertion. `origin` is `provider`, or `manual` for a credit
+the user added; credits the user hid are left out (see
+[The user's edits](#the-users-edits)). `artist` is a protocol entry summary;
 its store ID is the least ID in the artist's current soft-identity
 component, and its URLs span that component. Multiple assertions can refer
 to that same identity. Keep their roles and source evidence when grouping
@@ -92,7 +95,8 @@ present, then insertion ID. This keeps a provider's ordered list intact;
 order across providers expresses no confidence ranking. Search, resolve
 and suggestion subtitles use one source's main-artist line: listed artists
 first, uploaders as fallback, MusicBrainz preferred. MusicBrainz joinphrases
-and entry-specific name overrides are respected.
+and entry-specific name overrides are respected. Main artists the user added
+replace an uploader, and otherwise follow the listed ones.
 
 Credits span the requested entry's soft-linked duplicates. Other editions
 and originals are not sources of inherited performer credits. Work credits
@@ -102,10 +106,34 @@ Only targets whose entry type is `artist` count. An empty array means no
 stored artist assertions were found; it does not establish that the credit
 list is complete.
 
+## The user's edits
+
+The player's **edit credits** hides credits and adds missing ones. The edits
+live in the `credit_edit` table (`src/musicdb/credits.rs`), one row per
+credit, keyed by the source pairs of the track and of the artist plus the
+role. Entry IDs are never stored, so merges, splits and reimports leave the
+edits in place. A row is `hide` or `add`:
+
+- `hide` keeps the provider's row in `contribution` and leaves it out of what
+  is shown. It stays hidden when an import states it again.
+- `add` points at an artist already in the library. Its role is stored as
+  given: the picker offers the tokens above, with "Main artist" as
+  `listed_artist` plus `main_artist`, and free text.
+
+The `effective_credit` view is what users see: `contribution` without the
+hidden rows, plus the added ones (`manual = 1`). Readers that show credits
+(pages, bylines, discographies, scrobbles, this protocol) use it. Importing
+and duplicate matching use `contribution`, so an edit never changes which
+entries merge. Query the view by `source, identifier` or by the artist's pair
+with `IN`; SQLite can't push a join into it.
+
+On the PC's server, `GET /api/entries/{id}/credits/edits` lists every credit,
+hidden ones included, and `POST` to `…/credits/hide`, `…/credits/add` and
+`…/credits/remove` changes them. The edge answers these with `409 pc_only`.
+
 ## Import coverage
 
-Resolve reads stored contribution edges, makes no network requests, and
-requires no database migration. Re-fetch affected provider records to add
+Resolve reads stored contribution edges and makes no network requests. Re-fetch affected provider records to add
 newly supported credits and populate metadata discarded by earlier imports.
 
 Each MusicBrainz recording import looks up its distinct performed works

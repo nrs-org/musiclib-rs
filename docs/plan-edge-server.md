@@ -66,6 +66,8 @@ application id `MLED` and schema version 1. Pair ids are integers local to
 that snapshot. They replace repeated strings on aliases, credits, artwork
 and track lists. Views expose these to the shared player queries.
 `MusicDb::open_edge` opens a small pool and skips PC schema migrations.
+Credits arrive as the PC shows them, with the user's edits applied
+([artist credits](ARTIST_CREDITS.md#the-users-edits)).
 
 The PC builds search indexes and sends the resolved graph, display groups,
 play log, playlists, preferences and YouTube playback mode. Import jobs,
@@ -154,7 +156,8 @@ answers `{"server":"edge","ingest":false,"curation":false,"nrs":false,
 "pending_ops":N,"snapshot":{"swapped_at":…,"watermark":…},…}`. The
 frontend sets `html[data-server="edge"]`, hides Import, Jobs and the
 YouTube settings, and shows "Always-on copy · synced
-N h ago · M edits waiting for the PC" under the header.
+N h ago · M edits waiting for the PC" under the header. The PC also answers
+`"credit_edits":true`: without it, the player offers no credit editing.
 
 ## Spotify playback
 

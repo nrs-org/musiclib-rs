@@ -49,7 +49,13 @@ Open any song, artist or release.
   [The ideas behind musiclib](concepts.md#when-a-link-is-wrong).
 - **Reimport** fetches it again from its sources. **Add as root** follows it in
   the [daily update](following-artists.md).
-- **rename** changes how the entry is shown. You can also edit credits.
+- **rename** changes how the entry is shown.
+- **edit credits**, next to the artists, changes how an artist is named here.
+  It can also hide a credit that's wrong and add one that's missing, such as
+  the singer of a cover credited only to its uploader. Pick the role, then
+  search for an artist who is already in your library. Reimporting keeps your
+  edits, and hidden credits stay listed there with an **Undo**. This works on
+  the PC only. The always-on copy shows the result after its next sync.
 - **Unmerge…** splits an entry that joined things it shouldn't have.
 
 ## Spotify
