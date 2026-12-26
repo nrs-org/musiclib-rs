@@ -61,7 +61,9 @@ impl MusicDb {
     }
 
     /// `(entry id, entry type)` of everything the pairs of `artist_entries`
-    /// list as children or are credited on, the artist entries excluded.
+    /// list as children or are credited on, the artist entries excluded. A
+    /// child the user hid the artist's credit on needs another credit to
+    /// stay: a channel lists its uploads whoever they're by.
     pub async fn artist_linked_entries(
         &self,
         artist_entries: &[i64],
@@ -76,10 +78,16 @@ impl MusicDb {
                    SELECT c.child_source, c.child_identifier FROM ap
                    JOIN entry_child c
                      ON c.parent_source = ap.source AND c.parent_identifier = ap.identifier
+                   WHERE NOT EXISTS (
+                     SELECT 1 FROM credit_edit h
+                     JOIN ap a ON a.source = h.artist_source
+                              AND a.identifier = h.artist_identifier
+                     WHERE h.source = c.child_source AND h.identifier = c.child_identifier
+                       AND h.action = 'hide')
                    UNION
-                   SELECT k.source, k.identifier FROM ap
-                   JOIN contribution k
-                     ON k.artist_source = ap.source AND k.artist_identifier = ap.identifier
+                   SELECT source, identifier FROM effective_credit
+                   WHERE (artist_source, artist_identifier) IN
+                         (SELECT source, identifier FROM ap)
                  )
                  SELECT DISTINCT s.entry_id, e.entry_type FROM linked l
                  JOIN entry_source s ON s.source = l.source AND s.identifier = l.identifier
@@ -181,14 +189,20 @@ impl MusicDb {
                 "WITH artist AS (
                    SELECT source, identifier FROM entry_source
                    WHERE entry_id IN (SELECT value FROM json_each(?2))
+                 ),
+                 s AS (
+                   SELECT source, identifier, entry_id FROM entry_source
+                   WHERE entry_id IN (SELECT value FROM json_each(?1))
+                 ),
+                 k AS (
+                   SELECT * FROM effective_credit
+                   WHERE (source, identifier) IN (SELECT source, identifier FROM s)
                  )
                  SELECT s.entry_id, k.role, k.main_artist,
                         EXISTS (SELECT 1 FROM artist a
                                 WHERE a.source = k.artist_source
                                   AND a.identifier = k.artist_identifier) AS is_artist
-                 FROM entry_source s
-                 JOIN contribution k ON k.source = s.source AND k.identifier = s.identifier
-                 WHERE s.entry_id IN (SELECT value FROM json_each(?1))",
+                 FROM s JOIN k ON k.source = s.source AND k.identifier = s.identifier",
                 vec![ids_json(entries), ids_json(artist_entries)],
             )
             .await?;
@@ -254,11 +268,15 @@ impl MusicDb {
     pub async fn main_artist_entries(&self, entries: &[i64]) -> Result<Vec<i64>, Error> {
         let rows = self
             .rows(
-                "SELECT DISTINCT a.entry_id FROM entry_source s
-                 JOIN contribution k ON k.source = s.source AND k.identifier = s.identifier
+                "WITH k AS (
+                   SELECT * FROM effective_credit WHERE (source, identifier) IN
+                     (SELECT source, identifier FROM entry_source
+                      WHERE entry_id IN (SELECT value FROM json_each(?1)))
+                 )
+                 SELECT DISTINCT a.entry_id FROM k
                  JOIN entry_source a
                    ON a.source = k.artist_source AND a.identifier = k.artist_identifier
-                 WHERE k.main_artist AND s.entry_id IN (SELECT value FROM json_each(?1))",
+                 WHERE k.main_artist",
                 vec![ids_json(entries)],
             )
             .await?;

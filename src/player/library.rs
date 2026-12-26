@@ -321,7 +321,13 @@ pub async fn search(state: &Core, query: &HashMap<String, String>) -> HyperRespo
         .unwrap_or(20)
         .min(100);
 
-    let raw_ids = match state.db.search_entry_ids_by_alias(&q, limit).await {
+    // `type=artist` keeps the limit for the kind a picker can use.
+    let kind = query.get("type").map(String::as_str);
+    let raw_ids = match state
+        .db
+        .search_entry_ids_by_alias_of_type(&q, kind, limit)
+        .await
+    {
         Ok(ids) => ids,
         Err(e) => {
             return respond::error(
@@ -625,21 +631,24 @@ pub async fn credits(state: &Core, id: &str) -> HyperResponse {
         Ok(id) => id,
         Err(resp) => return resp,
     };
-    match tokio::try_join!(
-        entry_credits(&state.db, entry_id),
-        crate::player::playback::artist_line(&state.db, entry_id, None),
-        entry_role_credits(&state.db, entry_id),
-    ) {
-        Ok((credits, artist_credit, roles)) => respond::json(
-            StatusCode::OK,
-            json!({ "credits": credits, "artist_credit": artist_credit, "roles": roles }),
-        ),
+    match credits_json(&state.db, entry_id).await {
+        Ok(credits) => respond::json(StatusCode::OK, credits),
         Err(e) => respond::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
             &e.to_string(),
         ),
     }
+}
+
+/// The body of `credits`.
+pub async fn credits_json(db: &MusicDb, entry_id: i64) -> anyhow::Result<serde_json::Value> {
+    let (credits, artist_credit, roles) = tokio::try_join!(
+        entry_credits(db, entry_id),
+        crate::player::playback::artist_line(db, entry_id, None),
+        entry_role_credits(db, entry_id),
+    )?;
+    Ok(json!({ "credits": credits, "artist_credit": artist_credit, "roles": roles }))
 }
 
 pub fn parse_entry_id(id: &str) -> Result<i64, HyperResponse> {

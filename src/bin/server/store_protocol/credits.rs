@@ -22,6 +22,8 @@ pub(super) struct Credit {
     name: String,
     credited_name: Option<String>,
     renamed: bool,
+    /// The user added it; `source` is the pair they added it to.
+    manual: bool,
     extra: Value,
 }
 
@@ -57,7 +59,7 @@ pub(super) async fn load(
     pairs.sort();
     pairs.dedup();
     let mut rows: Vec<_> = db
-        .contrib_rows_for_track_pairs(&pairs)
+        .credit_rows_for_track_pairs(&pairs)
         .await?
         .into_iter()
         .map(|row| {
@@ -148,6 +150,7 @@ pub(super) async fn load(
                     .to_owned(),
                 credited_name: credited_name.map(str::to_owned),
                 renamed: chosen.is_some(),
+                manual: row.manual,
                 extra: extra.clone(),
             });
         }
@@ -173,6 +176,7 @@ pub(super) fn json(credits: &[Credit]) -> Value {
                     "renamed": c.renamed,
                     "role": c.role,
                     "main_artist": c.main_artist,
+                    "origin": if c.manual { "manual" } else { "provider" },
                     "source": {"source": c.source, "identifier": c.identifier},
                     "artist_source": {
                         "source": c.artist_source, "identifier": c.artist_identifier,
@@ -187,15 +191,16 @@ pub(super) fn json(credits: &[Credit]) -> Value {
 /// One provider's main-artist line, in its own credit order. Listed artists
 /// win over uploaders; MusicBrainz wins over other catalogs. Combining all
 /// providers' names would duplicate artists credited under different names.
+/// Main artists the user added follow that list, and replace an uploader.
 pub(super) fn subtitle(credits: &[Credit]) -> Option<String> {
     let mut by_source: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for c in credits.iter().filter(|c| c.main_artist) {
+    for c in credits.iter().filter(|c| c.main_artist && !c.manual) {
         by_source
             .entry((c.source.as_str(), c.identifier.as_str()))
             .or_default()
             .push(c);
     }
-    let (_, list) = by_source.into_iter().min_by_key(|((source, _), list)| {
+    let list = by_source.into_iter().min_by_key(|((source, _), list)| {
         (
             list.iter().all(|c| c.role != "listed_artist"),
             list.iter().all(|c| c.role == "uploader"),
@@ -205,28 +210,34 @@ pub(super) fn subtitle(credits: &[Credit]) -> Option<String> {
                 .position(|s| s == source)
                 .unwrap_or(URL_PRIORITY.len()),
         )
-    })?;
+    });
+    let mut list = list.map(|(_, list)| list).unwrap_or_default();
     let listed = list.iter().any(|c| c.role == "listed_artist");
-    let list: Vec<_> = list
-        .into_iter()
-        .filter(|c| !listed || c.role == "listed_artist")
+    if listed {
+        list.retain(|c| c.role == "listed_artist");
+    }
+    let mut added: Vec<_> = credits
+        .iter()
+        .filter(|c| c.main_artist && c.manual)
         .collect();
-    let text = if listed && list[0].source == "musicbrainz" {
-        list.iter()
-            .map(|c| {
-                format!(
-                    "{}{}",
-                    c.name,
-                    c.extra["joinphrase"].as_str().unwrap_or_default()
-                )
-            })
-            .collect::<String>()
-    } else {
-        list.iter()
-            .map(|c| c.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    if !added.is_empty() {
+        list.retain(|c| c.role != "uploader");
+    }
+    added.retain(|c| !list.iter().any(|l| l.artist_id() == c.artist_id()));
+    let joined = listed && list[0].source == "musicbrainz";
+    let mut text = String::new();
+    for (i, c) in list.iter().enumerate() {
+        text.push_str(&c.name);
+        if i + 1 == list.len() && !added.is_empty() {
+            text.push_str(", ");
+        } else if joined {
+            text.push_str(c.extra["joinphrase"].as_str().unwrap_or_default());
+        } else if i + 1 < list.len() {
+            text.push_str(", ");
+        }
+    }
+    let names: Vec<_> = added.iter().map(|c| c.name.as_str()).collect();
+    text.push_str(&names.join(", "));
     (!text.is_empty()).then_some(text)
 }
 
@@ -420,5 +431,83 @@ mod tests {
         assert_eq!(subtitle(&credits[&video_id]).as_deref(), Some("Channel"));
         assert_eq!(json(&credits[&empty_id]), json!([]));
         assert!(subtitle(&credits[&empty_id]).is_none());
+    }
+
+    /// The user's edits reach NRS: hidden credits are gone, added ones say
+    /// so, and the subtitle credits the added artist over the uploader.
+    #[tokio::test]
+    async fn credit_edits_apply_with_their_origin() {
+        use musiclib_rs::musicdb::CreditKey;
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let video = ("youtube", "https://www.youtube.com/watch?v=video");
+        let recording = ("musicbrainz", "https://musicbrainz.org/recording/r");
+        let uploader = ("youtube", "https://www.youtube.com/@uploader");
+        let singer = ("musicbrainz", "https://musicbrainz.org/artist/singer");
+        let guest = ("musicbrainz", "https://musicbrainz.org/artist/guest");
+        let id = entry(&db, EntryType::Track, video, "Video").await;
+        entry(&db, EntryType::Artist, uploader, "Channel").await;
+        entry(&db, EntryType::Artist, singer, "Singer").await;
+        entry(&db, EntryType::Artist, guest, "Guest").await;
+        contribute(&db, video, uploader, "uploader", true, Value::Null).await;
+        let key = |artist: (&str, &str), role: &str| CreditKey {
+            source: video.0.into(),
+            identifier: video.1.into(),
+            artist_source: artist.0.into(),
+            artist_identifier: artist.1.into(),
+            role: role.into(),
+        };
+        let load_one = async || {
+            let summaries = entry_summaries(&db, &[id]).await.unwrap();
+            load(&db, &[&summaries[&id]])
+                .await
+                .unwrap()
+                .remove(&id)
+                .unwrap()
+        };
+        let original = json(&load_one().await);
+        assert_eq!(original[0]["origin"], "provider");
+
+        db.add_credit(&key(singer, "listed_artist"), true)
+            .await
+            .unwrap();
+        assert_eq!(subtitle(&load_one().await).as_deref(), Some("Singer"));
+        let hidden = [key(uploader, "uploader")];
+        db.set_credits_hidden(&hidden, true).await.unwrap();
+        let credits = load_one().await;
+        assert_eq!(subtitle(&credits).as_deref(), Some("Singer"));
+        let rows = json(&credits);
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["origin"], "manual");
+        assert_eq!(rows[0]["role"], "listed_artist");
+        assert_eq!(rows[0]["main_artist"], true);
+        assert_eq!(rows[0]["source"]["identifier"], video.1);
+        assert_eq!(rows[0]["artist_source"]["identifier"], singer.1);
+
+        // Beside a source that lists artists, the added one follows them.
+        db.upsert_stub_pair(recording.0, recording.1, id, None, None)
+            .await
+            .unwrap();
+        contribute(&db, recording, guest, "listed_artist", true, Value::Null).await;
+        assert_eq!(
+            subtitle(&load_one().await).as_deref(),
+            Some("Guest, Singer")
+        );
+        db.set_credits_hidden(
+            &[CreditKey {
+                source: recording.0.into(),
+                identifier: recording.1.into(),
+                ..key(guest, "listed_artist")
+            }],
+            true,
+        )
+        .await
+        .unwrap();
+
+        db.set_credits_hidden(&hidden, false).await.unwrap();
+        db.remove_added_credits(&[key(singer, "listed_artist")])
+            .await
+            .unwrap();
+        assert_eq!(json(&load_one().await), original);
     }
 }

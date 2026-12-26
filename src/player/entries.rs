@@ -278,6 +278,8 @@ pub struct Credit {
     /// This entry's imported name, restored when a rename is cleared.
     pub credited_name: Option<String>,
     pub renamed: bool,
+    /// Only the user credits this artist (`musicdb/credits.rs`).
+    pub manual: bool,
     /// The artist's aliases (`entry_aliases`).
     pub aliases: Vec<String>,
 }
@@ -288,10 +290,14 @@ pub async fn entry_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<Cr
     let members = component_members(db, entry_id).await?;
     let mut artist_ids: Vec<i64> = Vec::new();
     let mut imported_names = HashMap::new();
+    let mut stated: HashSet<i64> = HashSet::new();
     for &m in &members {
         for (_, c) in db.main_artist_credits(&[m]).await? {
             if let Some(name) = c.credited_name.filter(|n| !n.is_empty()) {
                 imported_names.entry(c.artist_entry_id).or_insert(name);
+            }
+            if !c.manual {
+                stated.insert(c.artist_entry_id);
             }
             if !artist_ids.contains(&c.artist_entry_id) {
                 artist_ids.push(c.artist_entry_id);
@@ -323,6 +329,8 @@ pub async fn entry_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<Cr
             artist_name,
             credited_name,
             renamed: chosen.is_some(),
+            manual: !stated.contains(&id)
+                && !artist.soft_linked_ids.iter().any(|m| stated.contains(m)),
             aliases: entry_aliases(db, id).await?,
         });
     }
@@ -339,6 +347,7 @@ pub struct RoleCredit {
     pub role: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attributes: Vec<String>,
+    /// The providers stating it; `manual` for the user's own.
     pub sources: Vec<String>,
 }
 
@@ -432,7 +441,7 @@ fn split_discogs_roles(raw: &str) -> Vec<(String, Vec<String>)> {
     out
 }
 
-fn role_sort_rank(role: &str) -> usize {
+pub fn role_sort_rank(role: &str) -> usize {
     match role.to_ascii_lowercase().as_str() {
         "composer" => 0,
         "lyricist" => 1,
@@ -459,6 +468,30 @@ fn role_sort_rank(role: &str) -> usize {
     }
 }
 
+/// The roles a stored credit is shown as, each with its attributes: one,
+/// except for a Discogs credit listing several.
+pub fn shown_roles(
+    source: &str,
+    role: &str,
+    extra: &serde_json::Value,
+) -> Vec<(String, Vec<String>)> {
+    if source == "discogs" {
+        return split_discogs_roles(role);
+    }
+    let mut attrs = Vec::new();
+    for attr in extra["attributes"].as_array().into_iter().flatten() {
+        if let Some(attr) = attr.as_str() {
+            push_unique_ci(&mut attrs, attr);
+        }
+    }
+    let role = normalize_role(role, &mut attrs);
+    if role.is_empty() {
+        Vec::new()
+    } else {
+        vec![(role, attrs)]
+    }
+}
+
 /// Non-main role credits on `entry_id`'s component (composer, lyricist,
 /// vocals, instruments, mix, etc.), deduplicated per `(role, artist)` across
 /// sources and ordered by role priority.
@@ -476,7 +509,7 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
     }
 
     let mut rows: Vec<_> = db
-        .contrib_rows_for_track_pairs(&pairs)
+        .credit_rows_for_track_pairs(&pairs)
         .await?
         .into_iter()
         .filter(|row| !row.main_artist)
@@ -550,24 +583,8 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
         let credited_name = extra["credited_name"].as_str().filter(|n| !n.is_empty());
         let display_name = chosen.or(credited_name).unwrap_or(&artist_name).to_owned();
 
-        let expanded: Vec<(String, Vec<String>)> = if row.source == "discogs" {
-            split_discogs_roles(&row.role)
-        } else {
-            let mut attrs = Vec::new();
-            if let Some(arr) = extra["attributes"].as_array() {
-                for v in arr {
-                    if let Some(s) = v.as_str() {
-                        push_unique_ci(&mut attrs, s);
-                    }
-                }
-            }
-            let role = normalize_role(&row.role, &mut attrs);
-            if role.is_empty() {
-                Vec::new()
-            } else {
-                vec![(role, attrs)]
-            }
-        };
+        let source = if row.manual { "manual" } else { &row.source };
+        let expanded = shown_roles(source, &row.role, extra);
 
         for (role, attrs) in expanded {
             let key = (role.to_ascii_lowercase(), canonical_artist_id);
@@ -576,8 +593,8 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
                 for attr in &attrs {
                     push_unique_ci(&mut existing.attributes, attr);
                 }
-                if !existing.sources.contains(&row.source) {
-                    existing.sources.push(row.source.clone());
+                if !existing.sources.iter().any(|s| s == source) {
+                    existing.sources.push(source.to_owned());
                 }
             } else {
                 let pos = out.len();
@@ -588,7 +605,7 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
                     artist_name: artist_name.clone(),
                     role,
                     attributes: attrs,
-                    sources: vec![row.source.clone()],
+                    sources: vec![source.to_owned()],
                 });
             }
         }

@@ -4,10 +4,11 @@
 //! relatives (covers, live takes, instrumentals) are excluded.
 
 use crate::{
-    musicdb::{AliasRow, MusicDb},
+    musicdb::{AliasRow, ContribRow, MusicDb},
     providers::backends::musicbrainz::canonicalize::match_recording_url,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Metadata {
@@ -45,6 +46,27 @@ fn name(aliases: &[AliasRow], source: &str, identifier: &str) -> Option<String> 
 pub async fn resolve(db: &MusicDb, entry_id: i64) -> anyhow::Result<Option<Metadata>> {
     let members = super::entries::component_members(db, entry_id).await?;
     let mut sources = db.source_rows_by_entry_ids(&members).await?;
+    // Main artists the user added to any source of the song stand in for a
+    // catalog pair's own, when it lists none (or the user hid them).
+    let pairs: Vec<_> = sources
+        .iter()
+        .map(|s| (s.source.clone(), s.identifier.clone()))
+        .collect();
+    let mut credits_by_pair: HashMap<(String, String), Vec<ContribRow>> = HashMap::new();
+    let mut added = Vec::new();
+    for c in db.credit_rows_for_track_pairs(&pairs).await? {
+        // Other MusicBrainz performance relationships are not the recording's
+        // listed artist. In particular, never substitute a composer/uploader.
+        if !c.main_artist || c.role != "listed_artist" {
+            continue;
+        }
+        if c.manual {
+            added.push(c);
+        } else {
+            let pair = (c.source.clone(), c.identifier.clone());
+            credits_by_pair.entry(pair).or_default().push(c);
+        }
+    }
     sources.retain(|s| matches!(s.source.as_str(), "spotify" | "musicbrainz"));
     sources.sort_by(|a, b| {
         (a.source != "spotify", &a.identifier).cmp(&(b.source != "spotify", &b.identifier))
@@ -58,6 +80,9 @@ pub async fn resolve(db: &MusicDb, entry_id: i64) -> anyhow::Result<Option<Metad
         .filter_map(|s| match_recording_url(&s.identifier))
         .min()
         .map(str::to_owned);
+    // Stable: a pair listing its own artists comes before one borrowing them.
+    sources
+        .sort_by_key(|s| !credits_by_pair.contains_key(&(s.source.clone(), s.identifier.clone())));
     for source in sources {
         let Some(ms) = source.duration_ms.iter().copied().filter(|&d| d > 0).max() else {
             continue;
@@ -67,12 +92,7 @@ pub async fn resolve(db: &MusicDb, entry_id: i64) -> anyhow::Result<Option<Metad
         let Some(track) = name(&aliases, &pair.0, &pair.1) else {
             continue;
         };
-        let mut credits = db
-            .contrib_rows_for_track_pairs(std::slice::from_ref(&pair))
-            .await?;
-        // Other MusicBrainz performance relationships are not the recording's
-        // listed artist. In particular, never substitute a composer/uploader.
-        credits.retain(|c| c.main_artist && c.role == "listed_artist");
+        let mut credits = credits_by_pair.remove(&pair).unwrap_or_default();
         credits.sort_by_key(|c| {
             let extra: serde_json::Value = c
                 .extra
@@ -81,7 +101,7 @@ pub async fn resolve(db: &MusicDb, entry_id: i64) -> anyhow::Result<Option<Metad
                 .unwrap_or_default();
             (extra["index"].as_i64().unwrap_or(i64::MAX), c.id)
         });
-        let Some(credit) = credits.first() else {
+        let Some(credit) = credits.first().or(added.first()) else {
             continue;
         };
         let extra: serde_json::Value = credit
@@ -245,6 +265,44 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn credit_edits_change_the_scrobbled_artist() {
+        use crate::musicdb::CreditKey;
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let id = db.insert_entry(Some(EntryType::Track)).await.unwrap();
+        pair(&db, id, "youtube", "video", "Song MV", 190000).await;
+        pair(&db, id, "spotify", "track", "Song", 190000).await;
+        artist(&db, "spotify", "track", "Wrong Singer").await;
+        let right = db.insert_entry(Some(EntryType::Artist)).await.unwrap();
+        pair(&db, right, "musicbrainz", "right", "Right Singer", 1).await;
+        let key = |source: &str, identifier: &str, artist: (&str, &str)| CreditKey {
+            source: source.into(),
+            identifier: identifier.into(),
+            artist_source: artist.0.into(),
+            artist_identifier: artist.1.into(),
+            role: "listed_artist".into(),
+        };
+        let wrong = key("spotify", "track", ("spotify", "artist"));
+        // Added to the video, while the names come from Spotify.
+        let added = key("youtube", "video", ("musicbrainz", "right"));
+
+        db.set_credits_hidden(std::slice::from_ref(&wrong), true)
+            .await
+            .unwrap();
+        assert_eq!(resolve(&db, id).await.unwrap(), None);
+        db.add_credit(&added, true).await.unwrap();
+        let resolved = resolve(&db, id).await.unwrap().unwrap();
+        assert_eq!(resolved.artist, "Right Singer");
+        assert_eq!(resolved.source, "spotify");
+        db.set_credits_hidden(&[wrong], false).await.unwrap();
+        db.remove_added_credits(&[added]).await.unwrap();
+        assert_eq!(
+            resolve(&db, id).await.unwrap().unwrap().artist,
+            "Wrong Singer"
+        );
     }
 
     #[tokio::test]

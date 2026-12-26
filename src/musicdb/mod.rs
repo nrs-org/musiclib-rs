@@ -556,6 +556,7 @@ mod dedup_block_key {
 // triple regardless of which side was passed first. Disabling a row (enabled=0)
 // tombstones the decision without losing history.
 mod batch;
+mod credits;
 mod discography;
 mod display_groups;
 mod jobs;
@@ -563,6 +564,7 @@ mod playlists;
 mod roots;
 mod songs;
 pub use batch::{FetchedPair, NewChildEdge, StubPair};
+pub use credits::CreditKey;
 pub use discography::{CreditFact, ListingFact, SourceFact};
 pub use display_groups::DisplayGroups;
 pub use jobs::JobRunRow;
@@ -701,6 +703,8 @@ pub struct MainCredit {
     pub credited_name: Option<String>,
     /// Literal text after the name, including any closing punctuation.
     pub join_phrase: Option<String>,
+    /// The user added this credit; no provider states it.
+    pub manual: bool,
 }
 
 #[derive(Clone)]
@@ -1563,6 +1567,7 @@ fn contrib_row_from_model(m: contribution::Model) -> ContribRow {
         role: m.role,
         main_artist: m.main_artist,
         extra: m.extra,
+        manual: false,
     }
 }
 
@@ -2400,6 +2405,7 @@ impl MusicDb {
         // drops its triggers.
         sea_orm::ConnectionTrait::execute_unprepared(&db, ENTRY_CHANGED_TRIGGERS).await?;
         sea_orm::ConnectionTrait::execute_unprepared(&db, &display_groups::schema_sql()).await?;
+        sea_orm::ConnectionTrait::execute_unprepared(&db, credits::SCHEMA).await?;
         let mdb = Self {
             db,
             write_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
@@ -2583,8 +2589,9 @@ impl MusicDb {
             .collect()
     }
 
-    /// The main-artist credits on each source of each of `entry_ids`, with
-    /// the entry they're on, in credit order per source. Every source
+    /// The main-artist credits to show (`credits.rs`) on each source of each
+    /// of `entry_ids`, with the entry they're on, in credit order per source.
+    /// Every source
     /// credits the artists separately (MusicBrainz, Spotify and a YouTube
     /// uploader for one track), so callers pick one source's list rather
     /// than merging them. Ignore historical rows that incorrectly target a
@@ -2595,18 +2602,26 @@ impl MusicDb {
     ) -> Result<Vec<(i64, MainCredit)>, Error> {
         let stmt = Statement::from_sql_and_values(
             self.db.get_database_backend(),
-            "SELECT es.entry_id AS entry_id, \
+            "WITH es AS ( \
+               SELECT source, identifier, entry_id FROM entry_source \
+               WHERE entry_id IN (SELECT value FROM json_each(?)) \
+             ), \
+             c AS ( \
+               SELECT * FROM effective_credit \
+               WHERE (source, identifier) IN (SELECT source, identifier FROM es) \
+             ) \
+             SELECT es.entry_id AS entry_id, \
                     c.source AS source, c.identifier AS identifier, c.role AS role, \
                     artist.entry_id AS artist_entry_id, \
                     json_extract(c.extra, '$.credited_name') AS credited_name, \
-                    json_extract(c.extra, '$.joinphrase') AS join_phrase \
-             FROM entry_source es \
-             JOIN contribution c ON c.source = es.source AND c.identifier = es.identifier \
+                    json_extract(c.extra, '$.joinphrase') AS join_phrase, \
+                    c.manual AS manual \
+             FROM es JOIN c ON c.source = es.source AND c.identifier = es.identifier \
              JOIN entry_source artist \
                ON artist.source = c.artist_source AND artist.identifier = c.artist_identifier \
              JOIN entry artist_entry ON artist_entry.id = artist.entry_id \
                AND artist_entry.entry_type = 'artist' \
-             WHERE es.entry_id IN (SELECT value FROM json_each(?)) AND c.main_artist \
+             WHERE c.main_artist \
              ORDER BY c.source, c.identifier, json_extract(c.extra, '$.index'), c.id",
             [serde_json::to_string(entry_ids)
                 .expect("ids serialize")
@@ -2626,6 +2641,7 @@ impl MusicDb {
                         artist_entry_id: row.try_get("", "artist_entry_id")?,
                         credited_name: row.try_get("", "credited_name")?,
                         join_phrase: row.try_get("", "join_phrase")?,
+                        manual: row.try_get::<i64>("", "manual")? != 0,
                     },
                 ))
             })
@@ -4792,7 +4808,8 @@ impl MusicDb {
         Ok(out)
     }
 
-    /// contribution rows whose *track* pair is one of `pairs` (indexed).
+    /// Provider rows whose *track* pair is one of `pairs` (indexed), without
+    /// the user's edits: what the user sees is `credit_rows_for_track_pairs`.
     pub async fn contrib_rows_for_track_pairs(
         &self,
         pairs: &[(String, String)],
@@ -4815,7 +4832,8 @@ impl MusicDb {
         .collect())
     }
 
-    /// contribution rows whose *artist* pair is one of `pairs` (indexed).
+    /// Provider rows whose *artist* pair is one of `pairs` (indexed), without
+    /// the user's edits: what the user sees is `credit_rows_for_artist_pairs`.
     pub async fn contrib_rows_for_artist_pairs(
         &self,
         pairs: &[(String, String)],
@@ -5396,6 +5414,8 @@ pub struct ContribRow {
     /// Provider-specific credit facts, including order, credited name and
     /// performance attributes. Older rows may have no extra metadata.
     pub extra: Option<String>,
+    /// The user added this credit (`credits.rs`); no provider states it.
+    pub manual: bool,
 }
 
 /// A contribution's identity under its parent pair: (artist pair, role,

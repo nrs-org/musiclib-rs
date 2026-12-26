@@ -594,7 +594,7 @@ async fn neighbors(state: &Arc<AppState>, entry_id: i64) -> Result<Value, Bridge
     let mut direct_artist_canon_set: HashSet<i64> = HashSet::new();
     let mut main_artist_sample_tracks: Vec<(String, String)> = Vec::new();
     if !target_pairs.is_empty() {
-        let track_contribs = db.contrib_rows_for_track_pairs(&target_pairs).await?;
+        let track_contribs = db.credit_rows_for_track_pairs(&target_pairs).await?;
         let raw_artist_pairs: Vec<(String, String)> = track_contribs
             .iter()
             .map(|c| (c.artist_source.clone(), c.artist_identifier.clone()))
@@ -659,7 +659,7 @@ async fn neighbors(state: &Arc<AppState>, entry_id: i64) -> Result<Value, Bridge
                     }
                 }
                 if !expanded_pairs.is_empty() {
-                    let artist_contribs = db.contrib_rows_for_artist_pairs(&expanded_pairs).await?;
+                    let artist_contribs = db.credit_rows_for_artist_pairs(&expanded_pairs).await?;
                     let mut track_pairs_to_resolve: Vec<(String, String)> = Vec::new();
                     let mut seen_track_pairs: HashSet<(String, String)> = HashSet::new();
                     for c in &artist_contribs {
@@ -790,7 +790,7 @@ async fn neighbors(state: &Arc<AppState>, entry_id: i64) -> Result<Value, Bridge
     //    alongside this track's main artists).
     if !main_artist_sample_tracks.is_empty() {
         let co_contribs = db
-            .contrib_rows_for_track_pairs(&main_artist_sample_tracks)
+            .credit_rows_for_track_pairs(&main_artist_sample_tracks)
             .await?;
         let co_pairs: Vec<(String, String)> = co_contribs
             .iter()
@@ -862,7 +862,7 @@ async fn neighbors(state: &Arc<AppState>, entry_id: i64) -> Result<Value, Bridge
                 }
                 if !collab_artist_pairs.is_empty() {
                     let collab_tracks = db
-                        .contrib_rows_for_artist_pairs(&collab_artist_pairs)
+                        .credit_rows_for_artist_pairs(&collab_artist_pairs)
                         .await?;
                     let c_track_pairs: Vec<(String, String)> = collab_tracks
                         .iter()

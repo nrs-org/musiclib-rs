@@ -377,7 +377,7 @@ async fn build(state: &Arc<AppState>) -> anyhow::Result<NrsPool> {
     for (index, pair) in artist_pairs {
         sources_of_artist.entry(pair).or_default().push(index);
     }
-    let contribs = db.contrib_rows_for_artist_pairs(&artist_keys).await?;
+    let contribs = db.credit_rows_for_artist_pairs(&artist_keys).await?;
     let credited: Vec<(String, String)> = contribs
         .iter()
         .map(|c| (c.source.clone(), c.identifier.clone()))

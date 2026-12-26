@@ -1122,6 +1122,23 @@ fn render_artist_line(
     overrides: &[(i64, i64, String)],
     members: &[i64],
 ) -> Vec<CreditedArtist> {
+    // An artist the user added whom the source lists under a soft-linked
+    // entry is on the line already.
+    let listed: Vec<i64> = credits
+        .iter()
+        .filter(|c| !c.manual)
+        .map(|c| c.artist_entry_id)
+        .collect();
+    let credits: Vec<&MainCredit> = credits
+        .iter()
+        .copied()
+        .filter(|c| {
+            !c.manual
+                || summaries
+                    .get(&c.artist_entry_id)
+                    .is_none_or(|a| !a.soft_linked_ids.iter().any(|id| listed.contains(id)))
+        })
+        .collect();
     // A manual whole-line rename can predate structured credit rendering.
     // When it exactly matches the imported line, keep the original parts
     // clickable instead of collapsing them back into one name.
@@ -1166,8 +1183,12 @@ fn render_artist_line(
         if let Some(name) = name {
             // MusicBrainz omits an empty final join phrase on import. Other
             // providers with no punctuation use the usual comma separator.
-            let join_phrase = c.join_phrase.clone().unwrap_or_else(|| {
-                if (c.source == "musicbrainz"
+            let before_added = credits.get(i + 1).is_some_and(|next| next.manual);
+            let phrase = c.join_phrase.clone().filter(|_| !before_added);
+            let join_phrase = phrase.unwrap_or_else(|| {
+                if before_added {
+                    ", ".into()
+                } else if (c.source == "musicbrainz"
                     && c.role == "listed_artist"
                     && c.credited_name.is_some())
                     || i + 1 == credits.len()
@@ -1189,19 +1210,22 @@ fn render_artist_line(
 
 /// The artists one source credits as main artists, in credit order. The
 /// mounted source's own credits win, then MusicBrainz's, then any other
-/// source's; an uploader only when nothing lists artists.
+/// source's; an uploader only when nothing lists artists. Main artists the
+/// user added count as listed and follow whichever source's list that is,
+/// unless it names them already.
 fn credited_artists<'a>(
     credits: impl IntoIterator<Item = &'a MainCredit>,
     mounted: Option<&str>,
 ) -> Vec<&'a MainCredit> {
+    let (added, stated): (Vec<_>, Vec<_>) = credits.into_iter().partition(|c| c.manual);
     let mut by_source: BTreeMap<(&str, &str), Vec<&MainCredit>> = BTreeMap::new();
-    for c in credits {
+    for c in stated {
         by_source
             .entry((&c.source, &c.identifier))
             .or_default()
             .push(c);
     }
-    let Some((_, best)) = by_source
+    let mut best = by_source
         .into_iter()
         .min_by_key(|((source, identifier), list)| {
             (
@@ -1210,13 +1234,20 @@ fn credited_artists<'a>(
                 *source != "musicbrainz",
             )
         })
-    else {
-        return Vec::new();
-    };
-    let listed = best.iter().any(|c| c.role == "listed_artist");
-    best.into_iter()
-        .filter(|c| !listed || c.role == "listed_artist")
-        .collect()
+        .map(|(_, list)| list)
+        .unwrap_or_default();
+    if best.iter().any(|c| c.role == "listed_artist") {
+        best.retain(|c| c.role == "listed_artist");
+    }
+    if !added.is_empty() {
+        best.retain(|c| c.role != "uploader");
+    }
+    for c in added {
+        if !best.iter().any(|b| b.artist_entry_id == c.artist_entry_id) {
+            best.push(c);
+        }
+    }
+    best
 }
 
 /// `GET /api/playback` — the current snapshot (debugging; the frontend
@@ -2080,6 +2111,7 @@ mod tests {
             artist_entry_id: artist,
             credited_name: None,
             join_phrase: None,
+            manual: false,
         };
         let credits = [
             credit("musicbrainz", "mb", "listed_artist", 1),
@@ -2100,6 +2132,18 @@ mod tests {
         assert_eq!(ids(&credits, Some("yt")), [1]);
         assert_eq!(ids(&credits[3..], Some("yt")), [4]);
         assert!(credited_artists(&[], None).is_empty());
+
+        // The user's own main artists replace an uploader and otherwise
+        // follow the chosen source's list, whichever source they're on.
+        let added = |artist| MainCredit {
+            manual: true,
+            ..credit("youtube", "yt", "listed_artist", artist)
+        };
+        assert_eq!(ids(&[credits[3].clone(), added(5)], Some("yt")), [5]);
+        let with_added = [&credits[..], &[added(5), added(1)]].concat();
+        assert_eq!(ids(&with_added, Some("yt")), [1, 5]);
+        assert_eq!(ids(&with_added, Some("sp")), [2, 3, 5, 1]);
+        assert_eq!(ids(&[added(5)], None), [5]);
     }
 
     #[test]
