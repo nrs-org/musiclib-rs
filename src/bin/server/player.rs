@@ -66,7 +66,7 @@ pub async fn route(
         }
         "/api/capabilities" if *method == Method::GET => respond::json(
             StatusCode::OK,
-            json!({ "server": "primary", "ingest": true, "curation": true, "nrs": cfg!(feature = "nrs") }),
+            json!({ "server": "primary", "ingest": true, "curation": true, "credit_edits": true, "nrs": cfg!(feature = "nrs") }),
         ),
         "/api/fetch-options/files" if *method == Method::GET => fetch_options_files(),
         "/api/fetch-options/entry-points" if *method == Method::GET => {
@@ -120,7 +120,14 @@ pub async fn route(
                 (&Method::POST, &[id, "credits", artist, "display-name"]) => {
                     set_credit_display_name(state, id, artist, &body).await
                 }
-                (_, &[_, "credits", _, "display-name"]) => respond::method_not_allowed(),
+                (&Method::GET, &[id, "credits", "edits"]) => {
+                    crate::credit_edit::show(state, id).await
+                }
+                (&Method::POST, &[id, "credits", action @ ("hide" | "add" | "remove")]) => {
+                    crate::credit_edit::edit(state, id, action, &body).await
+                }
+                (_, &[_, "credits", "edits" | "hide" | "add" | "remove"])
+                | (_, &[_, "credits", _, "display-name"]) => respond::method_not_allowed(),
                 _ => respond::not_found(),
             }
         }

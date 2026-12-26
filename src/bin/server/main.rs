@@ -26,6 +26,8 @@ mod allocator;
 pub(crate) use musiclib_rs::player::{cover, entries, respond};
 #[cfg(feature = "player")]
 pub(crate) use musiclib_rs::player::{library, playback, privacy, recommend_profiles};
+#[cfg(feature = "player")]
+mod credit_edit;
 #[cfg(all(feature = "discord_presence", unix))]
 mod discord_presence;
 mod idle;
