@@ -25,7 +25,7 @@ fn main() -> anyhow::Result<()> {
     let focus: HashSet<i64> = queries.iter().copied().collect();
     let start = Instant::now();
     let cache = EmbeddingCache::open(&args[1], 256)?;
-    let index = EmbeddingKnn::build_focused(&cache, &focus, 20)?;
+    let index = EmbeddingKnn::build_focused(&cache, &focus, &HashSet::from(["track"]), 20)?;
     let seconds = start.elapsed().as_secs_f64();
     let mut output = std::io::BufWriter::new(std::fs::File::create(&args[3])?);
     let mut total = 0;
