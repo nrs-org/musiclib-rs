@@ -2,6 +2,7 @@
 import { S } from "./state.js";
 import { api, catalogNo, friendlyDate, friendlyType, postJson } from "./api.js";
 import { providerLabel } from "./consts.js";
+import { creditEditor } from "./credit-edit.js";
 import { fillEditionList } from "./editions.js";
 import { fillSources } from "./entry-sources.js";
 import { viewEntry } from "./entry-view.js";
@@ -11,6 +12,7 @@ import { Player } from "./player.js";
 import { sortByProviderPreference } from "./prefs.js";
 import { playStandalone, queueTrack } from "./queue.js";
 import { refreshSearchIfActive } from "./search.js";
+import { Server } from "./server.js";
 import { el } from "./util.js";
 
 // The single post-edit refresh path for every dedup mutation (graph
@@ -192,7 +194,7 @@ export function fillRoleCredits(container, roles) {
       const link = entryLink(item.artist_id, item.name, "credit-name");
       const tipParts = [];
       if (item.artist_name && item.artist_name !== item.name) tipParts.push(item.artist_name);
-      if (item.sources && item.sources.length) tipParts.push(item.sources.join(", "));
+      if (item.sources && item.sources.length) tipParts.push(item.sources.map((s) => (s === "manual" ? "added by you" : s)).join(", "));
       if (tipParts.length) link.title = tipParts.join(" · ");
       const person = el("span", { className: "role-credit-person inline" }, [link]);
       if (item.attributes && item.attributes.length) {
@@ -211,7 +213,7 @@ export function fillRoleCredits(container, roles) {
 export async function loadCredits(entryId, container, byline, roleContainer) {
   let data;
   try {
-    data = await api(`/api/entries/${entryId}/credits`);
+    [data] = await Promise.all([api(`/api/entries/${entryId}/credits`), Server.ready]);
   } catch {
     return;
   }
@@ -222,8 +224,8 @@ export async function loadCredits(entryId, container, byline, roleContainer) {
 }
 
 // `byline` (the card meta's "by …" span) gets the credited names as
-// links plus a toggle for `container`, the rename editors, which stay
-// closed until asked for.
+// links plus a toggle for `container`, the rename editors and, where the
+// server takes them, credit edits. It stays closed until asked for.
 export function fillCredits(entryId, container, credits, byline, artistCredit, roleContainer) {
   byline.replaceChildren();
   const line = artistCredit ?? credits.map((c) => ({ entry_id: c.artist_id, name: c.name }));
@@ -233,6 +235,11 @@ export function fillCredits(entryId, container, credits, byline, artistCredit, r
       byline.appendChild(entryLink(c.entry_id, c.name, "credit-name"));
       byline.appendChild(document.createTextNode(c.join_phrase ?? (i + 1 < line.length ? ", " : "")));
     });
+  }
+  // An entry with no credits (left) can still be given some.
+  const editable = Server.creditEdits();
+  const editor = editable ? creditEditorOf(entryId, container, byline, roleContainer) : null;
+  if (line.length || editable) {
     byline.appendChild(
       el("button", {
         className: "btn btn-xs btn-ghost rename-toggle byline-edit ml-2",
@@ -240,16 +247,21 @@ export function fillCredits(entryId, container, credits, byline, artistCredit, r
         text: "edit credits",
         onclick: () => {
           container.hidden = !container.hidden;
+          if (!container.hidden) editor?.load();
         },
       })
     );
   }
-  container.replaceChildren();
+  // The editor stays in place through an edit, with its form and focus.
+  for (const child of [...container.children]) if (child !== editor?.root) child.remove();
+  if (editor && !editor.root.isConnected) container.appendChild(editor.root);
   if (!credits.length) {
-    container.hidden = true;
+    if (!editor) container.hidden = true;
     return;
   }
-  container.appendChild(el("h2", { className: "section-label font-sans text-[11px] font-medium tracking-[0] normal-case text-base-content/48 mt-0 mr-0 mb-1.5 ml-0 pb-1 border-b border-b-base-300 [.artist-section_&]:flex [.artist-section_&]:justify-between [.artist-section_&]:items-baseline [.artist-section_&]:gap-3", text: "Credited artists" }));
+  const names = el("div", {});
+  container.prepend(names);
+  names.appendChild(el("h2", { className: "section-label font-sans text-[11px] font-medium tracking-[0] normal-case text-base-content/48 mt-0 mr-0 mb-1.5 ml-0 pb-1 border-b border-b-base-300 [.artist-section_&]:flex [.artist-section_&]:justify-between [.artist-section_&]:items-baseline [.artist-section_&]:gap-3", text: "Credited artists" }));
   for (const c of credits) {
     const row = el("div", { className: "credit flex flex-wrap items-baseline gap-y-1 gap-x-2.5 py-1 px-0" }, [entryLink(c.artist_id, c.name, "credit-name")]);
     if (c.renamed) row.appendChild(el("span", { className: "credit-artist font-sans text-[11px] text-base-content/48", text: c.artist_name }));
@@ -268,8 +280,28 @@ export function fillCredits(entryId, container, credits, byline, artistCredit, r
         },
       })
     );
-    container.appendChild(row);
+    names.appendChild(row);
   }
+}
+
+/** Each credits section's editor, made on first use. */
+const creditEditors = new WeakMap();
+
+function creditEditorOf(entryId, container, byline, roleContainer) {
+  let editor = creditEditors.get(container);
+  if (!editor) {
+    editor = creditEditor(entryId, {
+      link: entryLink,
+      roleLabel: formatRoleLabel,
+      onChange: (next) => {
+        fillCredits(entryId, container, next.credits, byline, next.artist_credit, roleContainer);
+        fillRoleCredits(roleContainer, next.roles);
+        refreshAfterEdit(entryId);
+      },
+    });
+    creditEditors.set(container, editor);
+  }
+  return editor;
 }
 
 export async function refreshAfterEdit(entryId) {
