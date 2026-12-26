@@ -303,6 +303,10 @@ async fn main() -> anyhow::Result<()> {
     args.dirs.apply();
     let config_dir = app_dirs::config_dir();
 
+    for path in app_dirs::ensure_default_configs(&config_dir)? {
+        info!("Created default config: {}", path.display());
+    }
+
     let registry_config: RegistryConfig = load_config(
         args.registry_config.as_deref(),
         &config_dir.join("providers.yaml"),
@@ -381,7 +385,10 @@ async fn main() -> anyhow::Result<()> {
 
     let soft_cfg = default_soft_match_config();
     if soft_cfg.is_none() {
-        info!("No <config_dir>/match.rhai; online soft-dedup disabled for ingest jobs");
+        info!(
+            "No match script (<config_dir>/match.rhai or MUSICLIB_MATCH_SCRIPT); \
+             online soft-dedup disabled for ingest jobs"
+        );
     }
 
     #[cfg(feature = "nrs")]

@@ -1,0 +1,27 @@
+# Optional: self-hosted MusicBrainz mirror (lightweight-mb, ~20 GB SQLite DB).
+# Set MB_MIRROR_DB (and LIGHTWEIGHT_MB_DIR if not a sibling checkout) in .env.
+# Point musicbrainz.base_url in ~/.config/musiclib-rs/providers.yaml at
+# http://127.0.0.1:5001/ws/2.
+
+version: "0.5"
+
+processes:
+  lightweight-mb:
+    description: Local MusicBrainz JSON mirror (plain WAL SQLite)
+    working_dir: ${LIGHTWEIGHT_MB_DIR:-../lightweight-mb}
+    command: >-
+      exec ./bin/lightweight-mb serve
+      --db ${MB_MIRROR_DB:-./musicbrainz.db}
+      --listen 127.0.0.1:${MB_MIRROR_PORT:-5001}
+    availability:
+      restart: on_failure
+      backoff_seconds: 5
+      max_restarts: 3
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: ${MB_MIRROR_PORT:-5001}
+        path: /healthz
+      period_seconds: 2
+      timeout_seconds: 2
+      failure_threshold: 60

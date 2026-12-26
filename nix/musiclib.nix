@@ -34,8 +34,9 @@ let
   commonArgs = {
     inherit src;
     strictDeps = true;
-    # match.rhai loads its matcher library through the ffi module.
-    cargoExtraArgs = "--locked --features ffi-system";
+    # match.rhai loads its matcher library through the ffi module; include NRS
+    # store + player extension in the full package.
+    cargoExtraArgs = "--locked --features ffi-system,store_protocol,nrs";
     nativeBuildInputs = [ pkg-config ];
     buildInputs = [
       libffi

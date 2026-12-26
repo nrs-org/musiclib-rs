@@ -62,7 +62,7 @@ name = "repair_edition_parents"
 path = "src/bin/repair_edition_parents.rs"
 
 [features]
-default = ["store_protocol", "player", "nrs", "media_controls", "discord_presence"]
+default = ["player", "media_controls", "discord_presence"]
 # Generic C-ABI FFI rhai module (`pipeline::ffi`): bind/call any cdylib from a
 # match script. Off by default — enabling it pulls libffi (built from source via
 # autotools). See learned-matcher's rhai/match.learned.rhai for a cdylib binding.

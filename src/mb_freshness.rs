@@ -213,16 +213,26 @@ fn parse_replication_info(body: &str) -> Result<i64> {
 mod tests {
     use super::*;
 
-    /// The example providers file parses, `server_replication` included.
+    /// The example providers file parses, and as a starter config it uses the
+    /// public MusicBrainz server.
     #[test]
-    fn example_config_has_server_replication() {
+    fn example_config_uses_public_server() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/config/providers.example.yaml");
         let cfg = crate::providers::registry::RegistryConfig::load(Some(Path::new(path))).unwrap();
-        let mb = cfg.musicbrainz.unwrap();
-        assert!(matches!(
-            mb.server_replication,
-            Some(ServerReplication::Command { ref command }) if command.contains("replication_control")
-        ));
+        let base_url = cfg
+            .musicbrainz
+            .as_ref()
+            .and_then(|mb| mb.resolved_base_url());
+        assert!(is_public_server(base_url.as_deref()));
+    }
+
+    #[test]
+    fn command_form_parses() {
+        let r: ServerReplication =
+            serde_yaml_ng::from_str("command: psql -tAc 'select 1'").unwrap();
+        assert!(
+            matches!(r, ServerReplication::Command { ref command } if command.contains("psql"))
+        );
     }
 
     #[test]

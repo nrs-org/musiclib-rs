@@ -123,7 +123,7 @@ async fn run() -> anyhow::Result<()> {
     let script_path = args
         .script
         .map(PathBuf::from)
-        .unwrap_or_else(|| config_dir.join("match.rhai"));
+        .unwrap_or_else(musiclib_rs::pipeline::softmatch::default_match_script_path);
     if !script_path.exists() {
         anyhow::bail!(
             "Match script not found: {}  (copy config/match.example.rhai there to get started)",

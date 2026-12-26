@@ -9,12 +9,18 @@
 
 use std::{
     ffi::OsString,
+    fs, io,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
 
 use clap::Args;
 use directories::ProjectDirs;
+use include_dir::{Dir, include_dir};
+
+const DEFAULT_PROVIDERS_YAML: &str = include_str!("../config/providers.example.yaml");
+const DEFAULT_HTTP_YAML: &str = include_str!("../config/http.example.yaml");
+static DEFAULT_FETCH_OPTIONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/config/fetch_options");
 
 /// Directory override flags shared by the binaries. Flatten into a binary's
 /// arguments and call [`DirArgs::apply`] before anything reads a directory.
@@ -88,6 +94,43 @@ pub fn data_dir() -> PathBuf {
     )
 }
 
+/// Seeds missing starter config files (`providers.yaml`, `http.yaml`, and
+/// `fetch_options/*.yaml`) into `config_dir`, returning the paths that were
+/// created. Existing files are never overwritten, and `fetch_options/` is only
+/// seeded when the directory itself does not yet exist (so deleted presets are
+/// not resurrected).
+pub fn ensure_default_configs(config_dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut created = Vec::new();
+    let mut write_if_missing = |path: PathBuf, content: &[u8]| -> io::Result<()> {
+        if !path.exists() {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&path, content)?;
+            created.push(path);
+        }
+        Ok(())
+    };
+
+    write_if_missing(
+        config_dir.join("providers.yaml"),
+        DEFAULT_PROVIDERS_YAML.as_bytes(),
+    )?;
+    write_if_missing(config_dir.join("http.yaml"), DEFAULT_HTTP_YAML.as_bytes())?;
+
+    let fetch_dir = config_dir.join("fetch_options");
+    if !fetch_dir.exists() {
+        fs::create_dir_all(&fetch_dir)?;
+        for file in DEFAULT_FETCH_OPTIONS.files() {
+            let dest = fetch_dir.join(file.path());
+            fs::write(&dest, file.contents())?;
+            created.push(dest);
+        }
+    }
+
+    Ok(created)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +163,32 @@ mod tests {
     fn relative_override_is_made_absolute() {
         let got = resolve(Some(Path::new("state/config")), None, default);
         assert_eq!(got, std::env::current_dir().unwrap().join("state/config"));
+    }
+
+    #[test]
+    fn ensure_default_configs_seeds_once_and_preserves_edits() {
+        let dir =
+            std::env::temp_dir().join(format!("musiclib-app-dirs-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+
+        let created = ensure_default_configs(&dir).unwrap();
+        assert!(dir.join("providers.yaml").is_file());
+        assert!(dir.join("http.yaml").is_file());
+        assert!(dir.join("fetch_options/fetch_discography.yaml").is_file());
+        assert!(created.len() >= 3);
+
+        // User edits providers.yaml and removes one preset.
+        fs::write(dir.join("providers.yaml"), "# custom\n").unwrap();
+        fs::remove_file(dir.join("fetch_options/fetch_discography.yaml")).unwrap();
+
+        let second = ensure_default_configs(&dir).unwrap();
+        assert!(second.is_empty());
+        assert_eq!(
+            fs::read_to_string(dir.join("providers.yaml")).unwrap(),
+            "# custom\n"
+        );
+        assert!(!dir.join("fetch_options/fetch_discography.yaml").exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,33 @@
+# Optional (unofficial / non-ToS): yt-dlp metadata helper for SoundCloud & Niconico.
+# Layer on top of process-compose.yaml:
+#   process-compose -f process-compose.yaml -f compose/ytdlp.yaml up
+
+version: "0.5"
+
+processes:
+  ytdlp:
+    description: yt-dlp metadata helper (SoundCloud / Niconico)
+    command: exec cargo run --release --bin ytdlp_server
+    environment:
+      - PROVIDER_SERVER_ADDR=127.0.0.1:${YTDLP_PORT:-3000}
+      - RUST_LOG=${RUST_LOG:-info}
+    availability:
+      restart: on_failure
+      backoff_seconds: 3
+      max_restarts: 3
+    readiness_probe:
+      # No dedicated health route; root returns 404 locally without hitting upstream.
+      exec:
+        command: >-
+          test "$(curl --silent --max-time 2 --output /dev/null
+          --write-out '%{http_code}' http://127.0.0.1:${YTDLP_PORT:-3000}/)" = 404
+      period_seconds: 2
+      timeout_seconds: 2
+      failure_threshold: 900
+
+  musiclib:
+    environment:
+      - YTDLP_SERVER_URL=http://127.0.0.1:${YTDLP_PORT:-3000}
+    depends_on:
+      ytdlp:
+        condition: process_healthy

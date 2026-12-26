@@ -1,6 +1,8 @@
 youtube_api:
   api_key: { env: YOUTUBE_API_KEY }
-  ytmusicapi_server_url: http://localhost:9001
+  # Optional unofficial helper; auto-enabled when YTMUSICAPI_SERVER_URL is set
+  # (e.g. via `compose/ytmusicapi.yaml`).
+  ytmusicapi_server_url: { env: YTMUSICAPI_SERVER_URL }
 
 spotify:
   client_id: { env: SPOTIFY_CLIENT_ID }
@@ -16,14 +18,14 @@ soundcloud:
 nicovideo:
   server_url: { env: YTDLP_SERVER_URL }
 
-musicbrainz:
-  base_url: "http://localhost:5000/ws/2"
-  # Keeps the URL mirror from getting ahead of this self-hosted server
-  # (docs/CONFIG_REFERENCE.md).
-  server_replication:
-    command: >-
-      docker exec musicbrainz-docker-db-1 psql -U musicbrainz -d musicbrainz_db
-      -tAc "select current_replication_sequence from replication_control"
+# Optional: self-hosted MusicBrainz mirror (lightweight-mb or musicbrainz-docker).
+# Omit to use public MusicBrainz (make sure http.yaml rate-limits musicbrainz.org).
+# musicbrainz:
+#   base_url: "http://127.0.0.1:5001/ws/2"
+#   # Keeps the URL mirror from getting ahead of this self-hosted server
+#   # (docs/CONFIG_REFERENCE.md).
+#   server_replication:
+#     url: "http://127.0.0.1:5001/healthz"
 
 # local:
 #   base_dir: .  # resolve relative local:// paths from here

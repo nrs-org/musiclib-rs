@@ -1,0 +1,31 @@
+# Default ToS-clean stack: runs only the main `musiclib` server.
+#
+# Opt in to optional or unofficial services by layering files from `compose/`:
+#   process-compose -f process-compose.yaml -f compose/ytdlp.yaml -f compose/ytmusicapi.yaml up
+#
+# Or set PC_CONFIG_FILES once in your shell / .env.
+# See guide/human/2-legal.md before enabling unofficial helpers (ytdlp, ytmusicapi).
+
+version: "0.5"
+
+processes:
+  musiclib:
+    description: Music library and player
+    # Set MUSICLIB_CARGO_FEATURES (e.g. `ffi-system` or `store_protocol,nrs`) to opt in to extra features.
+    command: >-
+      exec cargo run --release
+      ${MUSICLIB_CARGO_FEATURES:+--features "$MUSICLIB_CARGO_FEATURES"}
+      --bin server -- --listen 127.0.0.1:${MUSICLIB_PORT:-4600}
+    availability:
+      restart: on_failure
+      backoff_seconds: 3
+      max_restarts: 3
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: ${MUSICLIB_PORT:-4600}
+        path: /api/capabilities
+      period_seconds: 2
+      timeout_seconds: 2
+      # Allow a cold Cargo build to finish before declaring startup unhealthy.
+      failure_threshold: 900

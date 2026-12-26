@@ -1,0 +1,18 @@
+# Optional: ML soft-dedup via `learned-matcher` (in-process Rhai FFI, no daemon).
+# Layer on top of process-compose.yaml:
+#   process-compose -f process-compose.yaml -f compose/learned-matcher.yaml up
+#
+# Defaults assume `../learned-matcher` with a Nix build at `result/lib/libinference.so`
+# and the v20 bundle at `./data/learned-matcher/bundle/v20`. Override via .env:
+#   LEARNED_MATCHER_DIR, MUSICLIB_INFERENCE_LIB, MUSICLIB_MATCHER_BUNDLE,
+#   MUSICLIB_MATCH_SCRIPT, TYPESAFE_API_KEY (optional Stage-3 Jev refinement).
+
+version: "0.5"
+
+processes:
+  musiclib:
+    environment:
+      - MUSICLIB_CARGO_FEATURES=${MUSICLIB_CARGO_FEATURES:-ffi-system}
+      - MUSICLIB_MATCH_SCRIPT=${MUSICLIB_MATCH_SCRIPT:-${LEARNED_MATCHER_DIR:-../learned-matcher}/rhai/match.v20.rhai}
+      - MUSICLIB_INFERENCE_LIB=${MUSICLIB_INFERENCE_LIB:-${LEARNED_MATCHER_DIR:-../learned-matcher}/result/lib/libinference.so}
+      - MUSICLIB_MATCHER_BUNDLE=${MUSICLIB_MATCHER_BUNDLE:-./data/learned-matcher/bundle/v20}

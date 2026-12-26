@@ -1,0 +1,34 @@
+# Optional (unofficial / non-ToS): ytmusicapi helper for YouTube Music search,
+# artist discography, radio recommendations, and server-side history reporting.
+# Layer on top of process-compose.yaml:
+#   process-compose -f process-compose.yaml -f compose/ytmusicapi.yaml up
+
+version: "0.5"
+
+processes:
+  ytmusicapi:
+    description: YouTube Music metadata & radio helper
+    command: exec uv run src/bin/ytmusicapi_server.py
+    environment:
+      - HOST=127.0.0.1
+      - PORT=${YTMUSICAPI_PORT:-9001}
+    availability:
+      restart: on_failure
+      backoff_seconds: 3
+      max_restarts: 3
+    readiness_probe:
+      # No dedicated health route; root returns 404 locally without hitting upstream.
+      exec:
+        command: >-
+          test "$(curl --silent --max-time 2 --output /dev/null
+          --write-out '%{http_code}' http://127.0.0.1:${YTMUSICAPI_PORT:-9001}/)" = 404
+      period_seconds: 2
+      timeout_seconds: 2
+      failure_threshold: 900
+
+  musiclib:
+    environment:
+      - YTMUSICAPI_SERVER_URL=http://127.0.0.1:${YTMUSICAPI_PORT:-9001}
+    depends_on:
+      ytmusicapi:
+        condition: process_healthy

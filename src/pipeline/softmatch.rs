@@ -191,11 +191,20 @@ const CANDIDATES_REPORT_EVERY: usize = 200;
 /// import-time/dedup-barrier operation (docs/dedup-v2.md). `http_client` is
 /// unset, so `http_call` is disabled until a caller wires one in.
 ///
-/// Returns `None` if `<config_dir>/match.rhai` doesn't exist, meaning
-/// soft-dedup isn't configured and should be skipped entirely.
+/// Resolves the match script path: `$MUSICLIB_MATCH_SCRIPT` if set and
+/// non-empty, otherwise `<config_dir>/match.rhai`.
+pub fn default_match_script_path() -> std::path::PathBuf {
+    if let Some(p) = std::env::var_os("MUSICLIB_MATCH_SCRIPT").filter(|v| !v.is_empty()) {
+        return std::path::PathBuf::from(p);
+    }
+    crate::app_dirs::config_dir().join("match.rhai")
+}
+
+/// Returns `None` if no match script exists at `$MUSICLIB_MATCH_SCRIPT` or
+/// `<config_dir>/match.rhai`, meaning soft-dedup isn't configured and should
+/// be skipped entirely.
 pub fn default_soft_match_config() -> Option<SoftMatchConfig> {
-    let config_dir = crate::app_dirs::config_dir();
-    let script_path = config_dir.join("match.rhai");
+    let script_path = default_match_script_path();
     if !script_path.exists() {
         return None;
     }

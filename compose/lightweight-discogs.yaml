@@ -1,0 +1,28 @@
+# Optional: self-hosted Discogs mirror (lightweight-discogs, ~7 GB zstd SQLite DB).
+# Set DISCOGS_MIRROR_DB (and LIGHTWEIGHT_DISCOGS_DIR if not a sibling checkout) in .env.
+# Point discogs.base_url in ~/.config/musiclib-rs/providers.yaml at
+# http://127.0.0.1:5002.
+
+version: "0.5"
+
+processes:
+  lightweight-discogs:
+    description: Local Discogs JSON mirror (monthly CC0 dump + upstream 404 fallback)
+    working_dir: ${LIGHTWEIGHT_DISCOGS_DIR:-../lightweight-discogs}
+    command: >-
+      exec ./bin/lightweight-discogs serve
+      --db ${DISCOGS_MIRROR_DB:-./discogs.db}
+      --listen 127.0.0.1:${DISCOGS_MIRROR_PORT:-5002}
+      --upstream https://api.discogs.com
+    availability:
+      restart: on_failure
+      backoff_seconds: 5
+      max_restarts: 3
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: ${DISCOGS_MIRROR_PORT:-5002}
+        path: /healthz
+      period_seconds: 2
+      timeout_seconds: 2
+      failure_threshold: 60

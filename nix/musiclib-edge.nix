@@ -22,6 +22,10 @@ let
             ../Cargo.toml
             ../Cargo.lock
             ../src
+            # Starter configs that src/app_dirs.rs embeds.
+            ../config/providers.example.yaml
+            ../config/http.example.yaml
+            ../config/fetch_options
           ];
         };
       }

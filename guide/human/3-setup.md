@@ -2,26 +2,19 @@
 
 This is the "just give me the commands" companion to
 [1-architecture.md](1-architecture.md) and [2-legal.md](2-legal.md). Skip any
-section you don't need — the only truly mandatory pieces are config files, keys
-for the providers you care about, and the main server.
+section you don't need — the only mandatory pieces are provider API keys in
+`.env` and the main server (starter config files are auto-generated on first
+run).
 
-> If you already run the full `nrs-next` stack, `./dev` handles starting
-> `musiclib`, both helpers, the cron jobs, and (via your user override) the
-> local mirrors + `omecon` for you.
+> If you also run the full `nrs-next` stack, see **Option B** in section 2 —
+> `./dev` composes `musiclib-rs`'s `process-compose.yaml` + overlays for you.
 
 ## 1. Config & keys
 
 Config lives in `~/.config/musiclib-rs/` on Linux (override with
-`MUSICLIB_CONFIG_DIR`). Copy the starter files in first:
-
-```sh
-mkdir -p ~/.config/musiclib-rs/fetch_options
-cp config/providers.example.yaml ~/.config/musiclib-rs/providers.yaml
-cp config/http.example.yaml      ~/.config/musiclib-rs/http.yaml
-cp config/fetch_options/*.yaml   ~/.config/musiclib-rs/fetch_options/
-```
-
-Don't skip `http.yaml` — without it you will slam MusicBrainz and get `503`s.
+`MUSICLIB_CONFIG_DIR`). On first startup, `server` automatically creates
+starter `providers.yaml`, `http.yaml`, and `fetch_options/*.yaml` there if they
+don't exist yet (never overwriting existing files).
 
 Create `.env` in the `musiclib-rs` repo root (gitignored) with whichever keys
 you actually use:
@@ -34,13 +27,16 @@ DISCOGS_USER_TOKEN=
 MUSICBRAINZ_TOKEN=
 METABRAINZ_ACCESS_TOKEN=
 
-YTDLP_SERVER_URL=http://127.0.0.1:3000
-YTMUSICAPI_SERVER_URL=http://127.0.0.1:9001
+# Optional (auto-injected by compose/ytdlp.yaml & compose/ytmusicapi.yaml)
+# YTDLP_SERVER_URL=http://127.0.0.1:3000
+# YTMUSICAPI_SERVER_URL=http://127.0.0.1:9001
 
 # Optional
-SOLOIST_WS=                    # e.g. <tailnet-ip>:9090 if Soloist runs on VPS
-MUSICLIB_CORS_ORIGINS=         # exact origin(s) of the hosted PWA, comma-separated
-TYPESAFE_API_KEY=              # optional Jev refinement for soft-dedup
+# MUSICLIB_PORT=4600
+# MUSICLIB_CARGO_FEATURES=       # e.g. ffi-system, or store_protocol,nrs,ffi-system
+# SOLOIST_WS=                    # e.g. <tailnet-ip>:9090 if Soloist runs on VPS
+# MUSICLIB_CORS_ORIGINS=         # exact origin(s) of the hosted PWA, comma-separated
+# TYPESAFE_API_KEY=              # optional Stage-3 Jev refinement for soft-dedup
 ```
 
 If you're using the self-hosted mirrors (section 3), point `providers.yaml` at
@@ -60,9 +56,80 @@ More detail: [configuration.md](../ai/configuration.md) and
 
 ## 2. Running the PC stack
 
-### Option A: `nrs-next` launcher (how this setup actually runs)
+### Option A: Standalone (no `nrs-next`)
 
-Keep `nrs-next`, `musiclib-rs`, and `nrs-anime-store-go` next to each other:
+Build the player stylesheet once on a fresh clone (`ui.css` isn't committed):
+
+```sh
+npm --prefix web ci && npm --prefix web run build
+```
+
+[`process-compose.yaml`](../../process-compose.yaml) defaults to the **ToS-clean**
+stack (`musiclib` alone on `:4600`, with NRS features compiled out by default).
+Optional and unofficial services live as composable overlays under
+[`compose/`](../../compose/) — layer whichever ones you want with `-f` (or set
+`PC_CONFIG_FILES` in your shell):
+
+| Overlay | Purpose | ToS note |
+| --- | --- | --- |
+| [`compose/ytdlp.yaml`](../../compose/ytdlp.yaml) | SoundCloud & Niconico metadata (`:3000`) | Unofficial — see [2-legal.md](2-legal.md) |
+| [`compose/ytmusicapi.yaml`](../../compose/ytmusicapi.yaml) | YT Music search, radio & history (`:9001`) | Unofficial — see [2-legal.md](2-legal.md) |
+| [`compose/learned-matcher.yaml`](../../compose/learned-matcher.yaml) | ML soft-dedup via Rhai FFI (no daemon) | Local only |
+| [`compose/lightweight-mb.yaml`](../../compose/lightweight-mb.yaml) | Self-hosted MusicBrainz mirror (`:5001`) | Official CC0 dump |
+| [`compose/lightweight-discogs.yaml`](../../compose/lightweight-discogs.yaml) | Self-hosted Discogs mirror (`:5002`) | Official CC0 dump |
+| [`compose/omecon.yaml`](../../compose/omecon.yaml) | Local listening-stats dashboard (`:4670`) | Local only |
+
+```sh
+# ToS-clean default (musiclib only)
+process-compose up
+
+# Opt in to unofficial helpers + ML matcher
+process-compose \
+  -f process-compose.yaml \
+  -f compose/ytdlp.yaml \
+  -f compose/ytmusicapi.yaml \
+  -f compose/learned-matcher.yaml \
+  up
+
+# Also layer self-hosted mirrors / dashboard (set MB_MIRROR_DB, DISCOGS_MIRROR_DB in .env)
+process-compose \
+  -f process-compose.yaml \
+  -f compose/ytdlp.yaml \
+  -f compose/ytmusicapi.yaml \
+  -f compose/learned-matcher.yaml \
+  -f compose/lightweight-mb.yaml \
+  -f compose/lightweight-discogs.yaml \
+  -f compose/omecon.yaml \
+  up
+```
+
+Each overlay injects its own env vars (`YTDLP_SERVER_URL`,
+`YTMUSICAPI_SERVER_URL`, `MUSICLIB_MATCH_SCRIPT`, etc.) and `depends_on` into
+`musiclib`, so toggling them on/off needs no config edits.
+
+Or skip `process-compose` completely:
+
+```sh
+# Nix (builds ui.css + server automatically)
+nix run github:nrs-org/musiclib-rs -- --listen 127.0.0.1:4600
+
+# Or raw Cargo (after building ui.css above)
+cargo run --release --bin server -- --listen 127.0.0.1:4600
+```
+
+Open `http://127.0.0.1:4600`. To reach your PC server from your phone or the
+hosted PWA, expose it over Tailscale (never public — there is no login):
+
+```sh
+tailscale serve --bg 4600
+```
+
+### Option B: `nrs-next` launcher (full NRS stack)
+
+Keep `nrs-next`, `musiclib-rs`, and `nrs-anime-store-go` next to each other.
+`./dev` automatically layers `musiclib-rs/process-compose.yaml` +
+`compose/ytdlp.yaml` + `compose/ytmusicapi.yaml` under `nrs-next`'s overlay
+(compiling `musiclib` with `--features store_protocol,nrs,ffi-system`):
 
 ```sh
 cd ../nrs-next
@@ -89,33 +156,7 @@ To add extra local services (like `lightweight-mb`, `lightweight-discogs`, and
 `omecon`), put a process-compose override at
 `~/.config/nrs-stack/process-compose.yaml`.
 
-### Option B: Standalone (no `nrs-next`)
-
-Enter the Nix shell (`nix develop` or `direnv allow`) and run the three
-processes yourself:
-
-```sh
-# 1. yt-dlp helper (SoundCloud / Niconico metadata)
-cargo run --release --bin ytdlp_server
-
-# 2. ytmusicapi helper (YouTube Music metadata & radio)
-uv run src/bin/ytmusicapi_server.py
-
-# 3. Main server (http://127.0.0.1:4600)
-cargo run --release --features ffi-system --bin server -- --listen 127.0.0.1:4600
-```
-
-Drop `--features ffi-system` if you don't care about `match.rhai` /
-`libinference.so`.
-
-To run the local Last.fm-like dashboard (`omecon`, separate repo):
-
-```sh
-cd ../omecon
-nix develop path:. -c uv run server.py --player-url http://localhost:4600 --port 4670
-```
-
-To update `yt-dlp` and `ytmusicapi` pins when YouTube breaks them:
+To update `yt-dlp` and `ytmusicapi` Nix pins when YouTube breaks them:
 
 ```sh
 cd ../nrs-next
@@ -174,29 +215,34 @@ bin/lightweight-discogs serve --db /path/to/discogs.db \
 
 ## 4. Soft-dedup / `learned-matcher` (optional)
 
-Simple threshold script (no ML, no GPU):
+Simple threshold script (no ML, no GPU — no copying needed):
 
 ```sh
-cp config/match.example.rhai ~/.config/musiclib-rs/match.rhai
+MUSICLIB_MATCH_SCRIPT=config/match.example.rhai process-compose up
 ```
 
 Or install [`learned-matcher`](https://github.com/nrs-org/learned-matcher) (v20
 model + Vulkan `libinference.so`):
 
 ```sh
-# Download published v20 model bundle (from musiclib-rs root)
+# 1. Clone & build libinference.so (creates ../learned-matcher/result/lib/libinference.so)
+git clone https://github.com/nrs-org/learned-matcher ../learned-matcher
+nix build ../learned-matcher -o ../learned-matcher/result
+
+# 2. Download published v20 model bundle (from musiclib-rs root)
 B=data/learned-matcher/bundle/v20
 hf download gbnam8/musiclib-learned-matcher --local-dir "$B" --exclude README.md
 hf download gbnam8/jp-music-title-encoder config.json tokenizer.json \
   model.safetensors model-f16.gguf --local-dir "$B/encoder"
 
-# Symlink scripts & build libinference.so behind a Nix GC root
-cd ~/.config/musiclib-rs
-for f in jev.rhai jev csv.rhai; do ln -sfn ~/dev/nrs-org/learned-matcher/rhai/$f; done
-ln -sfn ~/dev/nrs-org/learned-matcher/rhai/match.v20.rhai match.rhai
-nix build ~/dev/nrs-org/learned-matcher -o ~/.local/share/musiclib-rs/inference
-ln -sfn ~/.local/share/musiclib-rs/inference/lib/libinference.so
+# 3. Layer the overlay — no copying or symlinks needed
+process-compose -f process-compose.yaml -f compose/learned-matcher.yaml up
 ```
+
+Override paths via `LEARNED_MATCHER_DIR`, `MUSICLIB_MATCH_SCRIPT`,
+`MUSICLIB_INFERENCE_LIB`, and `MUSICLIB_MATCHER_BUNDLE` in `.env` if your
+layout differs. (The old `<config_dir>/match.rhai` symlink setup still works as
+a fallback when `MUSICLIB_MATCH_SCRIPT` is unset.)
 
 ## 5. Edge server on a VPS (optional)
 
@@ -219,12 +265,18 @@ Host musiclib-deploy
     IdentitiesOnly yes
 ```
 
-2. Sync target (`~/.config/musiclib-rs/edge.env`, read by `nrs-next/scripts/edge-sync.py`):
+2. Sync target (`~/.config/musiclib-rs/edge.env`, read by [`scripts/edge-sync.py`](../../scripts/edge-sync.py)):
 
 ```env
 NRS_EDGE_URL=https://musiclib-edge.<tailnet>.ts.net
 NRS_EDGE_SSH=musiclib-edge@vps
 NRS_EDGE_RSYNC_EXE=sqlite3_rsync
+```
+
+Run a sync manually (or put it on a cron/systemd timer):
+
+```sh
+python3 scripts/edge-sync.py
 ```
 
 ### Deploy / update `musiclib-edge` (Debian + Nix VPS)

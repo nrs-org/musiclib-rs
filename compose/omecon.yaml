@@ -1,0 +1,28 @@
+# Optional: Omecon local listening-stats dashboard (separate repo).
+# Set OMECON_DIR if not checked out next to musiclib-rs.
+
+version: "0.5"
+
+processes:
+  omecon:
+    description: Omecon listening dashboard
+    working_dir: ${OMECON_DIR:-../omecon}
+    command: >-
+      exec uv run server.py
+      --player-url http://127.0.0.1:${MUSICLIB_PORT:-4600}
+      --port ${OMECON_PORT:-4670}
+    depends_on:
+      musiclib:
+        condition: process_healthy
+    availability:
+      restart: on_failure
+      backoff_seconds: 3
+      max_restarts: 3
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: ${OMECON_PORT:-4670}
+        path: /
+      period_seconds: 2
+      timeout_seconds: 2
+      failure_threshold: 900
