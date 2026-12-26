@@ -60,13 +60,35 @@ const PCM_CHUNK_BYTES: usize = BYTES_PER_SEC / 50;
 /// decoded audio queued in PulseAudio; taking part of it at once after a seek
 /// fills the player's start buffer without waiting for it in real time.
 const BURST_BYTES: usize = BYTES_PER_SEC * 7 / 10;
+/// The same after a load, when Soloist has less queued. Still more than the
+/// 400 ms the app starts on.
+const LOAD_BURST_BYTES: usize = BYTES_PER_SEC / 2;
+/// How far a stream may run ahead of real time once it plays. This is what the
+/// player has in reserve when the network drops out. Soloist can run about 10 s
+/// ahead of real time after a seek; past that it falls behind, and PulseAudio
+/// fills the holes with silence.
+const LEAD: Duration = Duration::from_secs(8);
+/// How much faster than real time a stream is read until it is that far ahead.
+const FILL_SPEED: u64 = 2;
 /// Size of the sink's FIFO (85 ms). It is always full while Soloist plays, so it
 /// holds back the first sound after a seek by as much.
 const PIPE_BYTES: usize = 16 * 1024;
 /// The pipe sink writes nothing while Soloist's stream is stopped or flushed.
-/// A silence this long on the FIFO separates the audio before a seek or a
-/// track change from the audio after it.
-const SEGMENT_GAP: Duration = Duration::from_millis(60);
+/// That gap on the FIFO separates the audio before a seek or a track change
+/// from the audio after it. Reads of the same audio are at most 29 ms apart on
+/// the TV box. A quick seek can hide its gap: see [`Capture::cut`].
+const SEGMENT_GAP: Duration = Duration::from_millis(40);
+/// Audio before such a gap is a leftover of the previous track only if it is
+/// shorter than this. Soloist first writes 660 ms of a new one at once, and what
+/// follows can come late enough to look like a gap.
+const LEFTOVER_BYTES: usize = BYTES_PER_SEC / 2;
+/// The FIFO of a paused Soloist is empty after this long without a read.
+const EMPTY_AFTER: Duration = Duration::from_millis(15);
+/// How long to wait for a pause, and then for the FIFO to be empty.
+const PAUSE_TIMEOUT: Duration = Duration::from_millis(400);
+/// How long Soloist is read in real time after a load, and after it had nothing
+/// queued. It needs that time to get ahead itself.
+const FILL_DELAY: Duration = Duration::from_secs(3);
 /// Go live without a gap if none shows up this long after Soloist confirmed.
 const GAP_TIMEOUT: Duration = Duration::from_millis(600);
 /// How long a dropped stream keeps Soloist playing. A seek drops the stream and
@@ -196,6 +218,21 @@ struct LastLoaded {
     active: bool,
     /// True once volume=100 & repeat=off have been configured on Soloist.
     configured: bool,
+    /// When Soloist loaded the track.
+    loaded_at: Option<Instant>,
+    /// Where the last stream started, and when.
+    started: Option<(u64, Instant)>,
+}
+
+impl LastLoaded {
+    /// Whether a position is around what the last stream has played.
+    fn is_near(&self, position_ms: u64) -> bool {
+        self.started.is_none_or(|(start_ms, at)| {
+            let margin = 15_000;
+            let end_ms = start_ms + at.elapsed().as_millis() as u64 + LEAD.as_millis() as u64;
+            (start_ms.saturating_sub(margin)..=end_ms + margin).contains(&position_ms)
+        })
+    }
 }
 
 pub struct Streamer {
@@ -360,10 +397,12 @@ impl Streamer {
         // Immediately stop any prior stream so its ffmpeg exits before we start.
         self.install_active(stream_id, cancel_tx);
 
-        match self
+        let mut starting = Starting(Some((Arc::clone(self), cfg.clone(), stream_id)));
+        let started = self
             .start_stream(cfg, stream_id, track_id, pos_ms, encoding, cancel_rx)
-            .await
-        {
+            .await;
+        starting.0 = None;
+        match started {
             Ok(resp) => resp,
             Err(e) => {
                 self.cancel_if_current(stream_id, CancelReason::Stopped);
@@ -429,6 +468,12 @@ impl Streamer {
         // seeks: Soloist runs ahead of what the listener has heard.
         let fast = if same_track {
             let target = clamp_position(pos_ms, last.duration_ms);
+            // Soloist still has the audio around there, so the seek may be too
+            // quick to leave a gap. Making one costs 80 ms.
+            if last.is_near(target) {
+                pause(&mut ws).await;
+                self.capture.cut(stream_id).await;
+            }
             let seeked = seek_and_play(
                 &mut ws,
                 &requested_id,
@@ -449,7 +494,16 @@ impl Streamer {
             None
         };
 
+        // The next seek is already waiting: do not load the track for this one.
+        if cancel_rx.borrow().is_some() {
+            bail!("cancelled while seeking");
+        }
+
         let used_fast = fast.is_some();
+        let loaded_at = last
+            .loaded_at
+            .filter(|_| used_fast)
+            .unwrap_or_else(Instant::now);
         let (actual_id, duration_ms, start_ms) = if let Some((st, target)) = fast {
             let duration_ms = if st.duration_ms > 0 {
                 st.duration_ms
@@ -459,7 +513,10 @@ impl Streamer {
             (requested_id, duration_ms, target)
         } else {
             // Full track load (new track, or fast-resume fell back because another device took over).
-            self.capture.rearm(stream_id);
+            pause(&mut ws).await;
+            self.capture.cut(stream_id).await;
+            self.capture
+                .with_tap(stream_id, |tap| tap.burst = LOAD_BURST_BYTES);
             ws.send(json!({ "command": "play", "uri": uri })).await?;
 
             let confirmed = wait_for_playing_timeout(
@@ -476,7 +533,8 @@ impl Streamer {
             let mut start_ms = 0;
             if pos_ms > 1500 {
                 start_ms = clamp_position(pos_ms, duration_ms);
-                self.capture.rearm(stream_id);
+                pause(&mut ws).await;
+                self.capture.cut(stream_id).await;
                 let seeked =
                     seek_and_play(&mut ws, &actual_id, start_ms, SEEK_TIMEOUT, &mut cancel_rx);
                 if seeked.await?.is_none() {
@@ -485,13 +543,16 @@ impl Streamer {
             }
             (actual_id, duration_ms, start_ms)
         };
-        self.capture.commit(stream_id);
+        self.capture
+            .commit(stream_id, duration_ms.saturating_sub(start_ms), loaded_at);
 
         {
             let mut l = self.last.lock().unwrap();
             l.track_id = Some(actual_id.clone());
             l.duration_ms = duration_ms;
             l.active = true;
+            l.loaded_at = Some(loaded_at);
+            l.started = Some((start_ms, Instant::now()));
         }
 
         info!(
@@ -534,6 +595,24 @@ impl Streamer {
             .body(body)
             .expect("response builder");
         Ok(resp)
+    }
+}
+
+/// Pauses Soloist if the client disconnects while its stream still starts: the
+/// request is dropped then, and nothing else would stop what it started.
+struct Starting(Option<(Arc<Streamer>, Config, u64)>);
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        let Some((streamer, cfg, stream_id)) = self.0.take() else {
+            return;
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(DISCONNECT_GRACE).await;
+            if streamer.is_current(stream_id) {
+                streamer.handle_pause(cfg).await;
+            }
+        });
     }
 }
 
@@ -695,6 +774,26 @@ async fn wait_for_playing_timeout(
     }
 }
 
+/// Pauses and waits until Soloist has done so. Failing is no error: the start of
+/// the next audio is only harder to tell then.
+async fn pause(ws: &mut Soloist) {
+    if ws.send(json!({ "command": "pause" })).await.is_err() {
+        return;
+    }
+    let deadline = Instant::now() + PAUSE_TIMEOUT;
+    loop {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        let Ok(Some(ev)) = ws.event_timeout(wait).await else {
+            return;
+        };
+        if ev.get("type").and_then(Value::as_str) == Some("command_result")
+            && ev.get("command").and_then(Value::as_str) == Some("pause")
+        {
+            return;
+        }
+    }
+}
+
 /// Seeks in the loaded track and plays, and waits until Soloist has done the
 /// seek. It answers commands in order, so the state asked for first tells which
 /// track the seek applied to. `None` if that is not `track_id` on this device,
@@ -777,6 +876,7 @@ async fn watch_playback(
         } else if was_harvesting {
             was_harvesting = false;
             harvested = true;
+            streamer.capture.unlimit(stream_id);
             info!(
                 stream_id,
                 track = track_id,
@@ -798,7 +898,10 @@ async fn watch_playback(
         }
 
         let now = Instant::now();
-        if now >= poll_at {
+        // The stream runs ahead, so near the end this can come before Soloist
+        // has reported any progress.
+        let all_sent = streamer.capture.all_sent(stream_id);
+        if now >= poll_at || all_sent {
             if ws.send(json!({ "command": "get_state" })).await.is_err() {
                 warn!(stream_id, "soloist ws disconnected during stream");
                 return;
@@ -862,13 +965,14 @@ async fn watch_playback(
                     && (st.position_ms < 1500
                         || (duration_ms > 0 && st.position_ms >= duration_ms.saturating_sub(2500)));
 
-                if autoplay_advanced || stopped_at_end || stuck_at_end {
+                if autoplay_advanced || stopped_at_end || stuck_at_end || all_sent {
                     debug!(
                         stream_id,
                         track = track_id,
                         autoplay_advanced,
                         stopped_at_end,
                         stuck_at_end,
+                        all_sent,
                         "spotify track finished; flushing stream EOS"
                     );
                     // Pausing also stops what is still queued, so that comes last.
@@ -883,7 +987,7 @@ async fn watch_playback(
                         _ = cancel_rx.changed() => true,
                     };
                     let replaced = *cancel_rx.borrow() == Some(CancelReason::Replaced);
-                    if (autoplay_advanced || stuck_at_end) && !replaced {
+                    if !stopped_at_end && !replaced {
                         let _ = ws.send(json!({ "command": "pause" })).await;
                     }
                     if cancelled {
@@ -950,6 +1054,12 @@ struct Tap {
     tx: mpsc::Sender<Vec<u8>>,
     /// PCM since the last gap, held until Soloist confirms what it is.
     held: Vec<u8>,
+    /// The next audio follows a [`Capture::cut`]: read a burst of it.
+    fresh: bool,
+    /// How large a burst.
+    burst: usize,
+    /// Not to be read faster than real time before this.
+    fill_at: Instant,
     /// A gap was seen since the tap was armed.
     gap_seen: bool,
     /// When Soloist confirmed the seek or load.
@@ -958,21 +1068,75 @@ struct Tap {
     live: bool,
     /// The reader has made room for draining the FIFO.
     drained: bool,
+    /// When the last PCM came in, wanted or not.
+    heard_at: Instant,
     /// Bytes passed on so far, and when the last of them were.
     sent: u64,
     sent_at: Instant,
+    /// Bytes from the start to the end of the track. What follows is autoplay.
+    whole: u64,
+    /// Since when `sent` counts towards the lead. Moves up when the client was
+    /// too slow for so long that no lead is left.
+    lead_from: Option<Instant>,
 }
 
 impl Tap {
+    fn new(stream_id: u64, tx: mpsc::Sender<Vec<u8>>) -> Self {
+        Self {
+            stream_id,
+            tx,
+            held: Vec::new(),
+            fresh: false,
+            burst: BURST_BYTES,
+            fill_at: Instant::now(),
+            gap_seen: false,
+            committed: None,
+            live: false,
+            drained: false,
+            heard_at: Instant::now(),
+            sent: 0,
+            sent_at: Instant::now(),
+            whole: u64::MAX,
+            lead_from: None,
+        }
+    }
+
+    /// Whether to read faster than real time: the stream is not [`LEAD`] ahead.
+    fn filling(&mut self, now: Instant) -> bool {
+        if !self.live || self.sent >= self.whole {
+            return false;
+        }
+        let sent = Duration::from_micros(self.sent * 1_000_000 / BYTES_PER_SEC as u64);
+        let from = self.lead_from.get_or_insert(now);
+        // No lead left: start over, or the refill would outrun Soloist.
+        *from = (*from).max(now.checked_sub(sent).unwrap_or(*from));
+        now >= self.fill_at && sent.saturating_sub(now.duration_since(*from)) < LEAD
+    }
+
+    /// Counts `pcm` as passed on, without what is past the track's end.
+    fn pass(&mut self, mut pcm: Vec<u8>, now: Instant) -> Option<Vec<u8>> {
+        let left = self.whole.saturating_sub(self.sent);
+        pcm.truncate(usize::try_from(left).unwrap_or(usize::MAX));
+        if pcm.is_empty() {
+            return None;
+        }
+        self.sent += pcm.len() as u64;
+        self.sent_at = now;
+        Some(pcm)
+    }
+
     /// Takes the next PCM (`after_gap`: it follows a [`SEGMENT_GAP`]); returns
     /// what to send on.
     fn accept(&mut self, pcm: &[u8], after_gap: bool, now: Instant) -> Option<Vec<u8>> {
+        self.heard_at = now;
         if self.live {
             return Some(pcm.to_vec());
         }
         if after_gap {
             self.gap_seen = true;
-            self.held.clear();
+            if self.held.len() < LEFTOVER_BYTES {
+                self.held.clear();
+            }
         }
         if self.gap_seen {
             self.held.extend_from_slice(pcm);
@@ -994,17 +1158,7 @@ impl Capture {
     /// Points the capture at a new stream, armed for its first seek or load.
     fn tap(&self, stream_id: u64) -> mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = mpsc::channel(PCM_CHANNEL_CHUNKS);
-        *self.tap.lock().unwrap() = Some(Tap {
-            stream_id,
-            tx,
-            held: Vec::new(),
-            gap_seen: false,
-            committed: None,
-            live: false,
-            drained: false,
-            sent: 0,
-            sent_at: Instant::now(),
-        });
+        *self.tap.lock().unwrap() = Some(Tap::new(stream_id, tx));
         rx
     }
 
@@ -1030,6 +1184,27 @@ impl Capture {
         }
     }
 
+    /// Empties the FIFO of a paused Soloist. What comes after that belongs to
+    /// the seek or load sent next. Without the pause, a quick seek leaves no gap:
+    /// its audio follows the 85 ms of old audio in the FIFO.
+    async fn cut(&self, stream_id: u64) {
+        let start = Instant::now();
+        self.with_tap(stream_id, |tap| tap.drained = false);
+        let mut empty = false;
+        while !empty && start.elapsed() < PAUSE_TIMEOUT {
+            tokio::time::sleep(Duration::from_millis(3)).await;
+            empty = true;
+            self.with_tap(stream_id, |tap| {
+                empty = tap.heard_at.max(start).elapsed() >= EMPTY_AFTER;
+            });
+        }
+        self.with_tap(stream_id, |tap| {
+            tap.held.clear();
+            tap.gap_seen = empty;
+            tap.fresh = empty;
+        });
+    }
+
     fn with_tap(&self, stream_id: u64, f: impl FnOnce(&mut Tap)) {
         let mut tap = self.tap.lock().unwrap();
         if let Some(tap) = tap.as_mut().filter(|t| t.stream_id == stream_id) {
@@ -1037,17 +1212,28 @@ impl Capture {
         }
     }
 
-    /// Drops what was held: another seek or load is about to be sent.
-    fn rearm(&self, stream_id: u64) {
+    /// Soloist confirmed: the audio since the last gap is the wanted one.
+    /// `left_ms` of the track are left (0: unknown).
+    fn commit(&self, stream_id: u64, left_ms: u64, loaded_at: Instant) {
         self.with_tap(stream_id, |tap| {
-            tap.held.clear();
-            tap.gap_seen = false;
+            tap.fill_at = loaded_at + FILL_DELAY;
+            tap.committed = Some(Instant::now());
+            if left_ms > 0 {
+                tap.whole = left_ms * BYTES_PER_SEC as u64 / 1000;
+            }
         });
     }
 
-    /// Soloist confirmed: the audio since the last gap is the wanted one.
-    fn commit(&self, stream_id: u64) {
-        self.with_tap(stream_id, |tap| tap.committed = Some(Instant::now()));
+    /// Whether the stream got its track to the end.
+    fn all_sent(&self, stream_id: u64) -> bool {
+        let mut all = false;
+        self.with_tap(stream_id, |tap| all = tap.sent >= tap.whole);
+        all
+    }
+
+    /// The stream gets more than the rest of its track.
+    fn unlimit(&self, stream_id: u64) {
+        self.with_tap(stream_id, |tap| tap.whole = u64::MAX);
     }
 
     async fn run(self: Arc<Self>, fifo: PathBuf) {
@@ -1079,13 +1265,20 @@ impl Capture {
         let mut buf = vec![0u8; PCM_CHUNK_BYTES];
         // Bytes of an incomplete stereo frame at the start of `buf`.
         let mut carry = 0;
-        // How many bytes may be read now. Grows in real time up to the burst.
+        // How many bytes may be read now, up to the burst. Grows in real time,
+        // and faster until the stream is far enough ahead.
         let mut credit = BURST_BYTES;
         let mut credit_at = Instant::now();
         let mut last_data = Instant::now();
         loop {
             let now = Instant::now();
-            let earned = now.duration_since(credit_at).as_micros() as u64 * BYTES_PER_SEC as u64;
+            let filling = {
+                let mut tap = self.tap.lock().unwrap();
+                tap.as_mut().is_some_and(|t| t.filling(now))
+            };
+            let speed = if filling { FILL_SPEED } else { 1 };
+            let earned =
+                now.duration_since(credit_at).as_micros() as u64 * BYTES_PER_SEC as u64 * speed;
             credit = (credit + (earned / 1_000_000) as usize).min(BURST_BYTES);
             credit_at = now;
             // A new stream throws away what the FIFO still holds: read that at
@@ -1110,16 +1303,24 @@ impl Capture {
             let out = {
                 let mut tap = self.tap.lock().unwrap();
                 tap.as_mut().and_then(|t| {
-                    if after_gap && !t.live {
-                        credit = BURST_BYTES;
+                    if !t.live && (after_gap || std::mem::take(&mut t.fresh)) {
+                        credit = t.burst;
                     }
                     let pcm = t.accept(&buf[..whole], after_gap, now)?;
-                    t.sent += pcm.len() as u64;
-                    t.sent_at = now;
+                    let pcm = t.pass(pcm, now)?;
                     Some((t.tx.clone(), pcm))
                 })
             };
             credit = credit.saturating_sub(n);
+            // PulseAudio plays silence when Soloist has nothing queued, and drops
+            // as much of what Soloist writes next. So silence is never read
+            // faster than real time: Soloist could not catch up.
+            if buf[carry..carry + n].iter().all(|&b| b == 0) {
+                credit = credit.min(PCM_CHUNK_BYTES);
+                if let Some(tap) = self.tap.lock().unwrap().as_mut() {
+                    tap.fill_at = tap.fill_at.max(now + FILL_DELAY);
+                }
+            }
             buf.copy_within(whole..have, 0);
             carry = have - whole;
             if let Some((tx, mut pcm)) = out {
@@ -1345,17 +1546,42 @@ mod tests {
     }
 
     fn armed_tap() -> Tap {
-        Tap {
-            stream_id: 1,
-            tx: mpsc::channel(1).0,
-            held: Vec::new(),
-            gap_seen: false,
-            committed: None,
-            live: false,
-            drained: false,
-            sent: 0,
-            sent_at: Instant::now(),
-        }
+        Tap::new(1, mpsc::channel(1).0)
+    }
+
+    #[test]
+    fn tap_fills_up_to_the_lead_and_refills_after_a_stall() {
+        let pcm = |ms: u64| vec![0; ms as usize * BYTES_PER_SEC / 1000];
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut tap = armed_tap();
+        tap.fill_at = t0;
+        assert!(!tap.filling(t0), "not live yet");
+        tap.live = true;
+        assert!(tap.filling(t0));
+        tap.pass(pcm(8000), t0);
+        assert!(!tap.filling(t0), "8 s ahead");
+        assert!(tap.filling(at(100)), "7.9 s ahead");
+        // The client took nothing for a minute. The new lead starts from there.
+        assert!(tap.filling(at(60_000)));
+        tap.pass(pcm(7900), at(60_000));
+        assert!(tap.filling(at(60_000)));
+        tap.pass(pcm(100), at(60_000));
+        assert!(!tap.filling(at(60_000)), "8 s ahead again");
+    }
+
+    #[test]
+    fn tap_stops_at_the_end_of_the_track() {
+        let now = Instant::now();
+        let mut tap = armed_tap();
+        tap.fill_at = now;
+        tap.live = true;
+        tap.whole = 6;
+        assert_eq!(tap.pass(b"1234".to_vec(), now), Some(b"1234".to_vec()));
+        assert!(tap.filling(now));
+        assert_eq!(tap.pass(b"56++".to_vec(), now), Some(b"56".to_vec()));
+        assert_eq!(tap.pass(b"++++".to_vec(), now), None);
+        assert!(!tap.filling(now));
     }
 
     #[tokio::test]
@@ -1396,6 +1622,18 @@ mod tests {
             Some(b"new1new2new3".to_vec())
         );
         assert_eq!(tap.accept(b"new4", true, now), Some(b"new4".to_vec()));
+    }
+
+    #[test]
+    fn tap_keeps_the_first_chunk_when_the_next_one_is_late() {
+        let now = Instant::now();
+        let mut tap = armed_tap();
+        let chunk = vec![1; LEFTOVER_BYTES];
+        assert_eq!(tap.accept(&chunk, true, now), None);
+        assert_eq!(tap.accept(b"next", true, now), None);
+        tap.committed = Some(now);
+        let sent = tap.accept(b"more", false, now).unwrap();
+        assert_eq!(sent.len(), chunk.len() + 8);
     }
 
     #[test]
@@ -1502,6 +1740,8 @@ mod tests {
                             }
                             "pause" => {
                                 playing = false;
+                                let done = json!({ "type": "command_result", "command": "pause" });
+                                let _ = ws.send(Message::text(done.to_string())).await;
                             }
                             "seek" => {
                                 let done = json!({ "type": "command_result", "command": "seek" });
@@ -1619,6 +1859,7 @@ mod tests {
             .route(&Method::GET, STREAM, &format!("track={track_id}&pos_ms=0"))
             .await;
         assert_eq!(resp2.status(), StatusCode::OK);
+        commands.lock().unwrap().clear();
         drop(resp2);
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(!commands.lock().unwrap().iter().any(|c| c == "pause"));
@@ -1628,6 +1869,17 @@ mod tests {
             "dropping client early should pause Soloist; cmds={:?}",
             *commands.lock().unwrap()
         );
+
+        // 3. The client disconnects while its stream still starts.
+        commands.lock().unwrap().clear();
+        streamer.last.lock().unwrap().active = false; // needs a load: 300 ms
+        let query = format!("track={track_id}&pos_ms=0");
+        let start = streamer.route(&Method::GET, STREAM, &query);
+        let start = tokio::time::timeout(Duration::from_millis(100), start).await;
+        assert!(start.is_err(), "still starting");
+        commands.lock().unwrap().clear();
+        tokio::time::sleep(DISCONNECT_GRACE + Duration::from_secs(1)).await;
+        assert!(commands.lock().unwrap().iter().any(|c| c == "pause"));
 
         server_task.abort();
     }
