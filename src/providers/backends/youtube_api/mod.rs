@@ -4,6 +4,7 @@ mod client;
 pub mod coalesce;
 pub mod matcher;
 mod playlist;
+mod topic;
 mod types;
 mod video;
 

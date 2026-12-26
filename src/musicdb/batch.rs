@@ -457,6 +457,7 @@ mod tests {
             duration_ms: vec![duration_ms],
             positions: Default::default(),
             songs: vec![],
+            credits: vec![],
         }
     }
 

@@ -547,6 +547,7 @@ mod tests {
                         duration_ms: vec![],
                         positions: Default::default(),
                         songs: vec![],
+                        credits: vec![],
                     },
                     vec![],
                 ),
@@ -682,6 +683,7 @@ mod tests {
                 duration_ms: vec![],
                 positions: Default::default(),
                 songs: vec![],
+                credits: vec![],
             };
             let (specific_data, children) = match identifier {
                 "artist" => (

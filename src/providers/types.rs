@@ -60,6 +60,14 @@ pub struct TrackPosition {
     pub synthetic: bool,
 }
 
+/// A credit a source states as text: `Composer, Producer: FAKE TYPE.`. Both
+/// halves are kept as written (one line may hold several roles).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextCredit {
+    pub role: String,
+    pub name: String,
+}
+
 // specific data for different entry types
 pub enum EntrySpecificData {
     Track {
@@ -76,6 +84,9 @@ pub enum EntrySpecificData {
         /// songs, never an edition of any one of them (see
         /// `docs/plan-multi-work-recordings.md`).
         songs: Vec<Vec<String>>,
+        /// Credits the source gives as text only, naming people without
+        /// saying which artist entry they are.
+        credits: Vec<TextCredit>,
     },
     Release {
         release_type: Option<String>,

@@ -362,6 +362,7 @@ pub async fn get_recording(
                             duration_ms,
                             positions: Default::default(),
                             songs,
+                            credits: vec![],
                         },
                         children,
                         aliases,

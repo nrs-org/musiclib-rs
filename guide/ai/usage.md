@@ -223,5 +223,6 @@ Every binary takes `--help`. The Nix names start with `musiclib-`.
 | `mb_fetch_replication`, `mb_apply_replication` | The same, one step at a time |
 | `ytdlp_server` | The yt-dlp helper |
 | `migrate_http_cache` | Shrinks the saved site answers (stop the server first) |
+| `backfill_topic_credits` | One-time: stores the credits of YouTube Topic videos imported before the importer read them |
 | `repair_edition_parents`, `repair_multi_work` | One-time repairs; `docs/` says when you need them |
 | `update_fixtures` | For developers, refreshes test data |

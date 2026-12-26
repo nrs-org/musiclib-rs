@@ -715,6 +715,7 @@ mod tests {
                 duration_ms: vec![],
                 positions: Default::default(),
                 songs: vec![],
+                credits: vec![],
             },
             None,
         )
@@ -729,6 +730,7 @@ mod tests {
                 duration_ms: vec![180000],
                 positions: Default::default(),
                 songs: vec![],
+                credits: vec![],
             },
             None,
         )

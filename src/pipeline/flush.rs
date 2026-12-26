@@ -1455,6 +1455,7 @@ mod tests {
                 duration_ms: vec![],
                 positions: HashMap::new(),
                 songs: vec![],
+                credits: vec![],
             },
             aliases: vec![],
         }
@@ -1556,6 +1557,7 @@ mod tests {
                 duration_ms: vec![],
                 positions: HashMap::new(),
                 songs: vec![vec![work.to_string()]],
+                credits: vec![],
             },
             ..track_metadata()
         };
@@ -2413,6 +2415,7 @@ mod tests {
             duration_ms: vec![ms],
             positions: HashMap::new(),
             songs: vec![],
+            credits: vec![],
         };
         meta
     }

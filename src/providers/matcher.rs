@@ -1737,6 +1737,7 @@ main:
                     duration_ms: vec![180_000],
                     positions: Default::default(),
                     songs: vec![],
+                    credits: vec![],
                 },
                 children: vec![],
                 aliases: vec![],

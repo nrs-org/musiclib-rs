@@ -79,6 +79,7 @@ pub async fn get_track(client: &DiscogsClient, url: &str) -> Result<EntityResult
                                 .map(|p| [(SOURCE.into(), p)].into())
                                 .unwrap_or_default(),
                             songs: vec![],
+                            credits: vec![],
                         },
                         children: vec![Arc::new(CachedChildSource::from_children(artist_refs))],
                         aliases: super::aliases(&t.title, false, true),

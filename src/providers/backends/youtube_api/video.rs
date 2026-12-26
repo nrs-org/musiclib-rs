@@ -11,6 +11,7 @@ use crate::providers::{
             SOURCE,
             canonicalize::{ChannelKind, channel_url, match_video_url, video_url},
             client::YoutubeClient,
+            topic,
             types::EXTERNAL_TYPE_CHANNEL_ID,
         },
     },
@@ -56,6 +57,8 @@ struct VideoSnippet {
     channel_id: String,
     #[serde(rename = "channelTitle")]
     channel_title: String,
+    #[serde(default)]
+    description: String,
     #[serde(flatten)]
     extra: ExtraJSON,
 }
@@ -150,6 +153,7 @@ pub async fn get_video(client: &YoutubeClient, url: &str) -> Result<EntityResult
                     duration_ms: duration_ms.into_iter().collect(),
                     positions: Default::default(),
                     songs: vec![],
+                    credits: topic::credits(&v.snippet.description),
                 },
                 children: vec![Arc::new(CachedChildSource::from_children(vec![
                     uploader_ref(&v.snippet.channel_id, &v.snippet.channel_title),

@@ -132,6 +132,7 @@ pub async fn get_track(client: &SpotifyClient, url: &str) -> Result<EntityResult
                 duration_ms: vec![t.duration_ms],
                 positions: [(SOURCE.into(), position.clone().unwrap())].into(),
                 songs: vec![],
+                credits: vec![],
             },
             children: vec![
                 Arc::new(CachedChildSource::from_children(artist_refs)),

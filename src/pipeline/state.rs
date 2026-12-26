@@ -555,10 +555,15 @@ fn specific_data_bytes(d: &EntrySpecificData) -> usize {
             duration_ms,
             positions,
             songs,
+            credits,
         } => {
             duration_ms.len() * 8
                 + positions.keys().map(|k| k.len() + 32).sum::<usize>()
                 + songs.iter().flatten().map(|w| w.len() + 24).sum::<usize>()
+                + credits
+                    .iter()
+                    .map(|c| c.role.len() + c.name.len() + 48)
+                    .sum::<usize>()
         }
         EntrySpecificData::Release { release_type, .. } => {
             release_type.as_ref().map_or(0, |s| s.len()) + 24

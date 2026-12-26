@@ -81,6 +81,7 @@ impl VideoResponse {
                     .collect(),
                 positions: Default::default(),
                 songs: vec![],
+                credits: vec![],
             },
             children: vec![Arc::new(CachedChildSource::from_children(vec![artist_ref]))],
             aliases: vec![Alias {

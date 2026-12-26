@@ -7,7 +7,9 @@ use sea_orm::{
 };
 use tracing::warn;
 
-use crate::providers::types::{Alias, Contribution, EntrySpecificData, EntryType, Privacy};
+use crate::providers::types::{
+    Alias, Contribution, EntrySpecificData, EntryType, Privacy, TextCredit,
+};
 
 pub mod edge;
 pub mod listening;
@@ -120,7 +122,9 @@ mod entry_source {
         /// JSON object of track facts that have no column of their own:
         /// `{"songs": [[<MusicBrainz work MBID>, ...], ...]}` for a recording
         /// that performs at least one work (see
-        /// `EntrySpecificData::Track::songs`). NULL when there are none.
+        /// `EntrySpecificData::Track::songs`), and `{"credits": [{"role",
+        /// "name"}, ...]}` for credits stated as text. NULL when there are
+        /// none.
         pub track_extra: Option<String>,
         // Release-specific
         pub release_type: Option<String>,
@@ -469,8 +473,15 @@ impl PairColumns {
             EntrySpecificData::Artist => (&[][..], None, None, None, None),
         };
         let track_extra = match specific_data {
-            EntrySpecificData::Track { songs, .. } if !songs.is_empty() => {
-                Some(serde_json::json!({ "songs": songs }).to_string())
+            EntrySpecificData::Track { songs, credits, .. } => {
+                let mut extra = serde_json::Map::new();
+                if !songs.is_empty() {
+                    extra.insert("songs".into(), serde_json::json!(songs));
+                }
+                if !credits.is_empty() {
+                    extra.insert("credits".into(), serde_json::json!(credits));
+                }
+                (!extra.is_empty()).then(|| serde_json::Value::Object(extra).to_string())
             }
             _ => None,
         };
@@ -1529,6 +1540,14 @@ pub fn songs_from_track_extra(track_extra: Option<&str>) -> Vec<Vec<String>> {
     track_extra
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
         .and_then(|v| serde_json::from_value(v.get("songs")?.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// The `credits` array of an `entry_source.track_extra` value.
+pub fn text_credits_from_track_extra(track_extra: Option<&str>) -> Vec<TextCredit> {
+    track_extra
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .and_then(|v| serde_json::from_value(v.get("credits")?.clone()).ok())
         .unwrap_or_default()
 }
 
@@ -6000,6 +6019,7 @@ mod tests {
                     duration_ms: vec![],
                     positions: Default::default(),
                     songs: vec![],
+                    credits: vec![],
                 },
                 Some(run_id),
             )
@@ -7016,6 +7036,7 @@ mod tests {
             duration_ms: vec![],
             positions: Default::default(),
             songs,
+            credits: vec![],
         };
         mdb.upsert_pair(
             "musicbrainz",
@@ -7053,6 +7074,25 @@ mod tests {
         );
         let plain = row("plain").await;
         assert_eq!((plain.num_tracks, plain.track_extra), (None, None));
+
+        let credits = vec![TextCredit {
+            role: "Composer, Lyricist".into(),
+            name: "ゆう。".into(),
+        }];
+        let topic = EntrySpecificData::Track {
+            duration_ms: vec![],
+            positions: Default::default(),
+            songs: vec![],
+            credits: credits.clone(),
+        };
+        mdb.upsert_pair("youtube", "topic", entry, None, &topic, None)
+            .await
+            .unwrap();
+        let topic = row("topic").await;
+        assert_eq!(topic.num_tracks, None);
+        let extra = topic.track_extra.as_deref();
+        assert_eq!(text_credits_from_track_extra(extra), credits);
+        assert!(songs_from_track_extra(extra).is_empty());
     }
 
     /// A demoted alias (a raw name a cleanup rule replaced) is stored, and
@@ -7131,6 +7171,7 @@ mod tests {
                 duration_ms: vec![],
                 positions: Default::default(),
                 songs: vec![],
+                credits: vec![],
             },
             None,
         )
@@ -7150,6 +7191,7 @@ mod tests {
                 duration_ms: vec![],
                 positions: Default::default(),
                 songs: vec![],
+                credits: vec![],
             },
             None,
         )
@@ -7192,6 +7234,7 @@ mod tests {
                 duration_ms: vec![],
                 positions: Default::default(),
                 songs: vec![],
+                credits: vec![],
             },
             None,
         )
@@ -7250,6 +7293,7 @@ mod tests {
                 duration_ms: vec![],
                 positions: Default::default(),
                 songs: vec![],
+                credits: vec![],
             },
             None,
         )
@@ -7278,6 +7322,7 @@ mod tests {
                 duration_ms: vec![],
                 positions: Default::default(),
                 songs: vec![],
+                credits: vec![],
             },
             None,
         )
@@ -7297,6 +7342,7 @@ mod tests {
                 duration_ms: vec![],
                 positions: Default::default(),
                 songs: vec![],
+                credits: vec![],
             },
             None,
         )
@@ -7928,6 +7974,7 @@ mod tests {
             duration_ms: vec![1000],
             positions: Default::default(),
             songs: vec![],
+            credits: vec![],
         };
         let changed = || async { mdb.entries_changed_since_softmatch().await.unwrap() };
         // Checked now; the next change lands a few ms later.

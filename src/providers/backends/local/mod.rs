@@ -289,6 +289,7 @@ fn entry_to_entity_result(
             duration_ms: entry.duration_ms.into_iter().collect(),
             positions: Default::default(),
             songs: vec![],
+            credits: vec![],
         },
         crate::providers::types::EntryType::Release => EntrySpecificData::Release {
             release_type: entry.release_type,
