@@ -17,7 +17,7 @@ cargo clippy
 cargo run --bin update_fixtures
 cargo run --bin update_fixtures -- fixtures.yaml <filter>   # filter by path/url/backend
 
-# End-to-end import (see import.sh for the canonical invocation)
+# End-to-end import (scripts/import.sh is a worked example)
 RUST_LOG=musiclib_rs=info,import=info cargo run --bin import -- <url>... [--url-file urls.txt] \
   --fetch-options config/fetch_options/fetch_discography.yaml
 
@@ -41,6 +41,8 @@ cargo run --bin mb_sync_replication -- -d mb_mirror.db   # incremental catch-up,
 cargo run --bin mb_apply_replication -- replication-<N>-v2.tar.bz2   # apply one packet
 cargo run --bin mb_apply_replication -- --undo replication-<N>-v2.tar.bz2  # undo last packet
 ```
+
+Builds that run soft-dedup on a real library (`import`, `softmatch`, `server`) need `--features ffi-system`, which is off by default. Without it the match script can't open the learned matcher's `libinference.so`. Plain builds are fine for tests.
 
 A `flake.nix` provides a dev shell with rustc/cargo/clippy/sqlite + pre-commit hooks (rustfmt, nixfmt, statix, EOL/whitespace fixers).
 
@@ -144,22 +146,9 @@ Shared by the `import` and `dedup` binaries. Modules:
 
 #### Dedup barriers (`pipeline/dedup.rs`)
 
-A barrier declares that two (or more) entities must never be merged into one DB entry even if the importer would normally unify them (e.g. two tracks sharing an ISRC). Barriers are stored in the DB (`barrier_group`/`barrier_member`, loaded per run by `DedupConfig::load`) and made from the player: an entry's **Unmerge…** panel draws its sources and identity links as a graph, and cutting lines splits it into parts, stored as a barrier with an anchor per part and applied at once, and lists the barriers touching the entry with an undo (`src/bin/server/unmerge.rs`). The old YAML files (below) are only read by `dedup --import-yaml`.
+A barrier declares that two (or more) entities must never be merged into one DB entry even if the importer would normally unify them (e.g. two tracks sharing an ISRC). Barriers are stored in the DB (`barrier_group`/`barrier_member`, loaded per run by `DedupConfig::load`) and made from the player: an entry's **Unmerge…** panel draws its sources and identity links as a graph, and cutting lines splits it into parts, stored as a barrier with an anchor per part and applied at once, and lists the barriers touching the entry with an undo (`src/bin/server/unmerge.rs`). YAML barrier files are only read by `dedup --import-yaml`; `docs/CONFIG_REFERENCE.md` has their format.
 
-```yaml
-groups:
-  - name: "human label (logs only)"
-    anchors:
-      anchor_a:
-        members:    # pairs that define this entity, including any
-          - "spotify:track:abc"   # pair two anchors share that belongs here
-          - "isrc:USRC12345678"
-      anchor_b:
-        members:
-          - "spotify:track:xyz"
-```
-
-Each string is `source:identifier` (split on the first `:`). Pairs are canonicalized when imported so any URL form works. An anchor's members are force-merged into one entry, and two pairs assigned to different anchors within the same group can never share an entry. There is no `claim` key (unknown keys are ignored): list a shared pair as a member of the anchor it belongs to. A pair under anchors of two groups takes the later group's. The `dedup` binary re-applies violated barriers to an existing DB without ingesting new URLs.
+An anchor's members are force-merged into one entry, and two pairs assigned to different anchors within the same group can never share an entry. List a pair that two anchors share as a member of the anchor it belongs to. A pair under anchors of two groups takes the later group's. The `dedup` binary re-applies violated barriers to an existing DB without ingesting new URLs.
 
 ### Importer (`src/pipeline/importer.rs`)
 
@@ -176,19 +165,20 @@ The importer is a structured-concurrency traversal that turns a starting URL int
 
 `flush.rs` persists the collected `State` (metadata, `is_rel`, `has_rel`) into the SeaORM schema defined in `src/musicdb/mod.rs`. That schema is **pair-centric**: all metadata, aliases, child edges, and contributions are keyed by `(source, identifier)`; the `entry` table is just a grouping primitive whose `id` is referenced from `entry_source.entry_id`. A DB-level entry merge therefore only needs to re-point `entry_source` rows.
 
+### Player and its two servers (`src/player/`)
+
+`src/player/` is the player shared by both server binaries; `src/bin/server/` (the PC) and `src/bin/edge/` (an always-on copy on a VPS, for when the PC is off) add only their own routes. The edge serves a snapshot of the PC's library and never imports, curates or talks to NRS. A user edit (play, playlist, preference, profile) must go through `player::ops`, not straight to the DB: the edge applies it to its copy and records it in an outbox for the PC, and an edit that skips `ops` never reaches the PC. Design: `docs/plan-edge-server.md`. Deploy with `./deploy-edge`.
+
 ### Tests and fixtures
 
 Each backend ships checked-in JSON fixtures next to its source (e.g. `youtube_api/channel_watame.json`). Tests use `test_utils::MockHttpClient` (`(Method, url) → Response` map) to replay these. `fixtures.yaml` is the manifest the `update_fixtures` binary uses to re-record from real APIs when an upstream schema changes.
 
 ## Notes
 
-- `scripts/import.sh` is a convenience wrapper — it re-runs the importer against a fixed example URL with vtuber fetch options, relying on the default config directory for `http.yaml` and `providers.yaml`.
-- `scripts/dedup.sh` and `scripts/clear_yt_cache.sh` are similar convenience wrappers.
 - Display groupings (soft identity + edition groups) are stored in `display_group`; triggers on `entry_relation`/`entry` queue changed entries in `display_group_dirty`, the server applies the queue every second, and reads fall back to the region walk while it's non-empty (`src/musicdb/display_groups.rs`, `docs/plan-read-model.md`). Artist pages and appearances read narrow per-entry facts from `src/musicdb/discography.rs`.
 - Server jobs (`src/bin/server/jobs.rs`) carry a label/trigger/params, are recorded in `job_run` and streamed on `GET /api/jobs/events`; the player's Jobs mode shows running jobs and history (`docs/plan-jobs-ui.md`).
 - The library update walks the update roots the player keeps (`update_root`, `/api/roots`), as `POST /api/update` or `import --update` (`pipeline::update`; `docs/CONFIG_REFERENCE.md`, "Library updates").
 - The DB HTTP cache records TTLs but never expires entries on read; updates come from listing refreshes, not TTLs.
-- Edition: 2024.
 - `docs/BATCHING_PROVIDERS.md` is the original design doc for the coalescer; its firing rule section is superseded (see the status note at its top).
 - `docs/CONFIG_REFERENCE.md` has full annotated examples for `providers.yaml`, `http.yaml`, fetch-options files, and the YAML barrier format.
 - NRS is an optional extension of the player, never a dependency: everything that talks to the NRS app sits behind the `nrs` Cargo feature (`src/bin/server/nrs_pool.rs`, `nrs_bridge.rs`) and degrades to "unavailable" when NRS isn't running. The play log (`play_event`, `/api/plays`) and edition folding (`EditionProjection::rank_target`) are musiclib's own. See `docs/plan-listen-and-score.md`.

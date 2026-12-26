@@ -9,7 +9,7 @@
 # then expose it on the tailnet only (the player has no login):
 #   tailscale serve --bg 4610
 #
-# The PC's sync (nrs-next's scripts/edge-sync.py) logs in over SSH as
+# The PC's sync (scripts/edge-sync.py) logs in over SSH as
 # `user` to copy the library into `dataDir`/staging.db with sqlite3_rsync,
 # then calls the server's /api/edge endpoints through the tailnet.
 packages:
