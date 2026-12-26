@@ -99,11 +99,14 @@ CREATE VIEW effective_credit AS
            k.manual
     FROM credit k JOIN pair w ON w.id = k.work JOIN pair a ON a.id = k.artist;
 -- Only the hidden ones: an artist's page leaves out what it lists but isn't
--- credited on any more.
+-- credited on any more. It has every column of the PC's table, since the
+-- player reads whole rows.
 CREATE TABLE credit_edit (
-    source TEXT, identifier TEXT, artist_source TEXT, artist_identifier TEXT, role TEXT, action TEXT
+    source TEXT, identifier TEXT, artist_source TEXT, artist_identifier TEXT, role TEXT, action TEXT,
+    main_artist INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0
 );
-INSERT INTO credit_edit SELECT source, identifier, artist_source, artist_identifier, role, action
+INSERT INTO credit_edit(source, identifier, artist_source, artist_identifier, role, action)
+    SELECT source, identifier, artist_source, artist_identifier, role, action
     FROM temp.pc_hidden_credit;
 
 CREATE TABLE image (pair_id INTEGER PRIMARY KEY, url TEXT, width INTEGER, height INTEGER, origin TEXT);

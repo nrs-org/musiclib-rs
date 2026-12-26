@@ -76,7 +76,8 @@ pub(super) const SCHEMA: &str = "
 const EDGE_SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS credit_edit (
         source TEXT, identifier TEXT, artist_source TEXT, artist_identifier TEXT,
-        role TEXT, action TEXT);
+        role TEXT, action TEXT, main_artist INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL DEFAULT 0);
     CREATE VIEW IF NOT EXISTS effective_credit AS
         SELECT id, source, identifier, artist_source, artist_identifier, role,
                main_artist, extra, 0 AS manual
@@ -316,6 +317,32 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    /// The edge's tables must have what the queries read.
+    #[tokio::test]
+    async fn edge_snapshots_can_be_queried() {
+        for schema in [EDGE_SCHEMA, include_str!("../../scripts/edge-snapshot.sql")] {
+            let db = MusicDb::new("sqlite::memory:").await.unwrap();
+            let start = schema.find("CREATE TABLE").unwrap();
+            let table = schema[start..]
+                .split_inclusive(';')
+                .find(|s| s.contains("credit_edit ("))
+                .unwrap();
+            db.db
+                .execute_unprepared(&format!(
+                    "DROP VIEW effective_credit; DROP TABLE credit_edit; {table}
+                     INSERT INTO credit_edit(source, identifier, artist_source,
+                         artist_identifier, role, action)
+                     VALUES ('youtube', '{VIDEO}', 'youtube', 'channel', 'uploader', 'hide');"
+                ))
+                .await
+                .unwrap();
+            assert_eq!(
+                db.hidden_credits(&pairs(&[VIDEO])).await.unwrap(),
+                [key(VIDEO, "channel", "uploader")]
+            );
+        }
     }
 
     /// `(artist pair, role, manual)` of the credits shown on `ids`.
