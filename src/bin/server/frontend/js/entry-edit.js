@@ -191,7 +191,10 @@ export function fillRoleCredits(container, roles) {
     dl.appendChild(el("dt", { className: "role-credit-role font-sans text-[11px] text-base-content/68 pt-0.5", text: formatRoleLabel(role) }));
     const dd = el("dd", { className: "role-credit-people flex flex-wrap items-baseline gap-y-0.5 gap-x-0 m-0 text-[13px] leading-[1.45] max-[560px]:mb-1.5" });
     for (const item of items) {
-      const link = entryLink(item.artist_id, item.name, "credit-name");
+      // A name the source only gives as text has no artist to link to.
+      const link = item.artist_id == null
+        ? el("span", { className: "credit-name", text: item.name })
+        : entryLink(item.artist_id, item.name, "credit-name");
       const tipParts = [];
       if (item.artist_name && item.artist_name !== item.name) tipParts.push(item.artist_name);
       if (item.sources && item.sources.length) tipParts.push(item.sources.map((s) => (s === "manual" ? "added by you" : s)).join(", "));

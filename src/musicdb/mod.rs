@@ -1530,6 +1530,7 @@ fn source_row_from_model(m: entry_source::Model) -> SourceRow {
         primary_type: m.primary_type,
         release_date: m.release_date,
         songs: songs_from_track_extra(m.track_extra.as_deref()),
+        text_credits: text_credits_from_track_extra(m.track_extra.as_deref()),
         fetched_at: m.fetched_at,
         gone_at: m.gone_at,
     }
@@ -5389,6 +5390,8 @@ pub struct SourceRow {
     /// The songs a track performs, from `track_extra` (see
     /// `EntrySpecificData::Track::songs`); empty when unknown.
     pub songs: Vec<Vec<String>>,
+    /// Credits the source states as text, from `track_extra`.
+    pub text_credits: Vec<TextCredit>,
     /// NULL for a stub: a pair only ever seen in some listing, never fetched.
     pub fetched_at: Option<i64>,
     /// Set when the provider last reported this pair deleted (see

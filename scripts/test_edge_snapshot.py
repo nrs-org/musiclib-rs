@@ -43,7 +43,7 @@ class EdgeSnapshotTest(unittest.TestCase):
                     PRAGMA journal_mode=WAL;
                     CREATE TABLE entry(id,entry_type);
                     CREATE TABLE entry_source(source,identifier,entry_id,release_date,gone_at,
-                        duration_ms,duration_ms_all,release_type,primary_type);
+                        duration_ms,duration_ms_all,release_type,primary_type,track_extra);
                     CREATE TABLE entry_alias(id,source,identifier,name,locale,"primary",demoted);
                     CREATE TABLE entry_child(parent_source,parent_identifier,child_source,
                         child_identifier,disc_no,track_no);
@@ -68,8 +68,9 @@ class EdgeSnapshotTest(unittest.TestCase):
                     CREATE TABLE setting(key,value);
                     CREATE TABLE dedup_block_key(entry_id,block_key);
                     INSERT INTO entry VALUES(31,'artist'),(55,'track');
-                    INSERT INTO entry_source(source,identifier,entry_id) VALUES
-                        ('test','a',31),('test','b',55);
+                    INSERT INTO entry_source(source,identifier,entry_id,track_extra) VALUES
+                        ('test','a',31,NULL),
+                        ('test','b',55,'{"credits":[{"role":"Composer","name":"C"}],"songs":[["w"]]}');
                     INSERT INTO entry_alias VALUES
                         (18,'test','b','first song','en',1,0),(19,'test','b','hidden',NULL,0,1);
                     INSERT INTO entry_child VALUES('test','a','test','b',1,2);
@@ -100,6 +101,8 @@ class EdgeSnapshotTest(unittest.TestCase):
                     json_extract(extra,'$.attributes[0]'), json_extract(extra,'$.work')
                     FROM contribution"""), credits)
                 self.assertEqual(rows("SELECT role, manual FROM effective_credit"), shown)
+                self.assertEqual(rows("SELECT identifier, track_extra FROM entry_source ORDER BY 1"),
+                                 [("a", None), ("b", '{"credits":[{"role":"Composer","name":"C"}]}')])
                 self.assertEqual(rows("SELECT role, action FROM credit_edit"), hidden)
 
     def test_old_server_cannot_receive_a_snapshot(self):

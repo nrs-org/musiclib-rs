@@ -18,17 +18,19 @@ CREATE VIEW entry AS
 CREATE TABLE pair (
     id INTEGER PRIMARY KEY, source TEXT NOT NULL, identifier TEXT NOT NULL,
     entry_id INTEGER NOT NULL, release_date TEXT, gone_at INTEGER, duration_ms INTEGER,
-    duration_ms_all TEXT, release_type TEXT, primary_type TEXT
+    duration_ms_all TEXT, release_type TEXT, primary_type TEXT, credits TEXT
 );
 INSERT INTO pair
     SELECT rowid, source, identifier, entry_id, release_date, gone_at, duration_ms,
-           duration_ms_all, release_type, primary_type FROM pc.entry_source ORDER BY rowid;
+           duration_ms_all, release_type, primary_type, json_extract(track_extra, '$.credits')
+    FROM pc.entry_source ORDER BY rowid;
 CREATE UNIQUE INDEX pair_key ON pair(source, identifier);
 CREATE INDEX pair_entry ON pair(entry_id);
 CREATE VIEW entry_source AS
     SELECT source, identifier, entry_id, release_date, gone_at, duration_ms,
            duration_ms_all, release_type, primary_type, NULL AS fetched_at,
-           NULL AS track_extra, NULL AS num_discs, NULL AS num_tracks, NULL AS run_id
+           CASE WHEN credits IS NOT NULL THEN json_object('credits', json(credits)) END AS track_extra,
+           NULL AS num_discs, NULL AS num_tracks, NULL AS run_id
     FROM pair;
 
 CREATE TABLE alias (
