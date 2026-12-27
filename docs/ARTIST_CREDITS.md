@@ -24,6 +24,11 @@ show credit evidence and prepare artist bindings and role choices.
         "credited_name": "Name credited on this recording",
         "renamed": false,
         "role": "instrument",
+        "roles": [
+          { "role": "instrument", "attributes": ["guitar"], "known": true }
+        ],
+        "billing": null,
+        "member_of": [],
         "main_artist": false,
         "origin": "provider",
         "source": {
@@ -45,9 +50,10 @@ show credit evidence and prepare artist bindings and role choices.
 }
 ```
 
-Each row is one assertion. `origin` is `provider`, or `manual` for a credit
-the user added; credits the user hid are left out (see
-[The user's edits](#the-users-edits)). `artist` is a protocol entry summary;
+Each row is one assertion. `origin` is `provider`, `manual` for a credit
+the user added, or `text` for one a source only states as text; credits the
+user hid are left out (see [The user's edits](#the-users-edits)). `artist` is
+a protocol entry summary;
 its store ID is the least ID in the artist's current soft-identity
 component, and its URLs span that component. Multiple assertions can refer
 to that same identity. Keep their roles and source evidence when grouping
@@ -61,16 +67,34 @@ it is null if the stored assertion has no such fact. `renamed` says whether
 `name` came from an override. Artist display names and aliases are separate
 from names used on individual credits.
 
-`role` is the provider's role string. `main_artist` means the provider lists
-the artist as a main artist; an uploader can also have this flag. Neither
-fact establishes a composition, performance or lyrics credit. NRS owns its
-role expressions and weights: it should preserve unfamiliar roles for review
-and avoid converting `listed_artist` or `uploader` into a role expression.
-For explicit MusicBrainz roles, `composer`, `lyricist`, `arranger`,
-`instrument` and `vocal` provide evidence for NRS's `compose`, `lyrics`,
-`arrange`, `inst_perform` and `vocal` choices, respectively. Attributes and
-performance context can further qualify that evidence. Generic `writer`
-and `translator` roles remain as stated by the provider.
+`role` is the provider's role string, as stored. Read `roles` instead:
+
+- `roles` is what `role` says in one vocabulary (`src/player/roles.rs`),
+  MusicBrainz's relationship types and attributes, whichever source said it:
+  Discogs' `Written-By, Drums [Tambourine]` is `writer` and `instrument`. A
+  label the translator doesn't know is there as written, with
+  `known: false`. It is empty for a credit that only bills the artist.
+  Backing vocals are `vocal` with `background vocals`.
+- `billing` is how the artist appears in the byline, or null: `main`;
+  `featured`, behind a "feat."; `voice`, the person behind a character
+  ("チノ (CV.水瀬いのり)", where the character is `main`); `uploader`, whose
+  channel it is, which doesn't make them the artist. It is read off the
+  source's joinphrases, so sources without them (Spotify) only say `main`.
+- `member_of` lists the store IDs of the entry's billed groups the artist
+  belongs to. What members do is what the group does.
+
+`main_artist` means the provider lists the artist as a main artist; an
+uploader can also have this flag. For NRS, `billing` is evidence for the
+`image` and `image_feat` shares and never for what someone did. `composer`,
+`lyricist`, `arranger`, `instrument` and `vocal` are evidence for `compose`,
+`lyrics`, `arrange`, `inst_perform` and `vocal`. `writer` doesn't say whether
+words or music, `featuring` doesn't say doing what, and a `producer` with
+`executive` made no music. NRS owns its role expressions and weights.
+
+A `text` credit comes from a video's description (YouTube's "- Topic"
+channels). `artist` is the entry's credited artist, or a member of one, who
+goes by that name; null when none or several do. Its `artist_source` and
+`extra` are null.
 
 `source` identifies the credited entry's exact provider record.
 `artist_source` identifies the artist record that assertion names. `extra`
@@ -115,7 +139,8 @@ role. Entry IDs are never stored, so merges, splits and reimports leave the
 edits in place. A row is `hide` or `add`:
 
 - `hide` keeps the provider's row in `contribution` and leaves it out of what
-  is shown. It stays hidden when an import states it again.
+  is shown. It stays hidden when an import states it again, or when a source
+  states the same role as text.
 - `add` points at an artist already in the library. Its role is stored as
   given: the picker offers the tokens above, with "Main artist" as
   `listed_artist` plus `main_artist`, and free text.
@@ -172,9 +197,16 @@ The real `work_beautiful_circle.json` fixture was recorded from
 Discogs selector handling follows its
 [credit guidelines](https://support.discogs.com/hc/en-us/articles/360005006834-Database-Guidelines-10-Credits).
 
+Who is in a group comes from MusicBrainz's artist relations ("member of
+band", "subgroup" and "collaboration", past members included, supporting
+musicians not) and is stored with the group's pair, as `members` in
+`entry_source.track_extra`. A group only seen in credits has none until its
+page is fetched, or `backfill_pair_extra members` runs.
+
 ## NRS consumer
 
 The nrs-next consumer can next group assertions by artist identity, recognize
-artists through `artist.urls`, and let the user select explicit roles before
-writing NRS credit relations. This change only adds musiclib's data contract;
-the NRS relation suggestion and write flows still need that consumer work.
+artists through `artist.urls`, and suggest roles from `roles`, `billing` and
+`member_of` for the user to confirm before writing NRS credit relations. This
+change only adds musiclib's data contract; the NRS relation suggestion and
+write flows still need that consumer work.
