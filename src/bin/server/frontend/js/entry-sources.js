@@ -28,6 +28,9 @@ export const SOURCE_LABEL = {
   discogs: "Discogs",
   vgmdb: "VGMdb",
   lastfm: "Last.fm",
+  vocadb: "VocaDB",
+  utaitedb: "UtaiteDB",
+  touhoudb: "TouhouDB",
   local: "Local file",
   isrc: "ISRC",
   upc: "UPC",
@@ -37,7 +40,7 @@ export const SOURCE_LABEL = {
 // after the playable providers.
 export const STORE_SOURCES = ["apple_music", "deezer", "tidal"];
 
-export const CATALOG_ORDER = ["musicbrainz", "discogs", "vgmdb", "lastfm"];
+export const CATALOG_ORDER = ["musicbrainz", "discogs", "vgmdb", "vocadb", "utaitedb", "touhoudb", "lastfm"];
 
 export const CODE_SOURCES = ["isrc", "upc"];
 
