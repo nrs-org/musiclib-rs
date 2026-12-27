@@ -190,6 +190,11 @@ as release-level evidence. Unlinked Discogs credits (`id: 0`) do not create
 artist identities. Spotify listed artists and video uploaders remain useful
 identity evidence but do not provide explicit contribution roles.
 
+VocaDB, UtaiteDB and TouhouDB credits keep the site's role text, mostly
+`Default`. Roles read from it carry `"guessed": true`, writers taken from a
+cover's original version carry `"inherited": true`; both are absent otherwise.
+A role also stated by another source drops the marks. See [VocaDB](VOCADB.md).
+
 The MusicBrainz lookup and relationship fields follow the
 [API documentation](https://musicbrainz.org/doc/MusicBrainz_API#Relationships).
 The real `work_beautiful_circle.json` fixture was recorded from

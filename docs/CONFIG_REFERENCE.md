@@ -102,6 +102,16 @@ server needs none of this.
 | `user_token` | Credential? | `DISCOGS_USER_TOKEN` | Optional; raises rate limit from 25 to 60 req/min |
 | `base_url` | Credential? | `DISCOGS_BASE_URL` | Defaults to `https://api.discogs.com`; set for a local `lightweight-discogs` mirror |
 
+#### `vocadb`
+
+VocaDB, UtaiteDB and TouhouDB, answered from a local copy
+([details](VOCADB.md)).
+
+| Field | Type | Default env var | Notes |
+|---|---|---|---|
+| `db` | Credential? | `VOCADB_MIRROR_DB` | Defaults to `<data_dir>/vocadb.db`; without the file the provider is not started |
+| `resolve_original_recordings` | bool | — | Follow a cover or remix to its original version; defaults to `true` |
+
 #### `soundcloud`
 
 | Field | Type | Default env var | Notes |

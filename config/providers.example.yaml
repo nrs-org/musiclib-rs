@@ -27,5 +27,10 @@ nicovideo:
 #   server_replication:
 #     url: "http://127.0.0.1:5001/healthz"
 
+# VocaDB, UtaiteDB and TouhouDB from the local copy `vocadb_update` makes
+# (docs/VOCADB.md). `vocadb: ~` turns it off.
+# vocadb:
+#   db: { env: VOCADB_MIRROR_DB }   # default: <data_dir>/vocadb.db
+
 # local:
 #   base_dir: .  # resolve relative local:// paths from here
