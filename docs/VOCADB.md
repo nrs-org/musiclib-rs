@@ -54,6 +54,9 @@ artists (`vocadb_update --library`, recomputed each run).
 
 ## Credits
 
+A version of a voicebank (`初音ミク V4X`, `重音テトSV`) is credited as the
+voice it is a version of.
+
 The site's role text is stored as is; `player/roles.rs` reads it, using what
 the page said about the artist and the song (`vocadb/roles.rs`). A role read
 into `Default` is marked `guessed`: a voicebank or singer gives `vocal`, a

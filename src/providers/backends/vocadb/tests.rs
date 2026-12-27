@@ -29,7 +29,7 @@ fn loaded() -> Mirror {
     let mirror = Mirror::in_memory().unwrap();
     assert_eq!(
         update::load_dump(&mirror, Site::VocaDb, file.path()).unwrap(),
-        (2, 3)
+        (2, 4)
     );
     mirror
 }
@@ -74,6 +74,13 @@ async fn a_song_states_its_videos_and_artists() {
         panic!("a song is a track");
     };
     assert_eq!(duration_ms, &[240_000]);
+
+    // A version of a voicebank is the voice itself, credited once.
+    assert_eq!(children.len(), 2);
+    assert_eq!(
+        urls(&children[0].sources, "vocadb"),
+        HashSet::from(["https://vocadb.net/Ar/1".into()])
+    );
 
     let producer = &children[1];
     assert_eq!(

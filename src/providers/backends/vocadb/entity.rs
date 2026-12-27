@@ -104,12 +104,13 @@ fn join_roles(a: &str, b: &str) -> String {
 }
 
 fn credits(mirror: &Mirror, site: Site, song: &Song) -> rusqlite::Result<Vec<Credit>> {
+    // By the id the row names; the artist is the voice it counts for.
     let mut artists: HashMap<i64, Artist> = HashMap::new();
     for row in &song.artists {
         if let Some(id) = row.id
             && !artists.contains_key(&id)
         {
-            let artist = mirror.artist(site, id)?.unwrap_or_else(|| Artist {
+            let artist = mirror.voice(site, id)?.unwrap_or_else(|| Artist {
                 id,
                 ..Default::default()
             });
@@ -148,13 +149,15 @@ fn credits(mirror: &Mirror, site: Site, song: &Song) -> rusqlite::Result<Vec<Cre
     let mut out: Vec<Credit> = Vec::new();
     for row in &song.artists {
         // A name without a page is no artist entry.
-        let Some(id) = row.id else { continue };
+        let Some(id) = row.id.map(|id| artists[&id].id) else {
+            continue;
+        };
         if let Some(seen) = out.iter_mut().find(|c| c.id == id) {
             seen.roles = join_roles(&seen.roles, &row.roles);
             seen.facts.support &= row.support;
             continue;
         }
-        let artist = artists[&id].clone();
+        let artist = artists[&row.id.unwrap_or(id)].clone();
         out.push(Credit {
             id,
             credited_name: row.name.clone(),

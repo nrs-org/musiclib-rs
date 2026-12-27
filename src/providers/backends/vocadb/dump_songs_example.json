@@ -1,7 +1,7 @@
 [
  {"id": 10, "songType": "Original", "lengthSeconds": 240, "originalVersion": null,
   "translatedName": {"default": "原曲"}, "names": [{"language": "Romaji", "value": "Genkyoku"}, {"language": "Japanese", "value": "原曲"}],
-  "artists": [{"id": 1, "nameHint": "初音ミク", "roles": 0, "isSupport": false}, {"id": 2, "nameHint": "プロデューサー", "roles": 0, "isSupport": false}],
+  "artists": [{"id": 1, "nameHint": "初音ミク", "roles": 0, "isSupport": false}, {"id": 2, "nameHint": "プロデューサー", "roles": 0, "isSupport": false}, {"id": 5, "nameHint": "初音ミク V4X", "roles": 0, "isSupport": false}],
   "pvs": [{"service": "NicoNicoDouga", "pvId": "sm100", "pvType": "Original", "disabled": false, "length": 240},
           {"service": "Youtube", "pvId": "original_yt", "pvType": "Original", "disabled": false, "length": 241},
           {"service": "Bandcamp", "pvId": "1", "pvType": "Original", "disabled": false, "length": 240}]},

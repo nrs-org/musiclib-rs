@@ -4,5 +4,6 @@
    {"category": "Official", "description": "Twitter", "disabled": false, "url": "https://twitter.com/producer_example"},
    {"category": "Official", "description": "Old blog", "disabled": true, "url": "https://www.nicovideo.jp/user/999"},
    {"category": "Official", "description": "Channel", "disabled": false, "url": "https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa"}]},
+ {"id": 5, "artistType": "Vocaloid", "baseVoicebank": {"id": 1, "nameHint": "初音ミク"}, "translatedName": {"default": "初音ミク V4X"}, "names": [{"language": "Japanese", "value": "初音ミク V4X"}], "webLinks": []},
  {"id": 3, "artistType": "Utaite", "translatedName": {"default": "歌い手"}, "names": [{"language": "Japanese", "value": "歌い手"}], "webLinks": []}
 ]

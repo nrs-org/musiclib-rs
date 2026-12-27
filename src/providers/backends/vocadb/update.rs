@@ -228,6 +228,12 @@ struct DumpArtist {
     artist_type: String,
     #[serde(default)]
     web_links: Vec<RawWebLink>,
+    base_voicebank: Option<ArtistId>,
+}
+
+#[derive(Deserialize)]
+struct ArtistId {
+    id: i64,
 }
 
 impl From<DumpArtist> for Artist {
@@ -240,6 +246,7 @@ impl From<DumpArtist> for Artist {
             ),
             artist_type: a.artist_type,
             links: links_of(a.web_links),
+            base: a.base_voicebank.map(|b| b.id),
         }
     }
 }
@@ -364,6 +371,7 @@ struct ApiArtist {
     artist_type: String,
     #[serde(default)]
     web_links: Vec<RawWebLink>,
+    base_voicebank: Option<ArtistId>,
 }
 
 /// Stores a listing's songs, and a row for each artist not known yet (an
@@ -389,6 +397,7 @@ fn store_api_songs(mirror: &Mirror, site: Site, items: Vec<ApiSong>) -> anyhow::
                     names: names(Some(&r.name), Vec::new()),
                     artist_type: r.artist_type,
                     links: Vec::new(),
+                    base: None,
                 });
             }
             credits.push(SongArtist {
@@ -426,6 +435,7 @@ fn store_api_artists(mirror: &Mirror, site: Site, items: Vec<ApiArtist>) -> anyh
             names: names(Some(&a.name), a.names),
             artist_type: a.artist_type,
             links: links_of(a.web_links),
+            base: a.base_voicebank.map(|b| b.id),
         })
         .collect();
     mirror.store(site, &[], &artists, true)?;
@@ -449,7 +459,7 @@ impl Kind {
     fn fields(self) -> &'static str {
         match self {
             Kind::Songs => "Artists,PVs,Names",
-            Kind::Artists => "WebLinks,Names",
+            Kind::Artists => "WebLinks,Names,BaseVoicebank",
         }
     }
 

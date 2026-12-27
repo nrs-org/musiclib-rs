@@ -72,6 +72,10 @@ pub struct Artist {
     pub artist_type: String,
     /// Web links that aren't marked disabled.
     pub links: Vec<String>,
+    /// The voicebank this one is a version of (`初音ミク V4X` of one of
+    /// `初音ミク`'s).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<i64>,
 }
 
 impl Song {
@@ -88,6 +92,12 @@ impl Song {
     pub fn is_recording(&self, pv: &Pv) -> bool {
         matches!(pv.pv_type.as_str(), "Original" | "Reprint") && self.fits(pv)
     }
+}
+
+fn is_synthesizer(artist_type: &str) -> bool {
+    !matches!(artist_type, "Utaite" | "OtherVocalist" | "Vocalist")
+        && super::roles::is_singer_type(artist_type)
+        || artist_type == "OtherVoiceSynthesizer"
 }
 
 const SCHEMA: &str = "
@@ -164,6 +174,23 @@ impl Mirror {
 
     pub fn artist(&self, site: Site, id: i64) -> rusqlite::Result<Option<Artist>> {
         get(&self.conn(), "artist", site, id)
+    }
+
+    /// The artist a credit of `id` counts for: a version of a voice
+    /// synthesizer's voicebank is that voice, not another artist.
+    pub fn voice(&self, site: Site, id: i64) -> rusqlite::Result<Option<Artist>> {
+        let Some(mut artist) = self.artist(site, id)? else {
+            return Ok(None);
+        };
+        let mut seen = HashSet::from([id]);
+        while let Some(base) = artist.base
+            && is_synthesizer(&artist.artist_type)
+            && seen.insert(base)
+            && let Some(found) = self.artist(site, base)?
+        {
+            artist = found;
+        }
+        Ok(Some(artist))
     }
 
     /// Stores songs and artists in one transaction. A dump's row never

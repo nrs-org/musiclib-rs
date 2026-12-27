@@ -49,12 +49,16 @@ struct Args {
 
 type Pair = (String, String);
 
-/// The links not stored yet between a library video and a song page.
+/// The links not stored yet between a library video and a song page. Songs
+/// only known by name (no fetched pair), such as the originals a run adds, are
+/// left alone.
 fn missing_links(db: &Connection, mirror: &Mirror) -> anyhow::Result<Vec<(Pair, Pair)>> {
     let mut stmt = db.prepare(
         "SELECT s.source, s.identifier, s.entry_id FROM entry_source s \
          JOIN entry e ON e.id = s.entry_id \
          WHERE e.entry_type = 'track' AND s.source IN ('youtube', 'nicovideo') \
+         AND EXISTS (SELECT 1 FROM entry_source f \
+                     WHERE f.entry_id = s.entry_id AND f.fetched_at IS NOT NULL) \
          ORDER BY s.source, s.identifier",
     )?;
     let videos = stmt
