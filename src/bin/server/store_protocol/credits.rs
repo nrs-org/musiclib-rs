@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use musiclib_rs::{
     musicdb::MusicDb,
-    player::roles::{Billing, Role, billings, stated_roles, text_roles},
+    player::roles::{Billing, Role, billings, gives_way, stated_roles, text_roles},
 };
 use serde_json::{Value, json};
 
@@ -259,37 +259,54 @@ pub(super) async fn resolved_json(
     let hidden = HiddenRoles::load(db, &pairs).await?;
     let overrides = db.credit_display_names(&members).await?;
     let extras = SummaryExtras::default();
-    for source in &sources {
-        for line in &source.text_credits {
-            let artist = credited.find(&line.name, &here);
-            let id = artist.map(canonical_id);
-            let mut roles = working_roles(text_roles(&line.role));
-            roles.retain(|r| !hidden.contains(&r.role, artist, &line.name));
-            if roles.is_empty() {
-                continue;
-            }
-            let chosen = artist.and_then(|a| credit_name(&overrides, &members, a));
-            let featured = roles.iter().any(|r| r.is("featuring"));
-            out.push(json!({
-                "artist": artist.map(|a| {
-                    let mut summary = summary_json(a, &extras);
-                    summary["store_id"] = json!(canonical_id(a).to_string());
-                    summary
-                }),
-                "name": chosen.unwrap_or(&line.name),
-                "credited_name": line.name,
-                "renamed": chosen.is_some(),
-                "role": line.role,
-                "roles": roles,
-                "billing": featured.then_some(Billing::Featured),
-                "member_of": member_of(id, &line.name),
-                "main_artist": false,
-                "origin": "text",
-                "source": {"source": source.source, "identifier": source.identifier},
-                "artist_source": null,
-                "extra": null,
-            }));
+    // Sources that give way come last, after what the others state.
+    let mut lines: Vec<_> = sources
+        .iter()
+        .flat_map(|s| s.text_credits.iter().map(move |line| (s, line)))
+        .collect();
+    lines.sort_by_key(|(s, _)| gives_way(&s.source));
+    let mut stated: HashSet<String> = credits
+        .iter()
+        .flat_map(|c| &c.roles)
+        .map(|r| r.role.to_ascii_lowercase())
+        .collect();
+    for (source, line) in lines {
+        let artist = credited.find(&line.name, &here);
+        let id = artist.map(canonical_id);
+        let mut roles = working_roles(text_roles(&line.role));
+        roles.retain(|r| !hidden.contains(&r.role, artist, &line.name));
+        if gives_way(&source.source) {
+            roles.retain(|r| {
+                !hidden.any_of(&r.role) && !stated.contains(&r.role.to_ascii_lowercase())
+            });
         }
+        if roles.is_empty() {
+            continue;
+        }
+        if !gives_way(&source.source) {
+            stated.extend(roles.iter().map(|r| r.role.to_ascii_lowercase()));
+        }
+        let chosen = artist.and_then(|a| credit_name(&overrides, &members, a));
+        let featured = roles.iter().any(|r| r.is("featuring"));
+        out.push(json!({
+            "artist": artist.map(|a| {
+                let mut summary = summary_json(a, &extras);
+                summary["store_id"] = json!(canonical_id(a).to_string());
+                summary
+            }),
+            "name": chosen.unwrap_or(&line.name),
+            "credited_name": line.name,
+            "renamed": chosen.is_some(),
+            "role": line.role,
+            "roles": roles,
+            "billing": featured.then_some(Billing::Featured),
+            "member_of": member_of(id, &line.name),
+            "main_artist": false,
+            "origin": "text",
+            "source": {"source": source.source, "identifier": source.identifier},
+            "artist_source": null,
+            "extra": null,
+        }));
     }
     Ok(Value::Array(out))
 }

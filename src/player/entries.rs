@@ -13,12 +13,12 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::musicdb::{EditionProjection, MusicDb, SoftIdentityProjection};
+use crate::musicdb::{AnimeSong, EditionProjection, MusicDb, SoftIdentityProjection};
 use serde::Serialize;
 
 use crate::pipeline::softmatch::compact_normalized;
 use crate::player::Playability;
-use crate::player::roles::{only_backs, push_unique_ci, stated_roles, text_roles};
+use crate::player::roles::{gives_way, only_backs, push_unique_ci, stated_roles, text_roles};
 use crate::providers::types::TextCredit;
 
 #[derive(Clone, Serialize)]
@@ -412,10 +412,11 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
         .collect();
     pairs.sort();
     pairs.dedup();
-    let text_credits: Vec<(&str, &TextCredit)> = sources
+    let mut text_credits: Vec<(&str, &TextCredit)> = sources
         .iter()
         .flat_map(|s| s.text_credits.iter().map(|c| (s.source.as_str(), c)))
         .collect();
+    text_credits.sort_by_key(|(source, _)| gives_way(source));
     if pairs.is_empty() {
         return Ok(Vec::new());
     }
@@ -558,6 +559,18 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
     Ok(out)
 }
 
+/// The anime uses of `entry_id`'s song, over its soft-identity component.
+pub async fn entry_anime(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<AnimeSong>> {
+    let members = component_members(db, entry_id).await?;
+    let pairs: Vec<(String, String)> = db
+        .source_rows_by_entry_ids(&members)
+        .await?
+        .into_iter()
+        .map(|s| (s.source, s.identifier))
+        .collect();
+    Ok(db.anime_of_pairs(&pairs).await?)
+}
+
 /// The id an artist's soft-identity component goes by.
 pub fn canonical_id(artist: &EntrySummary) -> i64 {
     artist
@@ -621,6 +634,13 @@ impl HiddenRoles {
         })
     }
 
+    /// Whether the user hid anyone's `role` here.
+    pub fn any_of(&self, role: &str) -> bool {
+        self.roles
+            .iter()
+            .any(|(hidden, _)| hidden.eq_ignore_ascii_case(role))
+    }
+
     /// Whether `role` is hidden for `artist`, or for the one hidden here who
     /// goes by `name` when it is no credited artist's.
     pub fn contains(&self, role: &str, artist: Option<&EntrySummary>, name: &str) -> bool {
@@ -667,6 +687,15 @@ fn add_text_credit<'a>(
             if !known.sources.iter().any(|s| s == source) {
                 known.sources.push(source.to_owned());
             }
+            continue;
+        }
+        // Another source, or the user's hiding one, already decides it.
+        if gives_way(source)
+            && (hidden.any_of(&role)
+                || out.iter().any(|c| {
+                    c.role.eq_ignore_ascii_case(&role) && !c.sources.iter().all(|s| gives_way(s))
+                }))
+        {
             continue;
         }
         out.push(RoleCredit {

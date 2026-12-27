@@ -77,6 +77,14 @@ path = "src/bin/vocadb_update.rs"
 name = "vocadb_link"
 path = "src/bin/vocadb_link.rs"
 
+[[bin]]
+name = "anisongdb_update"
+path = "src/bin/anisongdb_update.rs"
+
+[[bin]]
+name = "anisongdb_link"
+path = "src/bin/anisongdb_link.rs"
+
 [features]
 default = ["player", "media_controls", "discord_presence"]
 # Generic C-ABI FFI rhai module (`pipeline::ffi`): bind/call any cdylib from a
@@ -164,6 +172,7 @@ tokio-util = { version = "0.7.18", features = ["rt"] }
 # The edge sizes the FIFO it reads Spotify PCM from.
 rustix = { version = "1.1", features = ["pipe"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
+kakasi = "0.1"
 
 [dev-dependencies]
 tempfile = "3"

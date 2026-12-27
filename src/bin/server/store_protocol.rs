@@ -440,6 +440,10 @@ async fn resolve(state: &Arc<AppState>, store_id: &str) -> HyperResponse {
         Ok(extras) => extras,
         Err(e) => return internal(e),
     };
+    extra["anime"] = match musiclib_rs::player::entries::entry_anime(&state.db, entry_id).await {
+        Ok(anime) => json!(anime),
+        Err(e) => return internal(e),
+    };
     let credits = extras.credits.get(&entry_id).map_or(&[][..], Vec::as_slice);
     extra["credits"] = match credits::resolved_json(&state.db, entry, credits).await {
         Ok(credits) => credits,
