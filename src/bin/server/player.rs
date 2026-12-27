@@ -22,7 +22,10 @@ use bytes::Bytes;
 use hyper::{Method, StatusCode};
 use musiclib_rs::{
     musicdb::{DERIVED_FROM, IdentityJudgment, NewDedupFeedback, RowImage, SongEdit},
-    pipeline::ingest::ingest_entries,
+    pipeline::{
+        dedup::DedupConfig, ingest::ingest_entries, promote,
+        softmatch::match_changed_entries_offloaded,
+    },
     player::library::{db_error_response, entry_details, parse_entry_id},
 };
 use serde::Deserialize;
@@ -149,6 +152,15 @@ pub async fn route(
                     let q = parse_query(query).remove("q").unwrap_or_default();
                     crate::find_source::search(state, id, &q).await
                 }
+                Err(resp) => resp,
+            }
+        }
+        _ if entry_suffix("/full-info").is_some() => {
+            if !post {
+                return Some(respond::method_not_allowed());
+            }
+            match parse_entry_id(entry_suffix("/full-info")?) {
+                Ok(id) => full_info(state, id).await,
                 Err(resp) => resp,
             }
         }
@@ -439,6 +451,104 @@ pub(crate) fn spawn_ingest_job(
             Err(e) => handle.fail("provider_error", e.to_string()),
         }
     })
+}
+
+/// `POST /api/entries/{id}/full-info`: imports a name-only song now
+/// (`pipeline::promote`), as pasting its links would, with its Topic video,
+/// then soft-dedups. A job whose result is `{"entry_id"}`; `{"full": true}`
+/// without a job when the song has full data or nothing to fetch.
+async fn full_info(state: &Arc<AppState>, entry_id: i64) -> HyperResponse {
+    let candidate = match promote::candidate_for(&state.db, entry_id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return respond::json(StatusCode::OK, json!({ "full": true })),
+        Err(e) => {
+            return respond::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                &format!("{e:#}"),
+            );
+        }
+    };
+    let label = format!(
+        "Get full info: {}",
+        candidate.title.as_deref().unwrap_or("untitled")
+    );
+    let meta = crate::jobs::JobMeta {
+        label,
+        trigger: crate::jobs::Trigger::Manual,
+        params: json!({ "entry_id": entry_id }),
+    };
+    let job_state = Arc::clone(state);
+    let job_id = state
+        .jobs
+        .spawn("full_info", meta, move |handle| async move {
+            handle.progress("fetching", "importing the song");
+            let usage = musiclib_rs::http::usage::Usage::new();
+            let sink =
+                crate::ingest_progress::JobProgressSink::new(handle.clone(), Arc::clone(&usage));
+            let worker = Arc::clone(&job_state);
+            let result = crate::offload::run(musiclib_rs::http::usage::scope(usage, async move {
+                let state = worker;
+                let selection = promote::Selection {
+                    candidates: vec![candidate],
+                    eligible: 1,
+                    ..Default::default()
+                };
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs() as i64);
+                let report = promote::promote(
+                    promote::PromoteContext {
+                        db: &state.db,
+                        providers: &state.providers,
+                        http: Arc::clone(&state.http),
+                        youtube_budget: None,
+                        ytmusicapi_url: state.registry.ytmusicapi_url(),
+                        fetch_options_dir: fetch_options_dir(),
+                        progress: Some(sink.clone()),
+                        on_progress: None,
+                    },
+                    selection,
+                    now,
+                )
+                .await?;
+                if let Some(cfg) = state.soft_cfg.as_ref() {
+                    let mut cfg = cfg.clone();
+                    cfg.progress = Some(sink);
+                    match_changed_entries_offloaded(
+                        state.db.clone(),
+                        DedupConfig::load(&state.db).await?,
+                        Arc::clone(&state.providers),
+                        cfg,
+                    )
+                    .await?;
+                }
+                anyhow::Ok(report)
+            }))
+            .await;
+            match result {
+                Ok(report) => {
+                    job_state.playback.repoint_merged(&job_state.db).await;
+                    job_state.playback.recredit();
+                    match report.promoted_ids.first() {
+                        Some(id) => handle.succeed(json!({ "entry_id": id })),
+                        None => handle.fail(
+                            "not_found",
+                            report
+                                .notes
+                                .first()
+                                .cloned()
+                                .unwrap_or_else(|| "no source gave full data".to_string()),
+                        ),
+                    }
+                }
+                Err(e) => handle.fail("provider_error", format!("{e:#}")),
+            }
+        });
+    respond::json(
+        StatusCode::ACCEPTED,
+        json!({ "job_id": job_id, "op": "full_info", "status": "pending" }),
+    )
 }
 
 async fn job_status(state: &Arc<AppState>, id: &str) -> HyperResponse {

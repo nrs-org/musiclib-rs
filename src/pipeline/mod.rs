@@ -15,6 +15,7 @@ pub mod ingest;
 mod merge_guard;
 pub mod pair_facts;
 pub mod progress;
+pub mod promote;
 pub(crate) mod script_file;
 pub mod softmatch;
 pub mod state;

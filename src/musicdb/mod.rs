@@ -575,6 +575,7 @@ mod discography;
 mod display_groups;
 mod jobs;
 mod playlists;
+mod promote;
 mod roots;
 mod songs;
 pub use batch::{FetchedPair, NewChildEdge, StubPair};
@@ -2438,6 +2439,7 @@ impl MusicDb {
         sea_orm::ConnectionTrait::execute_unprepared(&db, ENTRY_CHANGED_TRIGGERS).await?;
         sea_orm::ConnectionTrait::execute_unprepared(&db, &display_groups::schema_sql()).await?;
         sea_orm::ConnectionTrait::execute_unprepared(&db, credits::SCHEMA).await?;
+        sea_orm::ConnectionTrait::execute_unprepared(&db, promote::SCHEMA).await?;
         let mdb = Self {
             db,
             write_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),

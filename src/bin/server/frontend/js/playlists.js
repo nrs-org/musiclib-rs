@@ -6,6 +6,7 @@ import { artBox } from "./art.js";
 import { plural } from "./artist.js";
 import { nameEditor } from "./entry-edit.js";
 import { viewEntry } from "./entry-view.js";
+import { fullInfoMenu } from "./full-info.js";
 import { svgIcon } from "./icons.js";
 import { setMode } from "./modes.js";
 import { Player } from "./player.js";
@@ -547,6 +548,7 @@ export const Playlists = (() => {
                 text: item.entry_id == null ? "No longer in the library" : item.artists.join(", "),
               }),
             ]),
+            item.entry_id == null ? null : fullInfoMenu(item),
             el(
               "button",
               {

@@ -9,6 +9,9 @@
 //!   earlier runs fetched (`pipeline::update`). Only one update runs at a
 //!   time: `409` while one is running.
 //!   The job's result is `pipeline::update::UpdateReport`.
+//!   An update of every enabled root also promotes name-only songs
+//!   (`pipeline::promote`; `"promote": false` skips it, `true` adds it to an
+//!   update of chosen roots; `MUSICLIB_PROMOTE=off` turns it off).
 
 use std::{
     sync::{Arc, Mutex, atomic::Ordering},
@@ -19,7 +22,12 @@ use hyper::{Method, StatusCode};
 use musiclib_rs::{
     fetch_presets,
     http::usage::{self, Usage},
-    pipeline::update::{RootOutcome, UpdateContext, UpdateOptions, UpdateStep, run_update},
+    pipeline::{
+        promote::PromoteConfig,
+        update::{
+            PromoteRequest, RootOutcome, UpdateContext, UpdateOptions, UpdateStep, run_update,
+        },
+    },
     providers::{
         FetchProvider,
         listing::{ListingMode, ListingStore},
@@ -75,6 +83,8 @@ struct UpdateBody {
     quota_budget: Option<u64>,
     #[serde(default)]
     full: bool,
+    #[serde(default)]
+    promote: Option<bool>,
 }
 
 /// Clears `AppState::updating` however the job ends (including a cancel,
@@ -124,6 +134,14 @@ fn step_reporter(
             UpdateStep::FullRefresh => (
                 "full_refresh".to_string(),
                 "refreshing the oldest listings with the budget left".to_string(),
+            ),
+            UpdateStep::Promote { done, of } => (
+                "promote".to_string(),
+                format!("getting full info for name-only songs: {done} of {of}"),
+            ),
+            UpdateStep::SoftDedup => (
+                "soft_dedup".to_string(),
+                "soft-dedup of everything that changed".to_string(),
             ),
         };
         let value = json!({
@@ -185,6 +203,18 @@ async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
     }
     let running = Running(Arc::clone(state));
 
+    let config = PromoteConfig::from_env();
+    let promote = req
+        .promote
+        .unwrap_or(config.enabled && req.root_ids.is_none())
+        .then(|| PromoteRequest {
+            cap: config.cap,
+            #[cfg(feature = "nrs")]
+            nrs_url: Some(state.nrs_url.clone()),
+            #[cfg(not(feature = "nrs"))]
+            nrs_url: std::env::var("NRS_APP_URL").ok(),
+        });
+
     let job_state = Arc::clone(state);
     let meta = crate::jobs::JobMeta {
         label: match roots.as_slice() {
@@ -196,6 +226,7 @@ async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
             "root_ids": roots.iter().map(|r| r.id).collect::<Vec<_>>(),
             "quota_budget": req.quota_budget,
             "full": req.full,
+            "promote": promote.is_some(),
         }),
     };
     let opts = UpdateOptions {
@@ -232,6 +263,7 @@ async fn start(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
                     progress: Some(sink),
                     on_step: Some(on_step),
                     fetch_options_dir: fetch_presets::dir(),
+                    promote,
                 },
                 &roots,
                 &opts,
