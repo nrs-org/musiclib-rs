@@ -74,6 +74,10 @@ name = "backfill_pair_extra"
 path = "src/bin/backfill_pair_extra.rs"
 
 [[bin]]
+name = "topic_import"
+path = "src/bin/topic_import.rs"
+
+[[bin]]
 name = "vocadb_update"
 path = "src/bin/vocadb_update.rs"
 

@@ -171,7 +171,10 @@ fn retry_due(attempts: i64, last_attempt_at: i64, now: i64) -> bool {
 }
 
 /// A track entry's song: its identity component's canonical and members.
-async fn songs_of(db: &MusicDb, ids: &[i64]) -> anyhow::Result<HashMap<i64, (i64, Vec<i64>)>> {
+pub(super) async fn songs_of(
+    db: &MusicDb,
+    ids: &[i64],
+) -> anyhow::Result<HashMap<i64, (i64, Vec<i64>)>> {
     let mut out = HashMap::with_capacity(ids.len());
     for chunk in ids.chunks(2_000) {
         let (identity, _) = db.display_projections_around(chunk).await?;
@@ -450,7 +453,7 @@ pub async fn select(
 }
 
 /// Fills a candidate's titles and artist names.
-async fn describe(db: &MusicDb, c: &mut Candidate) -> anyhow::Result<()> {
+pub(super) async fn describe(db: &MusicDb, c: &mut Candidate) -> anyhow::Result<()> {
     let songs = songs_of(db, &[c.entry_id]).await?;
     let members = songs
         .get(&c.entry_id)
@@ -590,7 +593,7 @@ static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
 
 /// What `title` says about which version of a song it is. A "… ver."
 /// keeps its words, so two different versions differ.
-fn version_markers(title: &str) -> BTreeSet<String> {
+pub(super) fn version_markers(title: &str) -> BTreeSet<String> {
     let folded = fold(title);
     let mut out = BTreeSet::new();
     for caps in MARKERS.captures_iter(&folded) {
@@ -612,7 +615,7 @@ fn version_markers(title: &str) -> BTreeSet<String> {
 
 /// The forms a title is compared in: whole, without its bracketed and dashed
 /// parts, and each side of a ` - ` ("曲名 - Romaji").
-fn title_forms(title: &str) -> HashSet<String> {
+pub(super) fn title_forms(title: &str) -> HashSet<String> {
     let folded = fold(title);
     let mut base = folded.clone();
     loop {
@@ -642,7 +645,7 @@ fn comparable(a: &[String], b: &[String]) -> bool {
     a.iter().any(|x| b.iter().any(|y| latin(x) == latin(y)))
 }
 
-fn artists_agree(a: &[String], b: &[String]) -> bool {
+pub(super) fn artists_agree(a: &[String], b: &[String]) -> bool {
     a.iter().map(|x| squash(x)).any(|x| {
         b.iter().map(|y| squash(y)).any(|y| {
             x == y

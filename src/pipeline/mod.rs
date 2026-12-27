@@ -20,4 +20,5 @@ pub mod promote;
 pub(crate) mod script_file;
 pub mod softmatch;
 pub mod state;
+pub mod topic_import;
 pub mod update;

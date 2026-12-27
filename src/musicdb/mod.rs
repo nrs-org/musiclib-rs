@@ -4026,6 +4026,38 @@ impl MusicDb {
         .await
     }
 
+    /// The highest entry id given out, 0 in an empty library.
+    pub async fn max_entry_id(&self) -> Result<i64, Error> {
+        Ok(entry::Entity::find()
+            .select_only()
+            .column(entry::Column::Id)
+            .order_by_desc(entry::Column::Id)
+            .into_tuple()
+            .one(&self.db)
+            .await?
+            .unwrap_or(0))
+    }
+
+    /// Removes one relation row, as though it was never made: for a run that
+    /// takes back its own link (`pipeline::topic_import`).
+    pub async fn delete_relation(
+        &self,
+        entry_a: i64,
+        entry_b: i64,
+        kind: &str,
+    ) -> Result<(), Error> {
+        let (a, b) = ordered_pair(entry_a, entry_b);
+        let _guard = self.write_lock.lock().await;
+        retry_on_busy(|| async {
+            entry_relation::Entity::delete_by_id((a, b, kind.to_string()))
+                .exec(&self.db)
+                .await
+                .map_err(Error::from)
+        })
+        .await?;
+        Ok(())
+    }
+
     /// Enable or tombstone one exact relation without deleting its provenance.
     /// Returns false when the row did not exist.
     pub async fn set_relation_enabled(
