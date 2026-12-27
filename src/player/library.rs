@@ -122,6 +122,7 @@ pub async fn route(
             let (id, part) = rest.split_once("/discography/").unwrap_or((rest, ""));
             discography(core, id, Some(part), query).await
         }
+        _ if entry_suffix("/anime").is_some() && get => anime(core, entry_suffix("/anime")?).await,
         _ if entry_suffix("/appearances").is_some() && get => {
             appearances(core, entry_suffix("/appearances")?).await
         }
@@ -598,6 +599,23 @@ pub async fn discography(state: &Core, id: &str, part: Option<&str>, query: &str
     match result {
         Ok(Some(body)) => respond::json(StatusCode::OK, body),
         Ok(None) => respond::error(StatusCode::BAD_REQUEST, "bad_request", "unknown filter"),
+        Err(e) => respond::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            &e.to_string(),
+        ),
+    }
+}
+
+/// `GET /api/entries/{id}/anime` — the anime a track opens, ends or plays in
+/// (`entries::entry_anime`, `docs/ANISONGDB.md`).
+pub async fn anime(state: &Core, id: &str) -> HyperResponse {
+    let entry_id = match parse_entry_id(id) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    match crate::player::entries::entry_anime(&state.db, entry_id).await {
+        Ok(anime) => respond::json(StatusCode::OK, json!({ "anime": anime })),
         Err(e) => respond::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",

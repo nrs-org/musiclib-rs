@@ -81,10 +81,4 @@ the library up before writing.
 The data is CC BY 4.0: entries link back to their page under the site's name
 in the source list. No lyrics or pictures are copied.
 
-## Not included: AnisongDB
-
-Adding AnisongDB would need a permitted way to hold its data locally (it has
-no public dump), a source and identifiers of its own for anime songs, a
-reverse lookup that does not depend on video ids (its links are to its own
-clips), so ISRC or a title-and-artist match, and a mapping of its
-singer/composer/arranger lists to roles.
+Anime songs come from a separate provider: [ANISONGDB.md](ANISONGDB.md).

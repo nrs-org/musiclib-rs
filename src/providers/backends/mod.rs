@@ -1,3 +1,4 @@
+pub mod anisongdb;
 pub mod discogs;
 pub mod local;
 pub mod musicbrainz;

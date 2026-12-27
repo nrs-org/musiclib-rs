@@ -9,7 +9,8 @@ use crate::{
     providers::{
         CanonicalizeProvider, FetchProvider,
         backends::{
-            discogs, local, musicbrainz, nicovideo, soundcloud, spotify, vocadb, youtube_api,
+            anisongdb, discogs, local, musicbrainz, nicovideo, soundcloud, spotify, vocadb,
+            youtube_api,
         },
         listing::{ListingMode, ListingStore},
         std_values::StandardProviderKeys,
@@ -290,6 +291,37 @@ impl Default for VocadbConfig {
     }
 }
 
+/// AnisongDB, answered from the local copy that `anisongdb_update` keeps.
+/// Without that file the provider is left out.
+#[derive(Debug, Deserialize)]
+pub struct AnisongdbConfig {
+    /// The copy. Defaults to the `ANISONGDB_MIRROR_DB` env var, else
+    /// `<data_dir>/anisongdb.db`.
+    #[serde(default = "AnisongdbConfig::default_db")]
+    pub db: Option<Credential>,
+}
+
+impl AnisongdbConfig {
+    fn default_db() -> Option<Credential> {
+        Some(Credential::from_env("ANISONGDB_MIRROR_DB"))
+    }
+
+    pub fn db_path(&self) -> std::path::PathBuf {
+        self.db.as_ref().and_then(Credential::resolve).map_or_else(
+            || crate::app_dirs::data_dir().join("anisongdb.db"),
+            std::path::PathBuf::from,
+        )
+    }
+}
+
+impl Default for AnisongdbConfig {
+    fn default() -> Self {
+        Self {
+            db: Self::default_db(),
+        }
+    }
+}
+
 // ── Registry config ───────────────────────────────────────────────────────────
 
 /// Top-level provider registry config.
@@ -329,6 +361,7 @@ pub struct RegistryConfig {
     pub nicovideo: Option<YtdlpConfig>,
     pub local: Option<LocalConfig>,
     pub vocadb: Option<VocadbConfig>,
+    pub anisongdb: Option<AnisongdbConfig>,
     /// Listing mode per listing kind, overriding the run's mode.
     pub listings: std::collections::HashMap<String, ListingMode>,
 }
@@ -355,6 +388,7 @@ impl Default for RegistryConfig {
             nicovideo: Some(YtdlpConfig::default()),
             local: Some(LocalConfig::default()),
             vocadb: Some(VocadbConfig::default()),
+            anisongdb: Some(AnisongdbConfig::default()),
             listings: Default::default(),
         }
     }
@@ -511,6 +545,18 @@ pub fn build_providers_with_listings(
         }
     }
 
+    if let Some(cfg) = &config.anisongdb {
+        let path = cfg.db_path();
+        if path.exists() {
+            match anisongdb::Mirror::open(&path) {
+                Ok(mirror) => providers.push(Arc::new(anisongdb::Provider::new(Arc::new(mirror)))),
+                Err(e) => warn!("[registry] skipping anisongdb: could not open {path:?}: {e}"),
+            }
+        } else {
+            debug!("[registry] skipping anisongdb: no local copy at {path:?}");
+        }
+    }
+
     if let Some(cfg) = &config.local {
         let base_dir = cfg.base_dir.clone().map(Ok).unwrap_or_else(|| {
             std::env::current_dir().map_err(|e| Error::InvalidCredentials(e.to_string()))
@@ -550,6 +596,7 @@ pub fn all_canonicalize_providers() -> Vec<Arc<dyn CanonicalizeProvider>> {
         Arc::new(discogs::canonicalize::Canonicalizer),
         Arc::new(musicbrainz::canonicalize::Canonicalizer),
         Arc::new(vocadb::canonicalize::Canonicalizer),
+        Arc::new(anisongdb::Canonicalizer),
     ]
 }
 
@@ -563,6 +610,7 @@ pub fn canonicalize(raw: &str) -> Option<CanonicalizeResult> {
         .or_else(|| discogs::canonicalize::canonicalize(k, raw))
         .or_else(|| musicbrainz::canonicalize::canonicalize(k, raw))
         .or_else(|| vocadb::canonicalize::canonicalize(k, raw))
+        .or_else(|| anisongdb::canonicalize(k, raw))
 }
 
 /// Canonicalize a URL to its lookup key. Falls back to the raw input when no
@@ -595,6 +643,7 @@ mod tests {
         assert!(config.nicovideo.is_some());
         assert!(config.local.is_some());
         assert!(config.vocadb.is_some());
+        assert!(config.anisongdb.is_some());
     }
 
     #[test]

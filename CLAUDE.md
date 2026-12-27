@@ -106,7 +106,7 @@ Matchers (`ChildMatcher` / `ChildMatcherExpr`) are config-shaped; before evaluat
 
 ### Backends (`src/providers/backends/`)
 
-Each backend module mirrors the API entity it wraps (e.g. `musicbrainz/{artist,recording,release,release_group,url,isrc}.rs`). All eight backends — `youtube_api`, `spotify`, `musicbrainz`, `discogs`, `soundcloud`, `nicovideo`, `vocadb`, `local` — are wired into the registry (`vocadb` answers from a local copy: `docs/VOCADB.md`); `ytdlp.rs` is a single-file helper used by SoundCloud/NicoVideo for stream URL resolution.
+Each backend module mirrors the API entity it wraps (e.g. `musicbrainz/{artist,recording,release,release_group,url,isrc}.rs`). All nine backends — `youtube_api`, `spotify`, `musicbrainz`, `discogs`, `soundcloud`, `nicovideo`, `vocadb`, `anisongdb`, `local` — are wired into the registry (`vocadb` answers from a local copy: `docs/VOCADB.md`; so does `anisongdb`: `docs/ANISONGDB.md`); `ytdlp.rs` is a single-file helper used by SoundCloud/NicoVideo for stream URL resolution.
 
 **MusicBrainz mirror.** `MusicBrainzConfig::mirror_db` points at a SQLite file produced by `mb_extract_urls` (initial bootstrap from an `mbdump.tar.bz2`) and kept fresh by `mb_sync_replication` (which calls into `src/replication.rs` to apply dbmirror v2 packets to the local `musicbrainz.url` table). When set, `lookup_url` skips the network round-trip for URLs the mirror doesn't know about — the common no-match case.
 

@@ -87,6 +87,13 @@ pub fn only_backs(attributes: &[String]) -> bool {
     (has("background vocals") || has("choir vocals")) && !has("lead vocals")
 }
 
+/// Whether a source's credit for a role counts only where no other source
+/// states that role. The user's edits, MusicBrainz, the YouTube Topic text,
+/// UtaiteDB and VocaDB all come before AnisongDB.
+pub fn gives_way(source: &str) -> bool {
+    source == crate::musicdb::ANISONGDB_SOURCE
+}
+
 /// The roles a stored credit states: one, except for a Discogs credit
 /// listing several. `extra` is the credit's stored metadata.
 pub fn stated_roles(source: &str, role: &str, extra: &serde_json::Value) -> Vec<Role> {
