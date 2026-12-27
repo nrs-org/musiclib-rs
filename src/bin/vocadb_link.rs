@@ -140,24 +140,46 @@ async fn main() -> anyhow::Result<()> {
     // Only this provider: nothing is fetched over the network. Videos a page
     // lists that the library lacks are stored unfetched.
     let providers: Arc<Vec<Arc<dyn FetchProvider>>> = Arc::new(vec![Arc::new(
-        Provider::new(mirror).with_resolve_originals(config.resolve_original_recordings),
+        Provider::new(mirror.clone()).with_resolve_originals(config.resolve_original_recordings),
     )]);
     let db = MusicDb::new(&format!("sqlite://{}?mode=rw", db_path.display())).await?;
-    // No child rules: artists and originals are stored from what the song
-    // pages say about them. Soft-dedup is left to later imports.
-    let outcome = ingest_linked(
-        &db,
-        &providers,
-        &Arc::new(EntryFetchOptionsPool::default()),
-        EntryFetchOptionsPool::DEFAULT_ID,
-        None,
-        pages.into_iter().collect(),
-        links,
-        None,
-        None,
-        true,
-    )
-    .await?;
-    info!("{} entries written or merged", outcome.touched_ids.len());
+    // A page's videos join its song, and they may be on another site's page:
+    // go on until a pass finds nothing new.
+    let pool = Arc::new(EntryFetchOptionsPool::default());
+    let mut written = BTreeSet::new();
+    for pass in 0.. {
+        // No child rules: artists and originals are stored from what the song
+        // pages say about them. Soft-dedup is left to later imports.
+        let outcome = ingest_linked(
+            &db,
+            &providers,
+            &pool,
+            EntryFetchOptionsPool::DEFAULT_ID,
+            None,
+            pages.into_iter().collect(),
+            links.clone(),
+            None,
+            None,
+            true,
+        )
+        .await?;
+        written.extend(outcome.touched_ids);
+        if args.limit.is_some() || pass == 3 {
+            break;
+        }
+        let read = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let next = missing_links(&read, &mirror)?;
+        if next.is_empty() || next == links {
+            break;
+        }
+        links = next;
+        pages = links.iter().map(|(_, (_, page))| page.clone()).collect();
+        info!(
+            "{} more video link(s) to {} song page(s)",
+            links.len(),
+            pages.len()
+        );
+    }
+    info!("{} entries written or merged", written.len());
     Ok(())
 }
