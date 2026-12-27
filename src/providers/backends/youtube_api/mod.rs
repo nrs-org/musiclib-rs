@@ -12,7 +12,9 @@ pub use canonicalize::{ChannelKind, match_channel_url, match_playlist_url, match
 pub use channel::get_channel_raw;
 pub use client::YoutubeClient;
 pub use coalesce::YouTubeListRule;
-pub use playlist::{get_playlist_items_raw, get_playlist_raw};
+pub use playlist::{
+    album_page_positions, get_playlist_items_raw, get_playlist_raw, playlist_items_url,
+};
 pub use video::get_video_raw;
 
 use crate::providers::std_values::StandardProviderKeys;

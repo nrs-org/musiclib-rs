@@ -19,7 +19,7 @@ use crate::providers::{
     types::{
         Alias, CachedChildSource, ChildPage, ChildRef, CompiledChildMatcher,
         CompiledEntryDataMatcher, EntityResult, EntrySpecificData, EntryType, Error, PageFetcher,
-        PaginatedChildSource, default_eval_leaf, static_eval_expr,
+        PaginatedChildSource, TrackPosition, default_eval_leaf, static_eval_expr,
     },
 };
 
@@ -150,6 +150,62 @@ where
         .await
 }
 
+/// Where an album playlist's item sits on the album. YouTube makes these
+/// playlists in track order, and `position` (0-based) counts items that are
+/// deleted or private too, so a missing video shifts nothing. An album of
+/// several discs is numbered straight through, as YouTube lists it.
+fn album_position(playlist_id: &str, snippet: &ExtraJSON) -> Option<TrackPosition> {
+    if !is_album_playlist(playlist_id) {
+        return None;
+    }
+    let position = snippet.get("position")?.as_u64()?;
+    Some(TrackPosition {
+        disc_no: None,
+        track_no: i32::try_from(position).ok()?.checked_add(1)?,
+        synthetic: false,
+    })
+}
+
+/// The query for one page of a playlist's items.
+fn items_params<'a>(id: &'a str, page_token: Option<&'a str>) -> Vec<(&'a str, &'a str)> {
+    let mut params = vec![
+        ("part", PLAYLIST_ITEM_PARTS),
+        ("playlistId", id),
+        ("maxResults", PLAYLIST_ITEMS_MAX_RESULTS),
+    ];
+    if let Some(token) = page_token {
+        params.push(("pageToken", token));
+    }
+    params
+}
+
+/// The URL of one page of a playlist's items, as the HTTP cache keys it.
+pub fn playlist_items_url(id: &str, page_token: Option<&str>) -> String {
+    YoutubeClient::build_url("playlistItems", &items_params(id, page_token))
+}
+
+/// Video URLs with their place on the album.
+type AlbumPositions = Vec<(String, TrackPosition)>;
+
+/// The videos on a stored page of an album playlist's items and their place
+/// on the album, with the next page's token. For backfilling positions.
+pub fn album_page_positions(
+    playlist_id: &str,
+    body: &[u8],
+) -> Result<(AlbumPositions, Option<String>), serde_json::Error> {
+    let page: PlaylistItemsResponse = serde_json::from_slice(body)?;
+    let positions = page
+        .items
+        .iter()
+        .filter_map(|item| {
+            let video_id = item.snippet.resource_id.video_id.as_deref()?;
+            let position = album_position(playlist_id, &item.snippet.extra)?;
+            Some((video_url(video_id), position))
+        })
+        .collect();
+    Ok((positions, page.next_page_token))
+}
+
 struct PlaylistItemsPageFetcher {
     client: YoutubeClient,
     playlist_id: String,
@@ -158,23 +214,12 @@ struct PlaylistItemsPageFetcher {
 #[async_trait::async_trait]
 impl PageFetcher for PlaylistItemsPageFetcher {
     async fn fetch_page(&mut self, page_token: Option<&str>) -> Result<ChildPage, Error> {
-        let mut params = vec![
-            ("part", PLAYLIST_ITEM_PARTS.to_string()),
-            ("playlistId", self.playlist_id.clone()),
-            ("maxResults", PLAYLIST_ITEMS_MAX_RESULTS.to_string()),
-        ];
-        if let Some(token) = page_token {
-            params.push(("pageToken", token.to_string()));
-        }
-        let params_ref: Vec<(&str, &str)> = params
-            .iter()
-            .map(|(key, value)| (*key, value.as_str()))
-            .collect();
+        let params = items_params(&self.playlist_id, page_token);
         let (items, next_page_token) = self
             .client
             .get::<PlaylistItemsResponse, _, _, Error, _>(
                 "playlistItems",
-                &params_ref,
+                &params,
                 move |response| {
                     let items = response.items.clone();
                     let next_page_token = response.next_page_token.clone();
@@ -183,6 +228,7 @@ impl PageFetcher for PlaylistItemsPageFetcher {
             )
             .await?;
 
+        let playlist_id = &self.playlist_id;
         let children = items
             .into_iter()
             .filter_map(|item| {
@@ -201,6 +247,7 @@ impl PageFetcher for PlaylistItemsPageFetcher {
                     name: item.snippet.title.clone(),
                     external_type: EXTERNAL_TYPE_VIDEO.into(),
                     image: super::snippet_thumbnail(&item.snippet.extra),
+                    position: album_position(playlist_id, &item.snippet.extra),
                     ..Default::default()
                 })
             })
@@ -333,6 +380,29 @@ mod tests {
         test_utils::MockHttpClient,
     };
 
+    /// Album playlists number their tracks by the API's position, which
+    /// keeps its value when an item before it is hidden; other playlists
+    /// have no track numbers.
+    #[test]
+    fn only_album_playlists_number_their_tracks() {
+        use super::album_position;
+        let snippet = |v: serde_json::Value| serde_json::from_value(v).unwrap();
+        let album = "OLAK5uy_k0LMyMgS9wHxzWVO1uZ4JEtqoFUEEMu3I";
+        let at = |id, v| album_position(id, &snippet(v)).map(|p| (p.disc_no, p.track_no));
+        assert_eq!(
+            at(album, serde_json::json!({"position": 0})),
+            Some((None, 1))
+        );
+        assert_eq!(
+            at(album, serde_json::json!({"position": 4})),
+            Some((None, 5))
+        );
+        assert_eq!(at(album, serde_json::json!({})), None);
+        assert_eq!(
+            at("PLabcdefghijk", serde_json::json!({"position": 0})),
+            None
+        );
+    }
     fn playlist_api_url(id: &str) -> String {
         YoutubeClient::build_url("playlists", &[("part", PARTS), ("id", id)])
     }
@@ -438,11 +508,16 @@ mod tests {
             )
             .await?;
             let mut cursor = playlist.children[0].cursor();
-            let mut n = 0;
-            while child_next(&mut cursor).await?.is_some() {
-                n += 1;
+            let mut numbers = Vec::new();
+            while let Some((child, _)) = child_next(&mut cursor).await? {
+                numbers.extend(child.position.map(|p| p.track_no));
             }
-            assert_eq!(n, 32);
+            let want: Vec<i32> = if id == ordinary {
+                Vec::new()
+            } else {
+                (1..=32).collect()
+            };
+            assert_eq!(numbers, want);
         }
 
         let rows = db

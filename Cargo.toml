@@ -62,6 +62,10 @@ name = "repair_edition_parents"
 path = "src/bin/repair_edition_parents.rs"
 
 [[bin]]
+name = "backfill_track_positions"
+path = "src/bin/backfill_track_positions.rs"
+
+[[bin]]
 name = "backfill_pair_extra"
 path = "src/bin/backfill_pair_extra.rs"
 
