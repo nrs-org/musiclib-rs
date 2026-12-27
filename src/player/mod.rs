@@ -26,6 +26,7 @@ pub mod privacy;
 pub mod radio;
 pub mod recommend_profiles;
 pub mod respond;
+pub mod roles;
 pub mod spotify_auth;
 pub mod spotify_radio;
 pub mod youtube;

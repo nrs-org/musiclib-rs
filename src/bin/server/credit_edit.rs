@@ -11,11 +11,9 @@ use hyper::StatusCode;
 use musiclib_rs::{
     musicdb::{CreditKey, MusicDb, SourceRow},
     player::{
-        entries::{
-            EntrySummary, component_members, credit_name, entry_summaries, role_sort_rank,
-            shown_roles,
-        },
+        entries::{canonical_id, component_members, credit_name, entry_summaries, role_sort_rank},
         library::{credits_json, parse_entry_id},
+        roles::{Role, stated_roles},
     },
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -37,8 +35,11 @@ const MAX_ROLE_CHARS: usize = 100;
 struct Item {
     artist_id: i64,
     name: String,
-    /// As shown (`shown_roles`).
+    /// As shown (`stated_roles`).
     roles: Vec<String>,
+    /// The same with their attributes, one by one as stated.
+    #[serde(skip)]
+    stated: Vec<Role>,
     main_artist: bool,
     /// The user's own, removed rather than hidden.
     manual: bool,
@@ -167,17 +168,16 @@ async fn items(
             .unwrap_or(Value::Null);
         let key = CreditKey::of(row);
         let provider = if row.manual { "manual" } else { &row.source };
+        let stated = stated_roles(provider, &row.role, &extra);
         let mut item = Item {
-            artist_id: identity(artist),
+            artist_id: canonical_id(artist),
             name: credit_name(&overrides, &members, artist)
                 .or(extra["credited_name"].as_str().filter(|n| !n.is_empty()))
                 .or(artist.title.as_deref())
                 .unwrap_or_default()
                 .to_owned(),
-            roles: shown_roles(provider, &row.role, &extra)
-                .into_iter()
-                .map(|(role, _)| role)
-                .collect(),
+            roles: stated.iter().map(|stated| stated.role.clone()).collect(),
+            stated,
             main_artist: row.main_artist,
             manual: row.manual,
             hidden: !row.manual && hidden.contains(&key),
@@ -197,6 +197,7 @@ async fn items(
                     other.roles.push(role);
                 }
             }
+            other.stated.append(&mut item.stated);
             other.main_artist |= item.main_artist;
             other.hidden &= item.hidden;
             other.providers.append(&mut item.providers);
@@ -223,15 +224,6 @@ async fn items(
 
 fn has_role(roles: &[String], role: &str) -> bool {
     roles.iter().any(|r| r.eq_ignore_ascii_case(role))
-}
-
-/// The least entry of an artist's soft-identity component.
-fn identity(artist: &EntrySummary) -> i64 {
-    artist
-        .soft_linked_ids
-        .iter()
-        .copied()
-        .fold(artist.entry_id, i64::min)
 }
 
 #[derive(Deserialize)]
@@ -321,11 +313,13 @@ async fn add(db: &MusicDb, entry_id: i64, req: AddRequest) -> anyhow::Result<Res
     let Some((artist_source, artist_identifier)) = artist_pair(db, req.artist_id).await? else {
         return bad("that artist has no source");
     };
-    let shown = shown_roles("manual", role, &Value::Null);
+    let shown = stated_roles("manual", role, &Value::Null);
     if items(db, entry_id, &pairs).await?.iter().any(|item| {
         !item.hidden
-            && item.artist_id == identity(artist)
-            && shown.iter().any(|(role, _)| has_role(&item.roles, role))
+            && item.artist_id == canonical_id(artist)
+            && shown
+                .iter()
+                .any(|role| item.stated.iter().any(|known| known.covers(role)))
     }) {
         return Ok(Err(Refused(
             StatusCode::CONFLICT,
@@ -523,6 +517,31 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(again.unwrap_err().0, StatusCode::CONFLICT);
+        // Two instruments, or the lead and the backing, are two credits.
+        for role in ["Guitar", "Drums", "Backing Vocals"] {
+            assert!(
+                add(&db, track, add_request(uploader, role))
+                    .await
+                    .unwrap()
+                    .is_ok()
+            );
+            let again = add(&db, track, add_request(uploader, role)).await.unwrap();
+            assert_eq!(again.unwrap_err().0, StatusCode::CONFLICT);
+        }
+        assert!(
+            add(&db, track, add_request(uploader, "vocal"))
+                .await
+                .unwrap()
+                .is_ok()
+        );
+        for item in all_items(&db, track).await {
+            if item.manual && item.artist_id == uploader {
+                let req = RemoveRequest {
+                    credits: item.credits,
+                };
+                remove(&db, track, req).await.unwrap().unwrap();
+            }
+        }
         assert!(
             add(&db, track, add_request(track, "vocal"))
                 .await

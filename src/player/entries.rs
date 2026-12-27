@@ -11,13 +11,14 @@
 //! `entry_id` at import time, so it's just an ordinary entry.
 
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::musicdb::{EditionProjection, MusicDb, SoftIdentityProjection};
 use serde::Serialize;
 
 use crate::pipeline::softmatch::compact_normalized;
 use crate::player::Playability;
+use crate::player::roles::{only_backs, push_unique_ci, stated_roles, text_roles};
 use crate::providers::types::TextCredit;
 
 #[derive(Clone, Serialize)]
@@ -340,7 +341,9 @@ pub async fn entry_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<Cr
 }
 
 /// One non-main role credit on an entry (e.g. composer, lyricist, vocals,
-/// instrument), deduplicated per `(role, artist)` across sources.
+/// instrument), deduplicated per `(role, artist)` across sources. Someone who
+/// both leads and backs has a `vocal` for each: one with the other's
+/// attributes would say they only back.
 #[derive(Serialize)]
 pub struct RoleCredit {
     /// `None` for a name a source states as text, when it isn't one of the
@@ -353,96 +356,6 @@ pub struct RoleCredit {
     pub attributes: Vec<String>,
     /// The providers stating it; `manual` for the user's own.
     pub sources: Vec<String>,
-}
-
-fn push_unique_ci(list: &mut Vec<String>, value: &str) {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    if !list
-        .iter()
-        .any(|existing| existing.eq_ignore_ascii_case(trimmed))
-    {
-        list.push(trimmed.to_owned());
-    }
-}
-
-fn normalize_role(raw: &str, attrs: &mut Vec<String>) -> String {
-    let trimmed = raw.trim();
-    match trimmed.to_ascii_lowercase().as_str() {
-        "composed by" | "music by" | "composer" => "composer".to_owned(),
-        "lyrics by" | "lyricist" => "lyricist".to_owned(),
-        "written-by" | "written by" | "writer" => "writer".to_owned(),
-        "arranged by" | "arranger" => "arranger".to_owned(),
-        "vocals" | "vocal" => "vocal".to_owned(),
-        "backing vocals" => {
-            push_unique_ci(attrs, "backing");
-            "vocal".to_owned()
-        }
-        "producer" => "producer".to_owned(),
-        "executive-producer" | "executive producer" => {
-            push_unique_ci(attrs, "executive");
-            "producer".to_owned()
-        }
-        "mixed by" | "mix" => "mix".to_owned(),
-        "recorded by" | "recording" => "recording".to_owned(),
-        "mastered by" | "mastering" => "mastering".to_owned(),
-        "engineer" => "engineer".to_owned(),
-        "programmed by" | "programming" => "programming".to_owned(),
-        "remix" | "remixer" => "remixer".to_owned(),
-        "illustration" => "illustration".to_owned(),
-        "design" => "design".to_owned(),
-        "performer" => "performer".to_owned(),
-        "featuring" => "featuring".to_owned(),
-        "instruments" | "instrument" => "instrument".to_owned(),
-        _ => trimmed.to_owned(),
-    }
-}
-
-/// Discogs stores multiple roles in a single comma-separated string with
-/// optional `[qualifier]` brackets (e.g. `"Composed By, Instruments [All Other Instruments]"`).
-fn split_discogs_roles(raw: &str) -> Vec<(String, Vec<String>)> {
-    let mut parts = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    for (i, ch) in raw.char_indices() {
-        match ch {
-            '[' => depth += 1,
-            ']' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                parts.push(&raw[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(&raw[start..]);
-
-    let mut out = Vec::new();
-    for part in parts {
-        let mut base = String::new();
-        let mut attrs = Vec::new();
-        let mut rest = part.trim();
-        while let Some(open) = rest.find('[') {
-            base.push_str(&rest[..open]);
-            let after_open = &rest[open + 1..];
-            if let Some(close) = after_open.find(']') {
-                push_unique_ci(&mut attrs, &after_open[..close]);
-                rest = &after_open[close + 1..];
-            } else {
-                base.push_str(&rest[open..]);
-                rest = "";
-                break;
-            }
-        }
-        base.push_str(rest);
-        let role = normalize_role(&base, &mut attrs);
-        if !role.is_empty() {
-            out.push((role, attrs));
-        }
-    }
-    out
 }
 
 pub fn role_sort_rank(role: &str) -> usize {
@@ -472,85 +385,18 @@ pub fn role_sort_rank(role: &str) -> usize {
     }
 }
 
-/// The roles in one line of a YouTube Topic video's credits
-/// (`youtube_api/topic.rs`). Labels name them freely: `Composer, Producer`,
-/// `Composer Lyricist`, `Recordingarranger`, `Re- Mixer`.
-fn split_topic_roles(raw: &str) -> Vec<(String, Vec<String>)> {
-    let mut out: Vec<(String, Vec<String>)> = Vec::new();
-    for part in raw.split(',') {
-        let part = part.trim().replace("- ", "-");
-        let mut attrs = Vec::new();
-        let roles: &[&str] = match part.to_ascii_lowercase().as_str() {
-            // Says nothing, or only what the byline does.
-            "" | "unknown" | "other" | "artist" | "main artist" => &[],
-            "composer lyricist" => &["composer", "lyricist"],
-            "recordingarranger" | "recording arranger" | "music arranger" => &["arranger"],
-            "associated performer" => &["performer"],
-            "featured artist" => &["featuring"],
-            "vocalist" => &["vocal"],
-            "lead vocals" | "lead vocalist" => {
-                attrs.push("lead".to_owned());
-                &["vocal"]
-            }
-            "background vocalist"
-            | "background vocal"
-            | "background vocals"
-            | "backing vocalist"
-            | "chorus" => {
-                attrs.push("backing".to_owned());
-                &["vocal"]
-            }
-            "mixer" | "mixing engineer" | "mix engineer" => &["mix"],
-            "masterer" | "mastering engineer" => &["mastering"],
-            "recording engineer" => &["recording"],
-            "programmer" => &["programming"],
-            "re-mixer" => &["remixer"],
-            _ => &[part.as_str()],
-        };
-        for role in roles {
-            let mut attrs = attrs.clone();
-            let role = normalize_role(role, &mut attrs);
-            out.push((role, attrs));
-        }
-    }
-    out
-}
-
 /// A name for comparing how sources write it: width, case, spaces and
 /// punctuation don't count.
 fn name_key(name: &str) -> String {
     compact_normalized(name.strip_suffix(" - Topic").unwrap_or(name))
 }
 
-/// The roles a stored credit is shown as, each with its attributes: one,
-/// except for a Discogs credit listing several.
-pub fn shown_roles(
-    source: &str,
-    role: &str,
-    extra: &serde_json::Value,
-) -> Vec<(String, Vec<String>)> {
-    if source == "discogs" {
-        return split_discogs_roles(role);
-    }
-    let mut attrs = Vec::new();
-    for attr in extra["attributes"].as_array().into_iter().flatten() {
-        if let Some(attr) = attr.as_str() {
-            push_unique_ci(&mut attrs, attr);
-        }
-    }
-    let role = normalize_role(role, &mut attrs);
-    if role.is_empty() {
-        Vec::new()
-    } else {
-        vec![(role, attrs)]
-    }
-}
-
 /// Non-main role credits on `entry_id`'s component (composer, lyricist,
 /// vocals, instruments, mix, etc.), deduplicated per `(role, artist)` across
 /// sources and ordered by role priority. A name a source only states as text
 /// counts as the artist it is written like, if exactly one of the entry's
-/// credited artists goes by it; otherwise it is shown without one.
+/// credited artists goes by it, or else one of their members; otherwise it is
+/// shown without one.
 pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<RoleCredit>> {
     let members = component_members(db, entry_id).await?;
     let sources = db.source_rows_by_entry_ids(&members).await?;
@@ -623,7 +469,7 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
     let artists = entry_summaries(db, &artist_ids).await?;
     let overrides = db.credit_display_names(&members).await?;
 
-    let mut index: HashMap<(String, i64), usize> = HashMap::new();
+    let mut index: HashMap<(String, bool, i64), usize> = HashMap::new();
     let mut out: Vec<RoleCredit> = Vec::new();
     for (row, extra) in rows.iter().filter(|(row, _)| !row.main_artist) {
         let Some(artist) = artist_of_pair
@@ -639,10 +485,13 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
         let display_name = chosen.or(credited_name).unwrap_or(&artist_name).to_owned();
 
         let source = if row.manual { "manual" } else { &row.source };
-        let expanded = shown_roles(source, &row.role, extra);
-
-        for (role, attrs) in expanded {
-            let key = (role.to_ascii_lowercase(), canonical_artist_id);
+        for stated in stated_roles(source, &row.role, extra) {
+            let (role, attrs) = (stated.role, stated.attributes);
+            let key = (
+                role.to_ascii_lowercase(),
+                only_backs(&attrs),
+                canonical_artist_id,
+            );
             if let Some(&pos) = index.get(&key) {
                 let existing = &mut out[pos];
                 for attr in &attrs {
@@ -667,16 +516,23 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
     }
 
     if !text_credits.is_empty() {
-        add_text_credits(
-            db,
-            &pairs,
-            &members,
-            &text_credits,
-            &artist_of_pair,
-            &artists,
-            &mut out,
-        )
-        .await?;
+        let credited = CreditedArtists::load(db, artists.values())
+            .await?
+            .named(db)
+            .await?;
+        let hidden = HiddenRoles::load(db, &pairs).await?;
+        let here: HashSet<i64> = artists.values().map(canonical_id).collect();
+        for (source, credit) in &text_credits {
+            let artist = credited.find(&credit.name, &here);
+            add_text_credit(
+                source,
+                credit,
+                artist,
+                &hidden,
+                |a| credit_name(&overrides, &members, a),
+                &mut out,
+            );
+        }
     }
 
     out.sort_by(|a, b| {
@@ -692,108 +548,271 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
 }
 
 /// The id an artist's soft-identity component goes by.
-fn canonical_id(artist: &EntrySummary) -> i64 {
+pub fn canonical_id(artist: &EntrySummary) -> i64 {
     artist
         .soft_linked_ids
         .iter()
         .copied()
-        .chain([artist.entry_id])
-        .min()
-        .unwrap_or(artist.entry_id)
+        .fold(artist.entry_id, i64::min)
 }
 
-/// Adds what `credits` say to `out` (see `entry_role_credits`). `artists` are
-/// the entry's credited ones, and `artist_of_pair` finds them by source.
-async fn add_text_credits(
-    db: &MusicDb,
-    pairs: &[(String, String)],
-    members: &[i64],
-    credits: &[(&str, &TextCredit)],
-    artist_of_pair: &HashMap<(String, String), i64>,
-    artists: &HashMap<i64, EntrySummary>,
-    out: &mut Vec<RoleCredit>,
-) -> anyhow::Result<()> {
-    let artist_of_source: HashMap<(&str, &str), &EntrySummary> = artists
-        .values()
-        .flat_map(|a| {
-            a.sources
-                .iter()
-                .map(move |s| ((s.source.as_str(), s.identifier.as_str()), a))
-        })
-        .collect();
-    let artist_pairs: Vec<(String, String)> = artist_of_source
-        .keys()
-        .map(|(s, i)| (s.to_string(), i.to_string()))
-        .collect();
-    // Which artist goes by each name; `None` when several do.
-    let mut by_name: HashMap<String, Option<&EntrySummary>> = HashMap::new();
-    for alias in db.alias_rows_for_pairs(&artist_pairs).await? {
-        let artist = artist_of_source[&(alias.source.as_str(), alias.identifier.as_str())];
-        by_name
-            .entry(name_key(&alias.name))
-            .and_modify(|known| {
-                if known.is_some_and(|k| canonical_id(k) != canonical_id(artist)) {
-                    *known = None;
-                }
-            })
-            .or_insert(Some(artist));
-    }
-    let hidden: HashSet<(String, i64)> = db
-        .hidden_credits(pairs)
-        .await?
-        .into_iter()
-        .filter_map(|key| {
-            let id = artist_of_pair.get(&(key.artist_source, key.artist_identifier))?;
-            Some((key.source, key.role, canonical_id(artists.get(id)?)))
-        })
-        .flat_map(|(source, role, artist)| {
-            shown_roles(&source, &role, &serde_json::Value::Null)
-                .into_iter()
-                .map(move |(role, _)| (role.to_ascii_lowercase(), artist))
-        })
-        .collect();
-    let overrides = db.credit_display_names(members).await?;
+/// The roles the user hid, as shown, by artist: a source stating the same as
+/// text doesn't bring them back.
+#[derive(Default)]
+pub struct HiddenRoles {
+    roles: HashSet<(String, i64)>,
+    /// Who they were hidden from. Often credited with nothing else, so not
+    /// among the entry's own.
+    artists: CreditedArtists,
+    ids: HashSet<i64>,
+}
 
-    for (source, credit) in credits {
-        let key = name_key(&credit.name);
-        if key.is_empty() {
+impl HiddenRoles {
+    pub async fn load(db: &MusicDb, pairs: &[(String, String)]) -> anyhow::Result<Self> {
+        let keys = db.hidden_credits(pairs).await?;
+        if keys.is_empty() {
+            return Ok(Self::default());
+        }
+        let artist_pairs: Vec<_> = keys
+            .iter()
+            .map(|key| (key.artist_source.clone(), key.artist_identifier.clone()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let entry_of_pair: HashMap<_, _> = db
+            .source_rows_for_pairs(&artist_pairs)
+            .await?
+            .into_iter()
+            .map(|s| ((s.source, s.identifier), s.entry_id))
+            .collect();
+        let entry_ids: Vec<i64> = entry_of_pair.values().copied().collect();
+        let mut artists = entry_summaries(db, &entry_ids).await?;
+        artists.retain(|_, a| a.entry_type == "artist");
+        let mut roles = HashSet::new();
+        for key in keys {
+            let Some(artist) = entry_of_pair
+                .get(&(key.artist_source, key.artist_identifier))
+                .and_then(|id| artists.get(id))
+            else {
+                continue;
+            };
+            for stated in stated_roles(&key.source, &key.role, &serde_json::Value::Null) {
+                roles.insert((stated.role.to_ascii_lowercase(), canonical_id(artist)));
+            }
+        }
+        Ok(Self {
+            roles,
+            ids: artists.values().map(canonical_id).collect(),
+            artists: CreditedArtists::load(db, artists.values())
+                .await?
+                .named(db)
+                .await?,
+        })
+    }
+
+    /// Whether `role` is hidden for `artist`, or for the one hidden here who
+    /// goes by `name` when it is no credited artist's.
+    pub fn contains(&self, role: &str, artist: Option<&EntrySummary>, name: &str) -> bool {
+        artist
+            .or_else(|| self.artists.find(name, &self.ids))
+            .is_some_and(|a| {
+                self.roles
+                    .contains(&(role.to_ascii_lowercase(), canonical_id(a)))
+            })
+    }
+}
+
+/// Adds what one line of text credits says to `out`.
+fn add_text_credit<'a>(
+    source: &str,
+    credit: &TextCredit,
+    artist: Option<&'a EntrySummary>,
+    hidden: &HiddenRoles,
+    chosen_name: impl Fn(&'a EntrySummary) -> Option<&'a str>,
+    out: &mut Vec<RoleCredit>,
+) {
+    let key = name_key(&credit.name);
+    if key.is_empty() {
+        return;
+    }
+    let artist_id = artist.map(canonical_id);
+    for stated in text_roles(&credit.role) {
+        let (role, attributes) = (stated.role, stated.attributes);
+        if hidden.contains(&role, artist, &credit.name) {
             continue;
         }
-        let artist = by_name.get(&key).copied().flatten();
-        let artist_id = artist.map(canonical_id);
-        for (role, attributes) in split_topic_roles(&credit.role) {
-            if artist_id.is_some_and(|id| hidden.contains(&(role.to_ascii_lowercase(), id))) {
-                continue;
-            }
-            let known = out.iter_mut().find(|c| {
-                c.role.eq_ignore_ascii_case(&role)
-                    && match artist_id {
-                        Some(id) => c.artist_id == Some(id),
-                        None => name_key(&c.name) == key || name_key(&c.artist_name) == key,
-                    }
-            });
-            if let Some(known) = known {
-                if !known.sources.iter().any(|s| s == source) {
-                    known.sources.push(source.to_string());
+        let known = out.iter_mut().find(|c| {
+            c.role.eq_ignore_ascii_case(&role)
+                && only_backs(&c.attributes) == only_backs(&attributes)
+                && match artist_id {
+                    Some(id) => c.artist_id == Some(id),
+                    None => name_key(&c.name) == key || name_key(&c.artist_name) == key,
                 }
+        });
+        if let Some(known) = known {
+            for attr in &attributes {
+                push_unique_ci(&mut known.attributes, attr);
+            }
+            if !known.sources.iter().any(|s| s == source) {
+                known.sources.push(source.to_owned());
+            }
+            continue;
+        }
+        out.push(RoleCredit {
+            artist_id,
+            name: artist
+                .and_then(&chosen_name)
+                .unwrap_or(&credit.name)
+                .to_owned(),
+            artist_name: artist
+                .and_then(|a| a.title.clone())
+                .unwrap_or_else(|| credit.name.clone()),
+            role,
+            attributes,
+            sources: vec![source.to_owned()],
+        });
+    }
+}
+
+/// The artists credited on some entries with the members of the groups among
+/// them, for telling who a name in text is and who belongs to whom. Artists
+/// go by `canonical_id`.
+#[derive(Default)]
+pub struct CreditedArtists {
+    artists: HashMap<i64, EntrySummary>,
+    /// Empty without `named`.
+    by_name: HashMap<String, Vec<i64>>,
+    /// Each group's members: the library's artist, if it has them, and the
+    /// name the group's source gives.
+    members: HashMap<i64, Vec<(Option<i64>, String)>>,
+}
+
+impl CreditedArtists {
+    pub async fn load(
+        db: &MusicDb,
+        credited: impl Iterator<Item = &EntrySummary>,
+    ) -> anyhow::Result<Self> {
+        let mut artists: HashMap<i64, EntrySummary> = credited
+            .map(|artist| (canonical_id(artist), artist.clone()))
+            .collect();
+        let group_of_pair = Self::own_pairs(&artists);
+        let pairs: Vec<_> = group_of_pair.keys().cloned().collect();
+        let mut stated = Vec::new();
+        for row in db.source_rows_for_pairs(&pairs).await? {
+            let group = group_of_pair[&(row.source.clone(), row.identifier)];
+            for member in row.members {
+                stated.push((group, (row.source.clone(), member.identifier), member.name));
+            }
+        }
+        let mut member_pairs: Vec<_> = stated.iter().map(|(_, pair, _)| pair.clone()).collect();
+        member_pairs.sort();
+        member_pairs.dedup();
+        let entry_of_pair: HashMap<_, _> = db
+            .source_rows_for_pairs(&member_pairs)
+            .await?
+            .into_iter()
+            .map(|s| ((s.source, s.identifier), s.entry_id))
+            .collect();
+        let ids: Vec<i64> = entry_of_pair.values().copied().collect();
+        let summaries = entry_summaries(db, &ids).await?;
+        let mut members: HashMap<i64, Vec<(Option<i64>, String)>> = HashMap::new();
+        for (group, pair, name) in stated {
+            let artist = entry_of_pair
+                .get(&pair)
+                .and_then(|id| summaries.get(id))
+                .filter(|a| a.entry_type == "artist");
+            let id = artist.map(canonical_id);
+            // A group wrongly merged with its member isn't its own.
+            if id == Some(group) {
                 continue;
             }
-            let name = artist
-                .and_then(|a| credit_name(&overrides, members, a))
-                .unwrap_or(&credit.name);
-            out.push(RoleCredit {
-                artist_id,
-                name: name.to_owned(),
-                artist_name: artist
-                    .and_then(|a| a.title.clone())
-                    .unwrap_or_else(|| credit.name.clone()),
-                role,
-                attributes,
-                sources: vec![source.to_string()],
-            });
+            if let Some(artist) = artist {
+                artists
+                    .entry(canonical_id(artist))
+                    .or_insert_with(|| artist.clone());
+            }
+            members
+                .entry(group)
+                .or_default()
+                .push((id, name_key(&name)));
+        }
+        Ok(Self {
+            artists,
+            by_name: HashMap::new(),
+            members,
+        })
+    }
+
+    fn own_pairs(artists: &HashMap<i64, EntrySummary>) -> HashMap<(String, String), i64> {
+        artists
+            .iter()
+            .flat_map(|(id, a)| {
+                a.sources
+                    .iter()
+                    .map(|s| ((s.source.clone(), s.identifier.clone()), *id))
+            })
+            .collect()
+    }
+
+    /// Adds the names they go by, for `find`.
+    pub async fn named(mut self, db: &MusicDb) -> anyhow::Result<Self> {
+        let artist_of_pair = Self::own_pairs(&self.artists);
+        let pairs: Vec<_> = artist_of_pair.keys().cloned().collect();
+        let aliases = db.alias_rows_for_pairs(&pairs).await?;
+        let named = aliases.into_iter().map(|alias| {
+            let id = artist_of_pair[&(alias.source, alias.identifier)];
+            (name_key(&alias.name), id)
+        });
+        let known_as = self.members.values().flatten();
+        let known_as = known_as.filter_map(|(id, name)| Some((name.clone(), (*id)?)));
+        for (name, id) in named.chain(known_as) {
+            let ids = self.by_name.entry(name).or_default();
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        Ok(self)
+    }
+
+    /// The artist going by `name`: one of `here`, or else a member of one of
+    /// them. `None` when nobody does, or more than one.
+    pub fn find(&self, name: &str, here: &HashSet<i64>) -> Option<&EntrySummary> {
+        let named = self.by_name.get(&name_key(name))?;
+        let is_member = |id: &i64| {
+            here.iter()
+                .filter_map(|group| self.members.get(group))
+                .flatten()
+                .any(|(member, _)| *member == Some(*id))
+        };
+        let credited: Vec<_> = named.iter().filter(|id| here.contains(id)).collect();
+        let found = if credited.is_empty() {
+            named.iter().filter(|id| is_member(id)).collect()
+        } else {
+            credited
+        };
+        match found[..] {
+            [id] => self.artists.get(id),
+            _ => None,
         }
     }
-    Ok(())
+
+    /// Which of `groups` the artist is in: by id, or by name for someone the
+    /// library has no entry for.
+    pub fn groups_of(&self, artist: Option<i64>, name: &str, groups: &[i64]) -> Vec<i64> {
+        let name = name_key(name);
+        groups
+            .iter()
+            .copied()
+            .filter(|group| {
+                self.members.get(group).is_some_and(|members| {
+                    members.iter().any(|(id, known_as)| match artist {
+                        Some(artist) => *id == Some(artist),
+                        None => *known_as == name,
+                    })
+                })
+            })
+            .collect()
+    }
 }
 
 /// Every distinct alias across `entry_id`'s soft-identity component, in
@@ -1120,26 +1139,6 @@ mod tests {
     use super::*;
     use crate::providers::types::{Contribution, EntrySpecificData, EntryType};
 
-    #[test]
-    fn topic_labels_become_roles() {
-        let roles = |raw: &str| -> Vec<String> {
-            split_topic_roles(raw)
-                .into_iter()
-                .map(|(role, attrs)| [vec![role], attrs].concat().join("/"))
-                .collect()
-        };
-        assert_eq!(roles("Composer, Lyricist"), ["composer", "lyricist"]);
-        assert_eq!(
-            roles("Vocalist, Composer Lyricist"),
-            ["vocal", "composer", "lyricist"]
-        );
-        assert_eq!(roles("Producer, Re- Mixer"), ["producer", "remixer"]);
-        assert_eq!(roles("Recordingarranger"), ["arranger"]);
-        assert_eq!(roles("Background Vocalist"), ["vocal/backing"]);
-        assert_eq!(roles("Electric Guitar"), ["Electric Guitar"]);
-        assert!(roles("Unknown").is_empty());
-    }
-
     #[tokio::test]
     async fn text_credits_join_the_credited_artists() {
         let db = MusicDb::new("sqlite::memory:").await.unwrap();
@@ -1164,6 +1163,7 @@ mod tests {
                 line("Arranger", "Someone Else"),
                 line("Vocalist, Composer Lyricist", "SINGER"),
                 line("Composer", "Someone Else"),
+                line("Chorus", "Singer"),
             ],
         };
         db.upsert_pair("youtube", video, track, None, &data, None)
@@ -1191,10 +1191,99 @@ mod tests {
             ("lyricist", "SINGER", Some(singer)),
             ("arranger", "Someone Else", None),
             ("vocal", "SINGER", Some(singer)),
+            ("vocal", "Singer", Some(singer)),
         ];
         assert_eq!(
             shown,
             expected.map(|(r, n, a)| (r.to_owned(), n.to_owned(), a))
         );
+
+        // Hiding someone's only credit hides the same one stated as text.
+        let other = db.insert_entry(Some(EntryType::Artist)).await.unwrap();
+        db.upsert_stub_pair("discogs", "other", other, None, None)
+            .await
+            .unwrap();
+        db.insert_stub_alias("discogs", "other", "Someone Else", None)
+            .await
+            .unwrap();
+        let arranged = crate::musicdb::CreditKey {
+            source: "youtube".into(),
+            identifier: video.into(),
+            artist_source: "discogs".into(),
+            artist_identifier: "other".into(),
+            role: "Arranged By".into(),
+        };
+        db.set_credits_hidden(&[arranged], true).await.unwrap();
+        let shown = entry_role_credits(&db, track).await.unwrap();
+        let shown: Vec<_> = shown
+            .iter()
+            .filter(|c| c.name == "Someone Else")
+            .map(|c| (c.role.as_str(), c.artist_id))
+            .collect();
+        assert_eq!(shown, [("composer", None)]);
+    }
+
+    /// A band's own page says who is in it: a name in text links to a
+    /// member the library has, unless a credited artist goes by it.
+    #[tokio::test]
+    async fn text_credits_find_a_groups_members() {
+        use crate::providers::types::GroupMember;
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let member = |id: &str, name: &str| GroupMember {
+            identifier: id.into(),
+            name: name.into(),
+        };
+        let artist = async |id: &str, name: &str, members: Vec<GroupMember>| {
+            let entry = db.insert_entry(Some(EntryType::Artist)).await.unwrap();
+            let data = EntrySpecificData::Artist { members };
+            db.upsert_pair("musicbrainz", id, entry, None, &data, None)
+                .await
+                .unwrap();
+            let alias = crate::providers::types::Alias {
+                name: name.into(),
+                source: "musicbrainz".into(),
+                primary: true,
+                ..Default::default()
+            };
+            db.insert_aliases_for_pair("musicbrainz", id, &[alias], None)
+                .await
+                .unwrap();
+            entry
+        };
+        let gom = artist("gom", "Gom", vec![]).await;
+        let stranger = artist("stranger", "Shito", vec![]).await;
+        let band = artist(
+            "band",
+            "HoneyWorks",
+            vec![member("gom", "ゴム"), member("shito", "shito")],
+        )
+        .await;
+        let summaries = entry_summaries(&db, &[band, stranger]).await.unwrap();
+        let credited = CreditedArtists::load(&db, [&summaries[&band]].into_iter())
+            .await
+            .unwrap()
+            .named(&db)
+            .await
+            .unwrap();
+        let find = |name: &str, here: &[i64]| {
+            credited
+                .find(name, &here.iter().copied().collect())
+                .map(|a| a.entry_id)
+        };
+        assert_eq!(find("GOM", &[band]), Some(gom));
+        assert_eq!(find("ゴム", &[band]), Some(gom));
+        assert_eq!(find("GOM", &[]), None);
+        // The library has no entry for this one, and the artist elsewhere
+        // of the same name isn't them.
+        assert_eq!(find("shito", &[band]), None);
+        assert_eq!(credited.groups_of(Some(gom), "Gom", &[band]), [band]);
+        assert_eq!(credited.groups_of(None, "Shito", &[band]), [band]);
+        assert!(
+            credited
+                .groups_of(Some(stranger), "Shito", &[band])
+                .is_empty()
+        );
+        assert!(credited.groups_of(None, "Someone", &[band]).is_empty());
     }
 }
