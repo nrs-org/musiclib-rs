@@ -1,0 +1,8 @@
+[
+ {"id": 1, "artistType": "Vocaloid", "translatedName": {"default": "初音ミク"}, "names": [{"language": "Japanese", "value": "初音ミク"}, {"language": "Romaji", "value": "Hatsune Miku"}], "webLinks": []},
+ {"id": 2, "artistType": "Producer", "translatedName": {"default": "プロデューサー"}, "names": [{"language": "Japanese", "value": "プロデューサー"}], "webLinks": [
+   {"category": "Official", "description": "Twitter", "disabled": false, "url": "https://twitter.com/producer_example"},
+   {"category": "Official", "description": "Old blog", "disabled": true, "url": "https://www.nicovideo.jp/user/999"},
+   {"category": "Official", "description": "Channel", "disabled": false, "url": "https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa"}]},
+ {"id": 3, "artistType": "Utaite", "translatedName": {"default": "歌い手"}, "names": [{"language": "Japanese", "value": "歌い手"}], "webLinks": []}
+]

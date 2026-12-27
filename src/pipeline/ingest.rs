@@ -22,7 +22,7 @@ use super::{
     flush::flush,
     importer::import,
     softmatch::{SoftMatchConfig, match_changed_entries_offloaded},
-    state::{ImportPhase, ImportProgress, Pair, State, StubInfo},
+    state::{ImportPhase, ImportProgress, LinkVia, Pair, State, StubInfo},
 };
 
 /// Once `State`'s estimated buffered size (`State::approx_bytes`) crosses
@@ -129,6 +129,37 @@ pub async fn ingest_entries(
     max_fetches: Option<usize>,
     prune: bool,
 ) -> anyhow::Result<MultiIngestOutcome> {
+    ingest_linked(
+        db,
+        providers,
+        pool,
+        options_id,
+        soft_cfg,
+        urls,
+        Vec::new(),
+        progress,
+        max_fetches,
+        prune,
+    )
+    .await
+}
+
+/// [`ingest_entries`], also stating that each pair of `links` is one entity,
+/// as though a fetch of its first pair had said so. For identity found about
+/// entries that won't be fetched again (`vocadb_link`).
+#[allow(clippy::too_many_arguments)]
+pub async fn ingest_linked(
+    db: &MusicDb,
+    providers: &Arc<Vec<Arc<dyn FetchProvider>>>,
+    pool: &Arc<EntryFetchOptionsPool>,
+    options_id: crate::providers::types::OptionsId,
+    soft_cfg: Option<&SoftMatchConfig>,
+    urls: Vec<String>,
+    links: Vec<(Pair, Pair)>,
+    progress: Option<Arc<dyn ImportProgress>>,
+    max_fetches: Option<usize>,
+    prune: bool,
+) -> anyhow::Result<MultiIngestOutcome> {
     // A run abandoned by a crash in some earlier invocation (this process or
     // another one that has since died) is only safe to clean up before new
     // work starts referencing the same tables; see
@@ -161,6 +192,9 @@ pub async fn ingest_entries(
 
     let state = Arc::new(State::with_progress(progress));
     state.set_fetch_budget(max_fetches);
+    for (a, b) in links {
+        state.push_is_rel(a.clone(), b, a, LinkVia::Fetch);
+    }
     if prune {
         let fetched = db.live_fetched_pairs(None).await?.into_iter().collect();
         state.set_prune(fetched, lookup_pairs.iter().cloned().collect());

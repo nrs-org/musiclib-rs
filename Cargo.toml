@@ -69,6 +69,14 @@ path = "src/bin/backfill_track_positions.rs"
 name = "backfill_pair_extra"
 path = "src/bin/backfill_pair_extra.rs"
 
+[[bin]]
+name = "vocadb_update"
+path = "src/bin/vocadb_update.rs"
+
+[[bin]]
+name = "vocadb_link"
+path = "src/bin/vocadb_link.rs"
+
 [features]
 default = ["player", "media_controls", "discord_presence"]
 # Generic C-ABI FFI rhai module (`pipeline::ffi`): bind/call any cdylib from a
@@ -139,6 +147,7 @@ clap = { version = "4.6.1", features = ["derive"] }
 indicatif = "0.17"
 bzip2 = "0.5"
 flate2 = "1.1.9"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 tar = "0.4"
 rusqlite = { version = "0.32", features = ["bundled", "uuid", "backup"] }
 include_dir = "0.7"

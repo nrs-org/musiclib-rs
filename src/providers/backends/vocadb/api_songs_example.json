@@ -1,0 +1,8 @@
+{"items": [
+ {"id": 12, "defaultName": "新曲", "name": "新曲", "names": [{"language": "Japanese", "value": "新曲"}], "songType": "Original", "originalVersionId": 0, "lengthSeconds": 100,
+  "artists": [{"artist": {"id": 4, "name": "新人", "artistType": "Producer"}, "name": "新人", "roles": "Default", "isSupport": false},
+              {"name": "guest", "roles": "Composer, Lyricist", "isSupport": true}],
+  "pvs": [{"service": "Youtube", "pvId": "new_yt", "pvType": "Original", "disabled": false, "length": 100},
+          {"service": "Youtube", "pvId": "reprint_yt", "pvType": "Reprint", "disabled": false, "length": 100},
+          {"service": "Youtube", "pvId": "other_yt", "pvType": "Other", "disabled": false, "length": 100}]}
+]}

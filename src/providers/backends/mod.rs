@@ -4,6 +4,7 @@ pub mod musicbrainz;
 pub mod nicovideo;
 pub mod soundcloud;
 pub mod spotify;
+pub mod vocadb;
 pub mod youtube_api;
 pub mod ytdlp;
 

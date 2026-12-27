@@ -356,6 +356,12 @@ pub struct RoleCredit {
     pub attributes: Vec<String>,
     /// The providers stating it; `manual` for the user's own.
     pub sources: Vec<String>,
+    /// No source states it; it is read into one's unsaid role.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub guessed: bool,
+    /// Only known from the song's original version.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inherited: bool,
 }
 
 pub fn role_sort_rank(role: &str) -> usize {
@@ -486,6 +492,7 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
 
         let source = if row.manual { "manual" } else { &row.source };
         for stated in stated_roles(source, &row.role, extra) {
+            let (guessed, inherited) = (stated.guessed, stated.inherited);
             let (role, attrs) = (stated.role, stated.attributes);
             let key = (
                 role.to_ascii_lowercase(),
@@ -494,6 +501,8 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
             );
             if let Some(&pos) = index.get(&key) {
                 let existing = &mut out[pos];
+                existing.guessed &= guessed;
+                existing.inherited &= inherited;
                 for attr in &attrs {
                     push_unique_ci(&mut existing.attributes, attr);
                 }
@@ -510,6 +519,8 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
                     role,
                     attributes: attrs,
                     sources: vec![source.to_owned()],
+                    guessed,
+                    inherited,
                 });
             }
         }
@@ -670,6 +681,8 @@ fn add_text_credit<'a>(
             role,
             attributes,
             sources: vec![source.to_owned()],
+            guessed: false,
+            inherited: false,
         });
     }
 }

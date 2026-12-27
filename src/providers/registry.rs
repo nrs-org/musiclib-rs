@@ -2,13 +2,15 @@ use std::sync::Arc;
 
 use http::HeaderValue;
 use serde::Deserialize;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::{
     http::HttpClient,
     providers::{
         CanonicalizeProvider, FetchProvider,
-        backends::{discogs, local, musicbrainz, nicovideo, soundcloud, spotify, youtube_api},
+        backends::{
+            discogs, local, musicbrainz, nicovideo, soundcloud, spotify, vocadb, youtube_api,
+        },
         listing::{ListingMode, ListingStore},
         std_values::StandardProviderKeys,
         types::{CanonicalizeResult, Error},
@@ -249,6 +251,45 @@ pub struct LocalConfig {
     pub base_dir: Option<std::path::PathBuf>,
 }
 
+/// VocaDB, UtaiteDB and TouhouDB, answered from the local copy that
+/// `vocadb_update` keeps. Without that file the provider is left out.
+#[derive(Debug, Deserialize)]
+pub struct VocadbConfig {
+    /// The copy. Defaults to the `VOCADB_MIRROR_DB` env var, else
+    /// `<data_dir>/vocadb.db`.
+    #[serde(default = "VocadbConfig::default_db")]
+    pub db: Option<Credential>,
+    /// Whether a cover, remix or arrangement also lists its original version,
+    /// linked by a directed relation.
+    #[serde(default = "VocadbConfig::default_resolve_original_recordings")]
+    pub resolve_original_recordings: bool,
+}
+
+impl VocadbConfig {
+    fn default_db() -> Option<Credential> {
+        Some(Credential::from_env("VOCADB_MIRROR_DB"))
+    }
+    fn default_resolve_original_recordings() -> bool {
+        true
+    }
+
+    pub fn db_path(&self) -> std::path::PathBuf {
+        self.db.as_ref().and_then(Credential::resolve).map_or_else(
+            || crate::app_dirs::data_dir().join("vocadb.db"),
+            std::path::PathBuf::from,
+        )
+    }
+}
+
+impl Default for VocadbConfig {
+    fn default() -> Self {
+        Self {
+            db: Self::default_db(),
+            resolve_original_recordings: Self::default_resolve_original_recordings(),
+        }
+    }
+}
+
 // ── Registry config ───────────────────────────────────────────────────────────
 
 /// Top-level provider registry config.
@@ -287,6 +328,7 @@ pub struct RegistryConfig {
     pub soundcloud: Option<YtdlpConfig>,
     pub nicovideo: Option<YtdlpConfig>,
     pub local: Option<LocalConfig>,
+    pub vocadb: Option<VocadbConfig>,
     /// Listing mode per listing kind, overriding the run's mode.
     pub listings: std::collections::HashMap<String, ListingMode>,
 }
@@ -301,6 +343,7 @@ impl Default for RegistryConfig {
             soundcloud: Some(YtdlpConfig::default()),
             nicovideo: Some(YtdlpConfig::default()),
             local: Some(LocalConfig::default()),
+            vocadb: Some(VocadbConfig::default()),
             listings: Default::default(),
         }
     }
@@ -442,6 +485,21 @@ pub fn build_providers_with_listings(
         }
     }
 
+    if let Some(cfg) = &config.vocadb {
+        let path = cfg.db_path();
+        if path.exists() {
+            match vocadb::Mirror::open(&path) {
+                Ok(mirror) => providers.push(Arc::new(
+                    vocadb::Provider::new(Arc::new(mirror))
+                        .with_resolve_originals(cfg.resolve_original_recordings),
+                )),
+                Err(e) => warn!("[registry] skipping vocadb: could not open {path:?}: {e}"),
+            }
+        } else {
+            debug!("[registry] skipping vocadb: no local copy at {path:?}");
+        }
+    }
+
     if let Some(cfg) = &config.local {
         let base_dir = cfg.base_dir.clone().map(Ok).unwrap_or_else(|| {
             std::env::current_dir().map_err(|e| Error::InvalidCredentials(e.to_string()))
@@ -480,6 +538,7 @@ pub fn all_canonicalize_providers() -> Vec<Arc<dyn CanonicalizeProvider>> {
         Arc::new(nicovideo::canonicalize::Canonicalizer),
         Arc::new(discogs::canonicalize::Canonicalizer),
         Arc::new(musicbrainz::canonicalize::Canonicalizer),
+        Arc::new(vocadb::canonicalize::Canonicalizer),
     ]
 }
 
@@ -492,6 +551,7 @@ pub fn canonicalize(raw: &str) -> Option<CanonicalizeResult> {
         .or_else(|| nicovideo::canonicalize::canonicalize(k, raw))
         .or_else(|| discogs::canonicalize::canonicalize(k, raw))
         .or_else(|| musicbrainz::canonicalize::canonicalize(k, raw))
+        .or_else(|| vocadb::canonicalize::canonicalize(k, raw))
 }
 
 /// Canonicalize a URL to its lookup key. Falls back to the raw input when no
@@ -523,6 +583,7 @@ mod tests {
         assert!(config.soundcloud.is_some());
         assert!(config.nicovideo.is_some());
         assert!(config.local.is_some());
+        assert!(config.vocadb.is_some());
     }
 
     #[test]

@@ -1,0 +1,12 @@
+[
+ {"id": 10, "songType": "Original", "lengthSeconds": 240, "originalVersion": null,
+  "translatedName": {"default": "原曲"}, "names": [{"language": "Romaji", "value": "Genkyoku"}, {"language": "Japanese", "value": "原曲"}],
+  "artists": [{"id": 1, "nameHint": "初音ミク", "roles": 0, "isSupport": false}, {"id": 2, "nameHint": "プロデューサー", "roles": 0, "isSupport": false}],
+  "pvs": [{"service": "NicoNicoDouga", "pvId": "sm100", "pvType": "Original", "disabled": false, "length": 240},
+          {"service": "Youtube", "pvId": "original_yt", "pvType": "Original", "disabled": false, "length": 241},
+          {"service": "Bandcamp", "pvId": "1", "pvType": "Original", "disabled": false, "length": 240}]},
+ {"id": 11, "songType": "Cover", "lengthSeconds": 230, "originalVersion": {"id": 10},
+  "translatedName": {"default": "原曲"}, "names": [{"language": "Japanese", "value": "原曲"}],
+  "artists": [{"id": 3, "nameHint": "歌い手 (cover)", "roles": 0, "isSupport": false}, {"id": null, "nameHint": "no page", "roles": 2, "isSupport": false}, {"id": 2, "nameHint": "プロデューサー", "roles": 2, "isSupport": false}],
+  "pvs": [{"service": "Youtube", "pvId": "cover_yt", "pvType": "Original", "disabled": false, "length": 230}]}
+]

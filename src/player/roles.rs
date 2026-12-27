@@ -15,12 +15,20 @@
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization as _;
 
+use crate::providers::backends::vocadb;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Role {
     pub role: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attributes: Vec<String>,
     pub known: bool,
+    /// Read into what the source left unsaid (a VocaDB `Default`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub guessed: bool,
+    /// Taken from the original version of the song.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inherited: bool,
 }
 
 impl Role {
@@ -29,6 +37,8 @@ impl Role {
             role: role.to_owned(),
             attributes: attributes.iter().map(|a| (*a).to_owned()).collect(),
             known: true,
+            guessed: false,
+            inherited: false,
         }
     }
 
@@ -83,6 +93,9 @@ pub fn stated_roles(source: &str, role: &str, extra: &serde_json::Value) -> Vec<
     if source == "discogs" {
         return discogs_roles(role);
     }
+    if let Some(site) = vocadb::Site::from_source(source) {
+        return vocadb_roles(site, role, extra);
+    }
     let attributes: Vec<String> = extra["attributes"]
         .as_array()
         .into_iter()
@@ -96,6 +109,22 @@ pub fn stated_roles(source: &str, role: &str, extra: &serde_json::Value) -> Vec<
         label_roles(role)
     };
     roles.into_iter().map(|r| r.with(&attributes)).collect()
+}
+
+/// A VocaDB-family credit, read with what was stored about its song
+/// (`providers/backends/vocadb/roles.rs`).
+fn vocadb_roles(site: vocadb::Site, role: &str, extra: &serde_json::Value) -> Vec<Role> {
+    let facts = serde::Deserialize::deserialize(extra).unwrap_or_default();
+    vocadb::roles::read(site, role, &facts)
+        .into_iter()
+        .map(|read| Role {
+            attributes: read.attributes.iter().map(|a| (*a).to_owned()).collect(),
+            role: read.role,
+            known: read.known,
+            guessed: read.guessed,
+            inherited: read.inherited,
+        })
+        .collect()
 }
 
 /// The roles in one line of credits stated as text (`youtube_api/topic.rs`):

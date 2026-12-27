@@ -259,8 +259,16 @@ pub fn import(
                         let mut child_pairs = flatten_pairs(&child_ref.sources);
                         // An ISRC only links the child; it is never the one
                         // fetched or listed as the edge's child.
-                        child_pairs
-                            .sort_by_key(|(key, _)| key.as_str() == StandardProviderKeys::ISRC);
+                        // And the parent's provider's pair is preferred,
+                        // being the one its statements about the child name.
+                        child_pairs.sort_by_key(|(key, id)| {
+                            (
+                                key.as_str() == StandardProviderKeys::ISRC,
+                                *key != canonical.0,
+                                key.clone(),
+                                id.clone(),
+                            )
+                        });
                         let Some(primary) = child_pairs.first().cloned() else {
                             warn!("child {:?} has no sources; skipping", child_ref.name);
                             continue;
