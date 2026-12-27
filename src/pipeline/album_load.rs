@@ -50,6 +50,9 @@ struct Facts {
     credits: HashMap<Pair, Vec<Pair>>,
     /// Track entries whose names and credits are loaded.
     named: HashSet<i64>,
+    /// Artist entry to every entry merged with it. An artist's channel or
+    /// profile on one provider is often its own entry, joined by a relation.
+    same: HashMap<i64, Vec<i64>>,
 }
 
 fn credited(c: &ContribRow) -> bool {
@@ -135,6 +138,31 @@ impl Facts {
         }
     }
 
+    /// Records which entries are merged with each of `artists`' entries.
+    async fn load_identities(&mut self, db: &MusicDb, artists: &[Pair]) -> anyhow::Result<()> {
+        let entries: BTreeSet<i64> = artists
+            .iter()
+            .filter_map(|a| self.source.get(a))
+            .map(|&(entry, _)| entry)
+            .filter(|e| !self.same.contains_key(e))
+            .collect();
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let identity = db
+            .relation_neighborhood(entries.iter().copied())
+            .await?
+            .soft_identity_projection();
+        for entry in entries {
+            let members = identity
+                .component_of(entry)
+                .and_then(|c| identity.members_by_component.get(&c));
+            self.same
+                .insert(entry, members.cloned().unwrap_or_else(|| vec![entry]));
+        }
+        Ok(())
+    }
+
     async fn load_all(db: &MusicDb) -> anyhow::Result<Facts> {
         let mut facts = Facts::default();
         let rows = db.all_child_rows().await?;
@@ -149,6 +177,8 @@ impl Facts {
         facts.add_kinds(db.all_entry_rows().await?);
         facts.add_aliases(db.all_alias_rows().await?);
         facts.add_credits(db.all_contrib_rows().await?);
+        let artists: Vec<Pair> = facts.credits.values().flatten().cloned().collect();
+        facts.load_identities(db, &artists).await?;
         facts.named = facts.kind.keys().copied().collect();
         Ok(facts)
     }
@@ -224,6 +254,12 @@ impl Facts {
             .collect();
         self.add_sources(db.source_rows_for_pairs(&artists).await?);
         self.add_aliases(db.alias_rows_for_pairs(&artists).await?);
+        // Every artist credited here, those read by an earlier call too.
+        let credited: Vec<Pair> = pairs
+            .iter()
+            .flat_map(|p| self.credits.get(p).into_iter().flatten().cloned())
+            .collect();
+        self.load_identities(db, &credited).await?;
         self.named.extend(entries);
         Ok(())
     }
@@ -254,7 +290,10 @@ impl Facts {
         track.titles = titles.into_iter().cloned().collect();
         for a in artists {
             if let Some(&(id, _)) = self.source.get(a) {
-                track.artist_ids.push(id);
+                match self.same.get(&id) {
+                    Some(members) => track.artist_ids.extend(members),
+                    None => track.artist_ids.push(id),
+                }
             }
             if let Some(name) = self.aliases.get(a).and_then(|n| n.first()) {
                 track.artists.push(name.clone());
@@ -716,6 +755,44 @@ mod tests {
                 let found = focused(&db, &focus, 50).await.unwrap().pairs();
                 assert_eq!(found, rows(&full, &albums[side].1), "focus album {side}");
             }
+        }
+    }
+
+    /// An artist's YouTube channel is its own entry, merged with the artist
+    /// by a relation, and spells the name its own way; its titles are
+    /// romanised. The merged artist is the evidence that the albums match.
+    #[tokio::test]
+    async fn albums_by_merged_artist_entries_match() {
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let (sp, sp_entry) = artist(&db, "spotify", "Macaroni Empitsu", None).await;
+        let (yt, yt_entry) = artist(&db, "youtube", "macaroni enpitsu - Topic", None).await;
+        let a = album(
+            &db,
+            "spotify",
+            "s",
+            &sp,
+            &["一", "二", "三", "四", "五", "六"],
+            &A,
+        )
+        .await;
+        let b = album(&db, "youtube", "y", &yt, &T, &A).await;
+        backfill_block_key_index(&db).await.unwrap();
+        assert!(all(&db).await.unwrap().pairs().is_empty());
+
+        db.upsert_relation(
+            sp_entry,
+            yt_entry,
+            crate::musicdb::SAME_IDENTITY,
+            1.0,
+            "manual",
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(all(&db).await.unwrap().pairs().len(), 6);
+        for side in [&a, &b] {
+            let focus = focus_on(&db, side).await;
+            assert_eq!(focused(&db, &focus, 50).await.unwrap().pairs().len(), 6);
         }
     }
 
