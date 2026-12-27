@@ -62,8 +62,8 @@ name = "repair_edition_parents"
 path = "src/bin/repair_edition_parents.rs"
 
 [[bin]]
-name = "backfill_topic_credits"
-path = "src/bin/backfill_topic_credits.rs"
+name = "backfill_pair_extra"
+path = "src/bin/backfill_pair_extra.rs"
 
 [features]
 default = ["player", "media_controls", "discord_presence"]

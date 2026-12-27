@@ -1,9 +1,11 @@
-//! One-shot backfill of the credits in YouTube's auto-generated videos.
+//! One-shot backfill of facts in `entry_source.track_extra` that importers
+//! only started storing later. It re-fetches the pairs imported before that
+//! and writes the one field.
 //!
-//! The importer stores them as `credits` in `entry_source.track_extra`
-//! (`youtube_api/topic.rs`). This re-fetches the videos on "- Topic"
-//! channels that were imported before it did, and writes that one field.
-//! 50 videos cost one YouTube quota unit.
+//! - `topic-credits`: the credits in YouTube's auto-generated videos, those on
+//!   "- Topic" channels (`youtube_api/topic.rs`). 50 cost one quota unit.
+//! - `members`: who is in a group (`musicbrainz/artist.rs`), for every
+//!   MusicBrainz artist. Best run against a local mirror.
 //!
 //! Backs the DB up with `VACUUM INTO` first. `--dry-run` reports without
 //! writing.
@@ -14,7 +16,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use futures::StreamExt as _;
 use musiclib_rs::{
     app_dirs,
@@ -22,20 +24,77 @@ use musiclib_rs::{
     providers::{
         FetchProvider,
         registry::{RegistryConfig, build_providers},
-        types::{EntryFetchOptionsPool, EntrySpecificData, TextCredit},
+        types::{EntryFetchOptionsPool, EntrySpecificData},
     },
 };
 use rusqlite::{Connection, params};
+use serde_json::json;
 use tracing::{info, warn};
 
-const YOUTUBE: &str = "youtube";
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum Fact {
+    TopicCredits,
+    Members,
+}
+
+impl Fact {
+    fn source(self) -> &'static str {
+        match self {
+            Fact::TopicCredits => "youtube",
+            Fact::Members => "musicbrainz",
+        }
+    }
+
+    /// Its key in `track_extra`.
+    fn key(self) -> &'static str {
+        match self {
+            Fact::TopicCredits => "credits",
+            Fact::Members => "members",
+        }
+    }
+
+    /// The identifiers that may be missing it. `?1` is the source.
+    fn pairs(self) -> &'static str {
+        match self {
+            Fact::TopicCredits => {
+                "SELECT DISTINCT v.identifier FROM contribution c \
+                 JOIN entry_source v ON v.source = c.source AND v.identifier = c.identifier \
+                 WHERE c.source = ?1 AND c.role = 'uploader' AND c.artist_source = ?1 \
+                   AND v.fetched_at IS NOT NULL AND v.gone_at IS NULL \
+                   AND json_extract(v.track_extra, '$.credits') IS NULL \
+                   AND EXISTS (SELECT 1 FROM entry_alias a WHERE a.source = ?1 \
+                     AND a.identifier = c.artist_identifier AND a.name LIKE '% - Topic')"
+            }
+            // Stubs too: most groups are only ever seen in a credit.
+            Fact::Members => {
+                "SELECT s.identifier FROM entry_source s JOIN entry e ON e.id = s.entry_id \
+                 WHERE s.source = ?1 AND e.entry_type = 'artist' AND s.gone_at IS NULL \
+                   AND json_extract(s.track_extra, '$.members') IS NULL"
+            }
+        }
+    }
+
+    /// What a fetch says, as stored; `None` for nothing.
+    fn of(self, data: EntrySpecificData) -> anyhow::Result<Option<serde_json::Value>> {
+        let found = match (self, data) {
+            (Fact::TopicCredits, EntrySpecificData::Track { credits, .. }) => json!(credits),
+            (Fact::Members, EntrySpecificData::Artist { members }) => json!(members),
+            _ => anyhow::bail!("not the expected kind of entry"),
+        };
+        Ok(found
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+            .then_some(found))
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(
     version,
-    about = "Store the credits of already imported YouTube Topic videos"
+    about = "Store a fact importers didn't use to, for pairs already imported"
 )]
 struct Args {
+    fact: Fact,
     /// Music library database. Defaults to <data_dir>/musiclib.db.
     #[arg(long)]
     db: Option<PathBuf>,
@@ -70,19 +129,17 @@ async fn load_config<T: Default + serde::de::DeserializeOwned>(
     Ok(serde_yaml_ng::from_str(&text)?)
 }
 
-async fn credits_of(
+async fn fetch(
     provider: Arc<dyn FetchProvider>,
+    fact: Fact,
     url: &str,
-) -> anyhow::Result<Vec<TextCredit>> {
+) -> anyhow::Result<Option<serde_json::Value>> {
     let pool = Arc::new(EntryFetchOptionsPool::default());
     let result = provider
-        .fetch_entry(YOUTUBE, url, pool, EntryFetchOptionsPool::DEFAULT_ID)
+        .fetch_entry(fact.source(), url, pool, EntryFetchOptionsPool::DEFAULT_ID)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    match result.specific_data {
-        EntrySpecificData::Track { credits, .. } => Ok(credits),
-        _ => anyhow::bail!("{url} is not a track"),
-    }
+    fact.of(result.specific_data)
 }
 
 #[tokio::main]
@@ -98,12 +155,13 @@ async fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                tracing_subscriber::EnvFilter::new("warn,backfill_topic_credits=info")
+                tracing_subscriber::EnvFilter::new("warn,backfill_pair_extra=info")
             }),
         )
         .init();
 
     let args = Args::parse();
+    let fact = args.fact;
     args.dirs.apply();
     let config_dir = app_dirs::config_dir();
     let registry_config: RegistryConfig =
@@ -121,38 +179,30 @@ async fn run() -> anyhow::Result<()> {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.busy_timeout(std::time::Duration::from_secs(60))?;
-    let videos: Vec<String> = conn
-        .prepare(
-            "SELECT DISTINCT v.identifier FROM contribution c \
-             JOIN entry_source v ON v.source = c.source AND v.identifier = c.identifier \
-             WHERE c.source = ?1 AND c.role = 'uploader' AND c.artist_source = ?1 \
-               AND v.fetched_at IS NOT NULL AND v.gone_at IS NULL \
-               AND json_extract(v.track_extra, '$.credits') IS NULL \
-               AND EXISTS (SELECT 1 FROM entry_alias a WHERE a.source = ?1 \
-                 AND a.identifier = c.artist_identifier AND a.name LIKE '% - Topic')",
-        )?
-        .query_map(params![YOUTUBE], |r| r.get(0))?
+    let urls: Vec<String> = conn
+        .prepare(fact.pairs())?
+        .query_map(params![fact.source()], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let Some(sample) = videos.first() else {
-        info!("No Topic videos without credits");
+    let Some(sample) = urls.first() else {
+        info!("Nothing left without it");
         return Ok(());
     };
     let mut provider = None;
     for p in &providers {
-        if p.canonicalize(YOUTUBE, sample).await.is_some() {
+        if p.canonicalize(fact.source(), sample).await.is_some() {
             provider = Some(Arc::clone(p));
             break;
         }
     }
-    let provider = provider.context("no YouTube provider configured")?;
+    let provider = provider.with_context(|| format!("no {} provider", fact.source()))?;
 
-    info!("Re-fetching {} Topic video(s)", videos.len());
+    info!("Re-fetching {} {} pair(s)", urls.len(), fact.source());
     let results = musiclib_rs::http::Activity::global()
         .track(
-            futures::stream::iter(videos.into_iter().map(|url| {
+            futures::stream::iter(urls.into_iter().map(|url| {
                 let provider = Arc::clone(&provider);
                 async move {
-                    let result = credits_of(provider, &url).await;
+                    let result = fetch(provider, fact, &url).await;
                     (url, result)
                 }
             }))
@@ -161,43 +211,49 @@ async fn run() -> anyhow::Result<()> {
         )
         .await;
 
-    let (mut found, mut uncredited, mut failed) = (Vec::new(), 0, 0);
+    let (mut found, mut without, mut failed) = (Vec::new(), 0, 0);
     for (url, result) in results {
         match result {
-            Ok(credits) if credits.is_empty() => uncredited += 1,
-            Ok(credits) => found.push((url, credits)),
+            Ok(None) => without += 1,
+            Ok(Some(value)) => found.push((url, value)),
             Err(e) => {
                 failed += 1;
                 warn!("Skipping {url}: {e}");
             }
         }
     }
-    let lines: usize = found.iter().map(|(_, credits)| credits.len()).sum();
+    let items: usize = found
+        .iter()
+        .filter_map(|(_, value)| value.as_array().map(Vec::len))
+        .sum();
     info!(
-        "{}{} video(s) with {lines} credit line(s), {uncredited} without any, {failed} failed",
+        "{}{} pair(s) with {items} {}, {without} without any, {failed} failed",
         if args.dry_run { "[dry run] " } else { "" },
         found.len(),
+        fact.key(),
     );
     if args.dry_run || found.is_empty() {
         return Ok(());
     }
 
     let backup = db_path.with_extension(format!(
-        "db.pre-topic-credits-{}",
+        "db.pre-{}-{}",
+        fact.key(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_secs()
     ));
     info!("Backing up to {}", backup.display());
     conn.execute("VACUUM INTO ?1", params![backup.display().to_string()])?;
+    let path = format!("$.{}", fact.key());
     let tx = conn.transaction()?;
-    for (url, credits) in &found {
+    for (url, value) in &found {
         tx.prepare_cached(
             "UPDATE entry_source \
-             SET track_extra = json_set(COALESCE(track_extra, '{}'), '$.credits', json(?1)) \
-             WHERE source = ?2 AND identifier = ?3",
+             SET track_extra = json_set(COALESCE(track_extra, '{}'), ?1, json(?2)) \
+             WHERE source = ?3 AND identifier = ?4",
         )?
-        .execute(params![serde_json::to_string(credits)?, YOUTUBE, url])?;
+        .execute(params![path, value.to_string(), fact.source(), url])?;
     }
     tx.commit()?;
     Ok(())
