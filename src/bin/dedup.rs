@@ -16,7 +16,7 @@ use musiclib_rs::{
     pipeline::{
         dedup::{enforce_barriers, import_yaml_barriers},
         progress,
-        softmatch::backfill_block_key_index,
+        softmatch::{backfill_block_key_index, entry_infos_by_ids},
     },
     providers::registry::{RegistryConfig, build_providers},
 };
@@ -44,6 +44,13 @@ struct Args {
     /// Print the stored barriers and exit.
     #[arg(long)]
     list: bool,
+    /// Make the unlinks done in the player before unlinks were permanent
+    /// stay split: print what would change and exit. Add --apply to write.
+    #[arg(long)]
+    migrate_unlinks: bool,
+    /// With --migrate-unlinks, write the changes.
+    #[arg(long, requires = "migrate_unlinks")]
+    apply: bool,
     #[command(flatten)]
     dirs: musiclib_rs::app_dirs::DirArgs,
 }
@@ -72,6 +79,47 @@ fn yaml_paths_in_dir(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
         .collect();
     paths.sort();
     Ok(paths)
+}
+
+async fn migrate_unlinks(db: &MusicDb, apply: bool) -> anyhow::Result<()> {
+    let plan = db.plan_unlink_migration().await?;
+    let ids: Vec<i64> = plan
+        .changes
+        .iter()
+        .flat_map(|(group, _)| group.iter().copied())
+        .chain(plan.skipped.iter().flat_map(|&(a, b, _)| [a, b]))
+        .collect();
+    let infos = entry_infos_by_ids(db, &ids).await?;
+    let name = |id: &i64| {
+        let title = infos.get(id).and_then(|e| e.best_title.as_deref());
+        format!("{id} {}", title.unwrap_or("?"))
+    };
+    for (a, b, why) in &plan.skipped {
+        println!("skip [{}] / [{}]: {why}", name(a), name(b));
+    }
+    for (group, parts) in &plan.changes {
+        println!("group of {} splits into {}:", group.len(), parts.len());
+        for part in parts {
+            let names: Vec<String> = part.iter().map(name).collect();
+            println!("  - [{}]", names.join("] ["));
+        }
+    }
+    println!(
+        "{} unlinked pair(s) to keep apart, {} skipped, {} group(s) change",
+        plan.block.len(),
+        plan.skipped.len(),
+        plan.changes.len()
+    );
+    if !apply {
+        println!("Dry run: nothing written. Add --apply to write.");
+        return Ok(());
+    }
+    for (a, b) in &plan.block {
+        db.block_identity(*a, *b).await?;
+    }
+    db.refresh_display_groups().await?;
+    println!("Written.");
+    Ok(())
 }
 
 #[tokio::main]
@@ -146,6 +194,9 @@ async fn run() -> anyhow::Result<()> {
             }
         }
         return Ok(());
+    }
+    if args.migrate_unlinks {
+        return migrate_unlinks(&db, args.apply).await;
     }
     if !yaml_paths.is_empty() {
         let paths: Vec<&Path> = yaml_paths.iter().map(PathBuf::as_path).collect();

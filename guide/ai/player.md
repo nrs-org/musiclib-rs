@@ -56,7 +56,8 @@ Open any song, artist or release.
   search for an artist who is already in your library. Reimporting keeps your
   edits, and hidden credits stay listed there with an **Undo**. This works on
   the PC only. The always-on copy shows the result after its next sync.
-- **Unmerge…** splits an entry that joined things it shouldn't have.
+- **Unmerge…** splits an entry that joined things it shouldn't have. A split
+  or an **Unlink** in the graph lasts until you link the two again.
 
 ## Spotify
 

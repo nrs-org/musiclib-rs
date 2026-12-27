@@ -444,6 +444,15 @@ and evidence snapshots, and supersede earlier judgments rather than deleting
 them. Learned MERGE/DEFER candidates can be stored in `dedup_suggestion` with
 review state preserved across rescoring by the same model version.
 
+**Splits made by hand are permanent** (`src/musicdb/unlinks.rs`). The
+player's Unlink, and each part of an Unmerge, writes `different_identity` and
+records both sides' pairs as a `barrier_group` of origin `unlink`, so the
+import flush never merges them and the row follows the pairs through a split.
+Where a chain would join two such entries, its weakest automatic link is
+dropped. Only a person's Link lifts it; the matcher's `same_identity` never
+does. Undoing a Link (`retract`) only disables the edge. Unlinks made before
+this: `dedup --migrate-unlinks` prints what would change, `--apply` writes.
+
 This layer is independent of irreversible `merge_entries`. The future player
 should render virtual components and use the feedback API; hard merge remains a
 separate explicit maintenance action.

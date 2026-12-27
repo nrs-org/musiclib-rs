@@ -656,13 +656,10 @@ async fn set_credit_display_name(
 struct RelationRequest {
     a: i64,
     b: i64,
-    /// Only meaningful for unlink: a plain unlink downgrades the edge to a
-    /// disabled "suggestion" (still shown, one click from restoring). Force
-    /// asserts `different_identity` instead — a hard block the automatic
-    /// dedup pipeline won't cross either, one click from being softened
-    /// back rather than trivially restored. Ignored by link.
+    /// Only meaningful for unlink: take back a link made by mistake without
+    /// keeping the two apart (the player's Undo). Ignored by link.
     #[serde(default)]
-    force: bool,
+    retract: bool,
 }
 
 fn parse_relation_body(body: &[u8]) -> Result<RelationRequest, HyperResponse> {
@@ -703,16 +700,14 @@ async fn link_relation(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
     respond::json(StatusCode::OK, json!({ "ok": true }))
 }
 
-/// `POST /api/relations/unlink` — plain (`force: false`, the default)
-/// downgrades whatever relation(s) exist between exactly `a` and `b` to
-/// disabled via `record_identity_feedback(Unsure)`: the edge drops out of
-/// the live component but the row survives, visible as a "suggestion" one
-/// click from being restored (`link`). `force: true` instead asserts
-/// `different_identity` — a hard block the automatic dedup pipeline won't
-/// cross either, shown distinctly, one click from being softened back to a
-/// suggestion rather than trivially restored — the "shift-delete" version.
+/// `POST /api/relations/unlink` — keeps `a` and `b` apart for good
+/// (`different_identity`): no dedup pass or import joins them again, even
+/// through a third entry, until a Link between them (`musicdb::unlinks`).
+/// With `retract`, it only disables whatever links exactly `a` and `b`
+/// (`Unsure`), as if the link had never been made.
+///
 /// Operating on the literal edge (rather than "detach this entry from
-/// wherever it's attached") is what makes either correct: components form
+/// wherever it's attached") is what makes it correct: components form
 /// transitively, so the pair a UI shows as "linked" often isn't the pair
 /// holding the actual relation row — the graph view always passes the real
 /// edge endpoints here, never a guessed one.
@@ -721,13 +716,10 @@ async fn unlink_relation(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let (judgment, note) = if req.force {
-        (
-            IdentityJudgment::Different,
-            "force-unlinked (marked different) from the player UI",
-        )
+    let (judgment, note) = if req.retract {
+        (IdentityJudgment::Unsure, "link undone from the player UI")
     } else {
-        (IdentityJudgment::Unsure, "unlinked from the player UI")
+        (IdentityJudgment::Different, "unlinked from the player UI")
     };
     let feedback = NewDedupFeedback {
         entry_a: req.a,

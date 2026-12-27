@@ -688,7 +688,9 @@ export function createGraphEditor() {
     refreshAfterEdit(currentEntryId);
   }
   const linkCall = (a, b) => ({ path: "/api/relations/link", body: { a, b } });
-  const unlinkCall = (a, b, force = false) => ({ path: "/api/relations/unlink", body: { a, b, force } });
+  const unlinkCall = (a, b) => ({ path: "/api/relations/unlink", body: { a, b } });
+  // Undoes a Link without keeping the two apart, as Unlink would.
+  const retractCall = (a, b) => ({ path: "/api/relations/unlink", body: { a, b, retract: true } });
 
   document.addEventListener("keydown", (e) => {
     if (S.currentMode !== "graph" || section.hidden) return;
@@ -2320,7 +2322,7 @@ export function createGraphEditor() {
           }),
           button("Same recording instead", () => {
             touch(a, b);
-            identityEdit(`Link ${nodeName(nodeA)} and ${nodeName(nodeB)} as one recording`, linkCall(a, b), unlinkCall(a, b));
+            identityEdit(`Link ${nodeName(nodeA)} and ${nodeName(nodeB)} as one recording`, linkCall(a, b), retractCall(a, b));
           }),
           button("Cancel", () => resetSelection()),
         ])
@@ -2340,7 +2342,7 @@ export function createGraphEditor() {
       touch(a, b);
       const value = kindEl.value;
       if (value === "identity") {
-        identityEdit(`Link ${nodeName(nodeA)} and ${nodeName(nodeB)}`, linkCall(a, b), unlinkCall(a, b));
+        identityEdit(`Link ${nodeName(nodeA)} and ${nodeName(nodeB)}`, linkCall(a, b), retractCall(a, b));
       } else if (value.startsWith("edition:")) {
         if (!originalEl.value) {
           showError("Pick which entry is the original.");
@@ -2364,7 +2366,7 @@ export function createGraphEditor() {
   }
 
   // Buttons for whatever the server accepts on this edge's kind: the
-  // identity ledger's link/unlink/force-block/soften-block for
+  // identity ledger's link/unlink for
   // same_identity/variant/different_identity; remove or restore for a
   // `derived_from` row (`TOGGLE_KINDS`) or a `RELATE_KINDS` row; nothing
   // for any other kind (provider `arrangement`, pipeline-only rows).
@@ -2388,15 +2390,17 @@ export function createGraphEditor() {
         });
       if (!linked) {
         actions.appendChild(
-          identity(blocked ? "Link anyway (same identity)" : "Link (same identity)", linkCall(a, b), unlinkCall(a, b, blocked))
+          identity(
+            blocked ? "Link anyway (same identity)" : "Link (same identity)",
+            linkCall(a, b),
+            blocked ? unlinkCall(a, b) : retractCall(a, b)
+          )
         );
       }
-      if (linked) actions.appendChild(identity("Unlink", unlinkCall(a, b), linkCall(a, b)));
-      actions.appendChild(
-        blocked
-          ? identity("Soften block", unlinkCall(a, b), unlinkCall(a, b, true))
-          : identity("Force block", unlinkCall(a, b, true), linked ? linkCall(a, b) : unlinkCall(a, b))
-      );
+      // Unlink keeps them apart for good; on a suggestion it says so up front.
+      if (!blocked) {
+        actions.appendChild(identity(linked ? "Unlink" : "Keep apart", unlinkCall(a, b), linked ? linkCall(a, b) : retractCall(a, b)));
+      }
     } else if (d.kind === "different_song") {
       actions.appendChild(d.enabled ? toggle(false, "Lift block") : toggle(true, "Restore block"));
     } else if (TOGGLE_RELATION_KIND_SET.has(d.kind) || RELATE_KIND_SET.has(d.kind)) {

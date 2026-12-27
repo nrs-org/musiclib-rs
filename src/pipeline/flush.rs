@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::musicdb::{
@@ -231,6 +231,15 @@ pub async fn flush(
     //     flush whole. Otherwise a merge into or out of it (`merge_entries`
     //     re-points every pair of the losing entry) can carry an anchor pair
     //     the union-find never saw into another anchor's entry.
+    //     The same goes for the two sides of an unlink made by hand
+    //     (`musicdb::unlinks`), which nothing may put into one entry.
+    let unlinks = db.unlink_sides().await?;
+    let unlink_pairs: Vec<Pair> = unlinks.iter().flatten().flatten().cloned().collect();
+    let unlinked_entries: HashSet<i64> = db
+        .entry_ids_by_pairs(&unlink_pairs)
+        .await?
+        .into_values()
+        .collect();
     let barrier_pairs: Vec<Pair> = barrier.keys().cloned().collect();
     let barrier_entries: HashSet<i64> = db
         .entry_ids_by_pairs(&barrier_pairs)
@@ -243,7 +252,13 @@ pub async fn flush(
         .copied()
         .filter(|id| barrier_entries.contains(id))
         .collect();
-    for &id in &touched_barrier_entries {
+    let touched_unlinked: BTreeSet<i64> = existing
+        .values()
+        .flatten()
+        .copied()
+        .filter(|id| unlinked_entries.contains(id))
+        .collect();
+    for &id in touched_barrier_entries.union(&touched_unlinked) {
         for pair in db.pairs_by_entry_ids(&[id]).await? {
             existing.entry(pair.clone()).or_insert(Some(id));
             all_pairs.insert(pair);
@@ -281,6 +296,13 @@ pub async fn flush(
         uf.make_set(pair);
         uf.set_label(pair, id.clone());
     }
+    for (i, sides) in unlinks.iter().enumerate() {
+        for (side, pairs) in sides.iter().enumerate() {
+            for pair in pairs.iter().filter(|p| all_pairs.contains(p)) {
+                uf.set_side(pair, (i, side));
+            }
+        }
+    }
     // Force-union every pair that shares an anchor label and is present in
     // all_pairs. This makes an anchor a positive merge directive: listing two
     // pairs under one anchor merges them even when no URL cross-linking
@@ -298,13 +320,32 @@ pub async fn flush(
             let _ = uf.union(&mates[0], &mates[i]);
         }
     }
+    // An entry holding a side of an unlink stays as it is before any new
+    // link is read, so none can pull a pair of it across.
+    let mut kept: BTreeMap<i64, BTreeSet<&Pair>> = BTreeMap::new();
+    for (pair, id) in &existing {
+        if let Some(id) = id
+            && unlinked_entries.contains(id)
+            && !regrouped.contains_key(id)
+        {
+            kept.entry(*id).or_default().insert(pair);
+        }
+    }
+    for group in kept.values() {
+        let mut group = group.iter();
+        let first = group.next().expect("an entry kept has a pair");
+        for pair in group {
+            let _ = uf.union(first, pair);
+        }
+    }
     // Process is_rel in a stable order so the (arbitrary) assignment of any
     // unclaimed shared node is deterministic across runs.
     let mut is_rel_sorted: Vec<(&Pair, &Pair)> = is_rel.iter().map(|r| (&r.a, &r.b)).collect();
     is_rel_sorted.sort();
     for &(a, b) in &is_rel_sorted {
-        if let Err((la, lb)) = uf.union(a, b) {
-            debug!(
+        match uf.union(a, b) {
+            Ok(()) => {}
+            Err(Refused::Anchors(la, lb)) => debug!(
                 "dedup: kept anchors {:?}/{} and {:?}/{} apart (group '{}') — cut edge {}:{} <-> {}:{}",
                 la.1,
                 group_names.get(la.0).map_or("?", |s| s.as_str()),
@@ -315,7 +356,11 @@ pub async fn flush(
                 a.1,
                 b.0,
                 b.1,
-            );
+            ),
+            Err(Refused::Unlinked) => info!(
+                "dedup: unlinked by hand — cut edge {}:{} <-> {}:{}",
+                a.0, a.1, b.0, b.1
+            ),
         }
     }
     let mut existing_groups: HashMap<i64, Vec<Pair>> = HashMap::new();
@@ -694,6 +739,11 @@ pub async fn flush(
     db.delete_orphan_entries().await?;
 
     let touched: std::collections::HashSet<i64> = class_to_entry.values().copied().collect();
+    // A split moves pairs to entries the unlink's rows don't name.
+    if final_flush && !unlinks.is_empty() {
+        db.sync_unlink_blocks().await?;
+    }
+
     Ok(touched)
 }
 
@@ -1160,6 +1210,16 @@ struct UnionFind {
     /// Anchor label per set, keyed by root. Reading is always via `find`, so
     /// stale entries left on former roots after a union are never observed.
     labels: HashMap<Pair, AnchorId>,
+    /// Per set, keyed by root: the sides of hand-made unlinks it holds, as
+    /// `(unlink, side)`. A set never holds both sides of one.
+    sides: HashMap<Pair, HashSet<(usize, usize)>>,
+}
+
+/// Why a union was refused.
+#[derive(Debug)]
+enum Refused {
+    Anchors(AnchorId, AnchorId),
+    Unlinked,
 }
 
 impl UnionFind {
@@ -1168,7 +1228,15 @@ impl UnionFind {
             parent: HashMap::new(),
             rank: HashMap::new(),
             labels: HashMap::new(),
+            sides: HashMap::new(),
         }
+    }
+
+    /// Put `pair`'s set on one side of an unlink. Call after `make_set`,
+    /// before any union.
+    fn set_side(&mut self, pair: &Pair, side: (usize, usize)) {
+        let root = self.find(pair);
+        self.sides.entry(root).or_default().insert(side);
     }
 
     fn make_set(&mut self, pair: &Pair) {
@@ -1198,10 +1266,10 @@ impl UnionFind {
         root
     }
 
-    /// Union `a` and `b`. Refused (returns `Err` with the two conflicting
-    /// anchors) if their sets carry different anchor labels — that is what keeps
-    /// declared-distinct entities in separate equivalence classes.
-    fn union(&mut self, a: &Pair, b: &Pair) -> Result<(), (AnchorId, AnchorId)> {
+    /// Union `a` and `b`. Refused if their sets carry different anchor
+    /// labels, which keeps declared-distinct entities in separate classes, or
+    /// the two sides of an unlink.
+    fn union(&mut self, a: &Pair, b: &Pair) -> Result<(), Refused> {
         let ra = self.find(a);
         let rb = self.find(b);
         if ra == rb {
@@ -1212,11 +1280,19 @@ impl UnionFind {
         if let (Some(la), Some(lb)) = (&la, &lb)
             && la != lb
         {
-            return Err((la.clone(), lb.clone()));
+            return Err(Refused::Anchors(la.clone(), lb.clone()));
+        }
+        if let (Some(sa), Some(sb)) = (self.sides.get(&ra), self.sides.get(&rb))
+            && sa.iter().any(|&(i, side)| sb.contains(&(i, 1 - side)))
+        {
+            return Err(Refused::Unlinked);
         }
         let rank_a = self.rank.get(&ra).copied().unwrap_or(0);
         let rank_b = self.rank.get(&rb).copied().unwrap_or(0);
         let (winner, loser) = if rank_a >= rank_b { (ra, rb) } else { (rb, ra) };
+        if let Some(moved) = self.sides.remove(&loser) {
+            self.sides.entry(winner.clone()).or_default().extend(moved);
+        }
         self.parent.insert(loser, winner.clone());
         if rank_a == rank_b {
             *self.rank.entry(winner.clone()).or_insert(0) += 1;
@@ -2705,6 +2781,73 @@ mod tests {
         state.push_is_rel(s1.clone(), s2.clone(), s1.clone(), Fetch);
         flush(Arc::new(state), &[], &db, &config, None, true).await?;
         assert_ne!(entry_of(&db, &orig).await?, entry_of(&db, &club).await?);
+        Ok(())
+    }
+
+    /// A link a provider states can't pull the sides of an unlink into one
+    /// entry, also through a new pair, until a person links them.
+    #[tokio::test]
+    async fn unlinked_entries_never_merge_on_provider_links() -> anyhow::Result<()> {
+        use LinkVia::Fetch;
+        let (a, b, s1, s2, bridge) = (p("a"), p("b"), p("s1"), p("s2"), p("bridge"));
+        let db = MusicDb::new("sqlite::memory:").await?;
+        for (main, other) in [(&a, &s1), (&b, &s2)] {
+            let state = State::new();
+            state.insert_metadata(main.clone(), track_metadata());
+            state.push_is_rel(main.clone(), other.clone(), main.clone(), Fetch);
+            flush(
+                Arc::new(state),
+                &[],
+                &db,
+                &DedupConfig::default(),
+                None,
+                true,
+            )
+            .await?;
+        }
+        let ids = (entry_of(&db, &a).await?, entry_of(&db, &b).await?);
+        let judge = async |judgment| {
+            db.record_identity_feedback(crate::musicdb::NewDedupFeedback {
+                entry_a: ids.0,
+                entry_b: ids.1,
+                judgment,
+                origin: "manual".into(),
+                model_version: None,
+                probability: None,
+                candidate_channels: None,
+                features: None,
+                evidence: None,
+                note: None,
+                supersedes_id: None,
+            })
+            .await
+        };
+        judge(crate::musicdb::IdentityJudgment::Different).await?;
+
+        let flush_links = async || {
+            let state = State::new();
+            state.insert_metadata(bridge.clone(), track_metadata());
+            for other in [&s1, &s2] {
+                state.push_is_rel(bridge.clone(), other.clone(), bridge.clone(), Fetch);
+            }
+            flush(
+                Arc::new(state),
+                &[],
+                &db,
+                &DedupConfig::default(),
+                None,
+                true,
+            )
+            .await
+        };
+        flush_links().await?;
+        assert_eq!((entry_of(&db, &a).await?, entry_of(&db, &b).await?), ids);
+        assert_eq!(entry_of(&db, &s1).await?, ids.0);
+        assert_eq!(entry_of(&db, &s2).await?, ids.1);
+
+        judge(crate::musicdb::IdentityJudgment::Same).await?;
+        flush_links().await?;
+        assert_eq!(entry_of(&db, &a).await?, entry_of(&db, &b).await?);
         Ok(())
     }
 

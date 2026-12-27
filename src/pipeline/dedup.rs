@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::musicdb::{BarrierGroupRow, LINKS_COMPLETE, MusicDb};
+use crate::musicdb::{BarrierGroupRow, LINKS_COMPLETE, MusicDb, UNLINK_ORIGIN};
 use crate::providers::FetchProvider;
 use crate::providers::types::EntryFetchOptionsPool;
 use serde::Deserialize;
@@ -99,6 +99,8 @@ impl DedupConfig {
                 .barrier_groups()
                 .await?
                 .into_iter()
+                // An unlink's record, not a barrier: see `musicdb::unlinks`.
+                .filter(|g| g.origin != UNLINK_ORIGIN)
                 .map(BarrierGroup::from)
                 .collect(),
         })

@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use hyper::StatusCode;
 use musiclib_rs::{
-    musicdb::{BarrierGroupRow, LINKS_COMPLETE, MusicDb},
+    musicdb::{BarrierGroupRow, LINKS_COMPLETE, MusicDb, UNLINK_ORIGIN},
     pipeline::dedup::regroup_entries,
 };
 use serde::Deserialize;
@@ -77,6 +77,10 @@ async fn names_of(db: &MusicDb, pairs: &[Pair]) -> anyhow::Result<HashMap<Pair, 
 async fn barriers_touching(db: &MusicDb, pairs: &HashSet<Pair>) -> anyhow::Result<Vec<Value>> {
     let mut out = Vec::new();
     for group in db.barrier_groups().await? {
+        // An unlink's record; the graph's Link undoes it.
+        if group.origin == UNLINK_ORIGIN {
+            continue;
+        }
         if !group.anchors.values().flatten().any(|p| pairs.contains(p)) {
             continue;
         }
@@ -233,7 +237,27 @@ async fn split_entry(
     for g in &groups {
         entry_ids.push(db.find_entry_id_by_pair(&g[0].0, &g[0].1).await?);
     }
+    keep_apart(db, &entry_ids.iter().flatten().copied().collect::<Vec<_>>()).await?;
     Ok(json!({ "barrier_id": barrier_id, "entry_ids": entry_ids }))
+}
+
+/// The barrier keeps the parts' own pairs out of one entry; this also keeps
+/// the parts from being linked again through a third entry.
+async fn keep_apart(db: &MusicDb, entry_ids: &[i64]) -> anyhow::Result<()> {
+    let types: HashMap<i64, _> = db
+        .entry_rows_by_ids(entry_ids)
+        .await?
+        .into_iter()
+        .map(|e| (e.id, e.entry_type))
+        .collect();
+    for (i, &a) in entry_ids.iter().enumerate() {
+        for &b in &entry_ids[i + 1..] {
+            if a != b && types.get(&a) == types.get(&b) {
+                db.block_identity(a, b).await?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `DELETE /api/barriers/{id}`.
@@ -268,6 +292,16 @@ async fn remove(state: &Arc<AppState>, id: i64) -> anyhow::Result<Option<Value>>
     }
     entries.sort_unstable();
     entries.dedup();
+    // Undoing the Unmerge also drops what kept its parts apart.
+    let mut parts = Vec::new();
+    for pairs in group.anchors.values() {
+        let mut part = HashSet::new();
+        for pair in pairs {
+            part.extend(db.find_entry_id_by_pair(&pair.0, &pair.1).await?);
+        }
+        parts.push(part);
+    }
+    db.lift_identity_blocks(&parts).await?;
     regroup_entries(&state.providers, db, &entries, &[]).await?;
     let mut now: Vec<i64> = Vec::new();
     for pair in group.anchors.values().flatten() {

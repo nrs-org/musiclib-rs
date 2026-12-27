@@ -73,3 +73,8 @@ Fixes for the soft layer are lighter. On an entry's **Graph** tab:
 - **Add relation** says "this is a cover (or remix, and so on) of that entry".
 
 Both can be undone at any time.
+
+**Unlink** on a link in the graph is different: it's your word that the two
+are not the same. They stay apart for good, also when a third entry matches
+both, and when a source says they're one. Only you can take that back, with
+**Link** on the same line.

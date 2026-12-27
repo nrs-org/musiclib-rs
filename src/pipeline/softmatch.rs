@@ -1385,6 +1385,36 @@ impl RunIdentity<'_> {
     }
 }
 
+/// The cannot-links between a run's identity clusters, kept up to date as the
+/// run joins them.
+struct ClusterBlocks(HashMap<i64, HashSet<i64>>);
+
+impl ClusterBlocks {
+    fn new(identity: &SoftIdentityProjection) -> Self {
+        let mut apart: HashMap<i64, HashSet<i64>> = HashMap::new();
+        for &(a, b) in identity.cannot_pairs() {
+            apart.entry(a).or_default().insert(b);
+            apart.entry(b).or_default().insert(a);
+        }
+        Self(apart)
+    }
+
+    fn between(&self, a: i64, b: i64) -> bool {
+        self.0.get(&a).is_some_and(|others| others.contains(&b))
+    }
+
+    /// Cluster `gone` became part of `root`.
+    fn join(&mut self, root: i64, gone: i64) {
+        for other in self.0.remove(&gone).unwrap_or_default() {
+            if let Some(back) = self.0.get_mut(&other) {
+                back.remove(&gone);
+                back.insert(root);
+            }
+            self.0.entry(root).or_default().insert(other);
+        }
+    }
+}
+
 /// Run the script's optional `refine(ctx, items) -> array` hook over every
 /// non-DISTINCT verdict, in chunks. Each item is `#{a, b, verdict}`; the
 /// script returns one verdict map per item (`item.verdict`, or `()`, keeps
@@ -3866,7 +3896,15 @@ async fn score_candidates(
     let mut merges: Vec<usize> = (0..verdicts.len())
         .filter(|&i| matches!(verdicts[i].verdict, Verdict::Merge { .. }))
         .collect();
-    merges.sort_by_key(|&i| strength(&verdicts[i].verdict));
+    merges.sort_by_key(|&i| {
+        let (a, b, _) = &to_score[i];
+        (
+            strength(&verdicts[i].verdict),
+            candidate_pair(a.entry_id, b.entry_id),
+        )
+    });
+    let mut apart = ClusterBlocks::new(soft_identity);
+    let mut blocked = 0usize;
     let mut guard = track_merge_guard(db, known, &entries, &to_score, &verdicts, &merges).await?;
     let (mut same_disc, mut outvoted) = (0usize, 0usize);
     for (done, &i) in merges.iter().enumerate() {
@@ -3881,6 +3919,13 @@ async fn score_candidates(
         }
         let (ea, eb, channels) = &to_score[i];
         let (ra, rb) = (run.find(ea.entry_id), run.find(eb.entry_id));
+        // Merges come strongest first, so the one that would complete a path
+        // between two entries kept apart is the weakest link on it.
+        if ra != rb && apart.between(ra, rb) {
+            blocked += 1;
+            verdicts[i].verdict = Verdict::Distinct;
+            continue;
+        }
         // The votes against an album merge are the title-based verdicts it
         // overrides.
         if ra != rb
@@ -3913,9 +3958,13 @@ async fn score_candidates(
             parents.merge(known.canon(ea.entry_id), known.canon(eb.entry_id));
             run.union(ea.entry_id, eb.entry_id);
             let root = run.find(ea.entry_id);
+            apart.join(root, if root == ra { rb } else { ra });
             guard.join(root, if root == ra { rb } else { ra });
         }
         count(&mut stats, &ea.entry_type, &verdict);
+    }
+    if blocked > 0 {
+        info!("{blocked} merge(s) dropped: they would join entries kept apart");
     }
     if same_disc + outvoted > 0 {
         info!(
@@ -5378,6 +5427,69 @@ mod tests {
             edition_pairs(detached).await.is_empty(),
             "blocked by different_song"
         );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Entries unlinked by hand stay apart through a third entry, both in
+    /// an incremental pass and in a full rerun.
+    #[tokio::test]
+    async fn passes_never_join_entries_unlinked_by_hand() {
+        let dir = std::env::temp_dir().join(format!("unlinked-pass-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("match.rhai");
+        std::fs::write(&path, r#"fn decide(ctx, a, b) { merge(0.99, "same") }"#).unwrap();
+        let config = SoftMatchConfig {
+            script_path: path.display().to_string(),
+            apply_relates: true,
+            embed_db_path: None,
+            embed_dim: 256,
+            embed_k: 20,
+            embed_sim_threshold: 0.45,
+            embed_max_pages: 1,
+            candidate_max_block: 50,
+            candidate_ngram_k: 30,
+            verbose_decisions: false,
+            http_client: None,
+            progress: None,
+        };
+        for full in [false, true] {
+            let db = MusicDb::new("sqlite::memory:").await.unwrap();
+            let a = insert_track(&db, "spotify", "a", "Session", 200_000).await;
+            let b = insert_track(&db, "youtube", "b", "Session", 200_000).await;
+            db.record_identity_feedback(NewDedupFeedback {
+                entry_a: a,
+                entry_b: b,
+                judgment: IdentityJudgment::Different,
+                origin: "manual".into(),
+                model_version: None,
+                probability: None,
+                candidate_channels: None,
+                features: None,
+                evidence: None,
+                note: None,
+                supersedes_id: None,
+            })
+            .await
+            .unwrap();
+            let new = insert_track(&db, "soundcloud", "c", "Session", 200_000).await;
+            backfill_block_key_index(&db).await.unwrap();
+            if full {
+                match_db(&db, &DedupConfig::default(), &[], &config)
+                    .await
+                    .unwrap();
+            } else {
+                match_entries(&db, &[new].into(), &DedupConfig::default(), &[], &config)
+                    .await
+                    .unwrap();
+            }
+            let identity = db.soft_identity_projection().await.unwrap();
+            assert!(!identity.are_same(a, b), "full: {full}");
+            assert!(identity.are_same(a, new), "full: {full}");
+            assert!(
+                identity.conflicts.is_empty(),
+                "the second link isn't written"
+            );
+        }
         std::fs::remove_dir_all(dir).ok();
     }
 

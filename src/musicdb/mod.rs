@@ -15,6 +15,7 @@ pub mod edge;
 pub mod listening;
 
 pub use edge::{EDGE_ID_BASE, EdgeOpRecord, RejectedEdgeOp};
+pub use unlinks::{UNLINK_ORIGIN, UnlinkMigration, UnlinkSides};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -578,6 +579,7 @@ mod playlists;
 mod promote;
 mod roots;
 mod songs;
+mod unlinks;
 pub use batch::{FetchedPair, NewChildEdge, StubPair};
 pub use credits::CreditKey;
 pub use discography::{CreditFact, ListingFact, SourceFact};
@@ -865,7 +867,6 @@ impl SoftIdentityProjection {
     }
 
     /// Component pairs a cannot-link row keeps apart.
-    #[cfg(test)]
     pub(crate) fn cannot_pairs(&self) -> &HashSet<(i64, i64)> {
         &self.cannot_components
     }
@@ -4310,6 +4311,24 @@ impl MusicDb {
             ));
         }
         let (entry_a, entry_b) = ordered_pair(feedback.entry_a, feedback.entry_b);
+        let manual = unlinks::is_manual(&feedback.origin);
+        // What a person's Link joins: the two sides as they show now.
+        let sides = if manual && feedback.judgment == IdentityJudgment::Same {
+            let (shown, _) = self.display_projections_region(&[entry_a, entry_b]).await?;
+            Some([entry_a, entry_b].map(|id| {
+                let members = shown
+                    .component_of(id)
+                    .and_then(|c| shown.members_by_component.get(&c));
+                members
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .chain([id])
+                    .collect::<HashSet<i64>>()
+            }))
+        } else {
+            None
+        };
         let txn = begin_write(&self.db).await?;
         let left = entry::Entity::find_by_id(entry_a).one(&txn).await?;
         let right = entry::Entity::find_by_id(entry_b).one(&txn).await?;
@@ -4356,17 +4375,33 @@ impl MusicDb {
         .await?;
         match feedback.judgment {
             IdentityJudgment::Same => {
-                upsert_relation_on(
-                    &txn,
-                    entry_a,
-                    entry_b,
-                    SAME_IDENTITY,
-                    1.0,
-                    &relation_origin,
-                    None,
-                )
-                .await?;
-                set_relation_enabled_on(&txn, entry_a, entry_b, DIFFERENT_IDENTITY, false).await?;
+                if let Some([a, b]) = &sides {
+                    unlinks::lift_blocks_on(&txn, a, b).await?;
+                }
+                // The matcher never lifts a block; only a person's Link does.
+                let blocked = !manual
+                    && entry_relation::Entity::find()
+                        .filter(entry_relation::Column::EntryA.eq(entry_a))
+                        .filter(entry_relation::Column::EntryB.eq(entry_b))
+                        .filter(entry_relation::Column::Kind.eq(DIFFERENT_IDENTITY))
+                        .filter(entry_relation::Column::Enabled.eq(true))
+                        .one(&txn)
+                        .await?
+                        .is_some();
+                if !blocked {
+                    upsert_relation_on(
+                        &txn,
+                        entry_a,
+                        entry_b,
+                        SAME_IDENTITY,
+                        1.0,
+                        &relation_origin,
+                        None,
+                    )
+                    .await?;
+                    set_relation_enabled_on(&txn, entry_a, entry_b, DIFFERENT_IDENTITY, false)
+                        .await?;
+                }
             }
             IdentityJudgment::Different => {
                 upsert_relation_on(
@@ -4380,6 +4415,10 @@ impl MusicDb {
                 )
                 .await?;
                 set_relation_enabled_on(&txn, entry_a, entry_b, SAME_IDENTITY, false).await?;
+                set_relation_enabled_on(&txn, entry_a, entry_b, "variant", false).await?;
+                if manual {
+                    unlinks::record_unlink_on(&txn, entry_a, entry_b).await?;
+                }
             }
             IdentityJudgment::Unsure => {
                 // A full retraction: clear every kind of active confirmation
