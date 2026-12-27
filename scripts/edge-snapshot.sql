@@ -111,6 +111,19 @@ INSERT INTO credit_edit(source, identifier, artist_source, artist_identifier, ro
     SELECT source, identifier, artist_source, artist_identifier, role, action
     FROM temp.pc_hidden_credit;
 
+-- Credits read from descriptions (src/musicdb/description_credits.rs).
+-- `pc_description_credit` is set up by edge-sync.py.
+CREATE TABLE description_credit (
+    source TEXT NOT NULL, identifier TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL,
+    artist_source TEXT, artist_identifier TEXT, label TEXT NOT NULL, line TEXT NOT NULL,
+    weak INTEGER NOT NULL, batch TEXT NOT NULL, created_at INTEGER NOT NULL,
+    PRIMARY KEY (source, identifier, role, name)
+);
+INSERT INTO description_credit
+    SELECT source, identifier, role, name, artist_source, artist_identifier, label, line,
+           weak, batch, created_at
+    FROM temp.pc_description_credit;
+
 CREATE TABLE image (pair_id INTEGER PRIMARY KEY, url TEXT, width INTEGER, height INTEGER, origin TEXT);
 INSERT INTO image
     SELECT p.id, i.url, i.width, i.height, i.origin

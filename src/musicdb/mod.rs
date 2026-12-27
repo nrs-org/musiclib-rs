@@ -572,6 +572,7 @@ mod dedup_block_key {
 // tombstones the decision without losing history.
 mod batch;
 mod credits;
+mod description_credits;
 mod discography;
 mod display_groups;
 mod jobs;
@@ -582,6 +583,7 @@ mod songs;
 mod unlinks;
 pub use batch::{FetchedPair, NewChildEdge, StubPair};
 pub use credits::CreditKey;
+pub use description_credits::{ArtistName, DescriptionCredit};
 pub use discography::{CreditFact, ListingFact, SourceFact};
 pub use display_groups::DisplayGroups;
 pub use jobs::JobRunRow;
@@ -2441,6 +2443,7 @@ impl MusicDb {
         sea_orm::ConnectionTrait::execute_unprepared(&db, &display_groups::schema_sql()).await?;
         sea_orm::ConnectionTrait::execute_unprepared(&db, credits::SCHEMA).await?;
         sea_orm::ConnectionTrait::execute_unprepared(&db, promote::SCHEMA).await?;
+        sea_orm::ConnectionTrait::execute_unprepared(&db, description_credits::SCHEMA).await?;
         let mdb = Self {
             db,
             write_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),

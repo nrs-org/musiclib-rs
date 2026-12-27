@@ -195,6 +195,10 @@ VocaDB, UtaiteDB and TouhouDB credits keep the site's role text, mostly
 cover's original version carry `"inherited": true`; both are absent otherwise.
 A role also stated by another source drops the marks. See [VocaDB](VOCADB.md).
 
+Roles no source states may come from video descriptions, with
+`"from_description": true` (and `"weak_label": true` for a bare "Music:"). See
+[description credits](description-credits.md).
+
 The MusicBrainz lookup and relationship fields follow the
 [API documentation](https://musicbrainz.org/doc/MusicBrainz_API#Relationships).
 The real `work_beautiful_circle.json` fixture was recorded from

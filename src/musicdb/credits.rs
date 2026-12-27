@@ -137,6 +137,9 @@ impl MusicDb {
     /// Give an edge snapshot made before credit edits an empty set of them.
     pub async fn ensure_edge_credits(&self) -> Result<(), Error> {
         self.db.execute_unprepared(EDGE_SCHEMA).await?;
+        self.db
+            .execute_unprepared(super::description_credits::SCHEMA)
+            .await?;
         Ok(())
     }
 

@@ -34,8 +34,9 @@ clears that backlog in three nights; later nights are small).
    sources. Songs whose ISRC only the import told are searched afterwards.
 3. Links the Topic video to the song (`same_identity`, origin
    `isrc_search`), unless any relation between them says they differ.
-4. Hook for later: `read_description_credits` (an LLM reading ordinary
-   video descriptions). Topic descriptions are already parsed.
+4. When turned on, an LLM reads new ordinary video descriptions for credits
+   ([description credits](description-credits.md)). Topic descriptions are
+   already parsed.
 
 No soft-dedup runs per song. The update runs one pass at the end, over what
 the roots and the promotion changed.

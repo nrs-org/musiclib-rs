@@ -200,6 +200,8 @@ export function fillRoleCredits(container, roles) {
       if (item.sources && item.sources.length) tipParts.push(item.sources.map((s) => (s === "manual" ? "added by you" : s)).join(", "));
       if (item.inherited) tipParts.push("from the original song");
       if (item.guessed) tipParts.push("guessed: the source names no role");
+      if (item.from_description) tipParts.push("read from the video's description");
+      if (item.weak_label) tipParts.push("from a bare \"Music:\", which may name the band");
       if (tipParts.length) link.title = tipParts.join(" · ");
       const person = el("span", { className: "role-credit-person inline" }, [link]);
       if (item.attributes && item.attributes.length) {
@@ -207,6 +209,9 @@ export function fillRoleCredits(container, roles) {
       }
       if (item.guessed) {
         person.appendChild(el("span", { className: "role-credit-guessed font-sans text-[11px] text-base-content/48 ml-0.5", text: "?", title: link.title }));
+      }
+      if (item.from_description) {
+        person.appendChild(el("span", { className: "role-credit-attr font-sans text-[11px] text-base-content/48 ml-1", text: item.weak_label ? "from description?" : "from description", title: link.title }));
       }
       dd.appendChild(person);
     }

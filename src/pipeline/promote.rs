@@ -887,15 +887,6 @@ async fn link_topic(db: &MusicDb, song: i64, url: &str) -> anyhow::Result<bool> 
     Ok(true)
 }
 
-/// Where credits from the ordinary video's description will be read by an
-/// LLM (a later task): after the songs are imported, so their videos and
-/// descriptions are in the library and the HTTP cache, and before the soft
-/// dedup pass, so it sees those credits. Topic descriptions are already
-/// parsed by the YouTube provider. `songs` are the promoted entries.
-pub async fn read_description_credits(_db: &MusicDb, _songs: &[i64]) -> anyhow::Result<()> {
-    Ok(())
-}
-
 /// Imports `selection`'s songs. Runs no soft-dedup: the caller does, once.
 pub async fn promote(
     ctx: PromoteContext<'_>,
@@ -1044,7 +1035,6 @@ pub async fn promote(
             .notes
             .push("the YouTube Music helper didn't answer".to_string());
     }
-    read_description_credits(ctx.db, &report.promoted_ids).await?;
     info!(
         "promoted {} of {} song(s) ({} failed, {} deferred, {} Topic video(s))",
         report.promoted, report.selected, report.failed, report.deferred, report.topic_found

@@ -32,6 +32,7 @@ use tracing::{info, warn};
 
 use super::{
     dedup::DedupConfig,
+    description_credits::{self, NightlyReport},
     ingest::ingest_entries,
     promote::{self, PromoteContext, PromoteReport},
     softmatch::{SoftMatchConfig, match_changed_entries_offloaded},
@@ -153,6 +154,9 @@ pub struct UpdateReport {
     pub youtube_units_today: Option<u64>,
     /// Name-only songs given full data; `None` when the step didn't run.
     pub promoted: Option<PromoteReport>,
+    /// Credits read from new descriptions; `None` when that's off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description_credits: Option<NightlyReport>,
 }
 
 /// Run the update over `roots` (the caller picks them: every enabled one,
@@ -316,6 +320,13 @@ pub async fn run_update(
         },
     };
 
+    // Part of the promotion step: after the imports, for what they fetched.
+    // It never fails the update.
+    let description_credits = match &ctx.promote {
+        None => None,
+        Some(_) => description_credits::nightly_step(ctx.db, &ctx.http, now).await,
+    };
+
     if let Some(cfg) = ctx.soft_cfg {
         step(UpdateStep::SoftDedup);
         let mut cfg = cfg.clone();
@@ -353,6 +364,7 @@ pub async fn run_update(
         youtube_units,
         youtube_units_today,
         promoted,
+        description_credits,
     })
 }
 

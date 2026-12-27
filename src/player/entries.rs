@@ -13,7 +13,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::musicdb::{EditionProjection, MusicDb, SoftIdentityProjection};
+use crate::musicdb::{DescriptionCredit, EditionProjection, MusicDb, SoftIdentityProjection};
 use serde::Serialize;
 
 use crate::pipeline::softmatch::compact_normalized;
@@ -362,6 +362,14 @@ pub struct RoleCredit {
     /// Only known from the song's original version.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub inherited: bool,
+    /// Read by an LLM from a video's description; no provider states the
+    /// role.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub from_description: bool,
+    /// A `from_description` composer from a bare "Music:", which often names
+    /// the band, not the writer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub weak_label: bool,
 }
 
 pub fn role_sort_rank(role: &str) -> usize {
@@ -393,7 +401,7 @@ pub fn role_sort_rank(role: &str) -> usize {
 
 /// A name for comparing how sources write it: width, case, spaces and
 /// punctuation don't count.
-fn name_key(name: &str) -> String {
+pub(crate) fn name_key(name: &str) -> String {
     compact_normalized(name.strip_suffix(" - Topic").unwrap_or(name))
 }
 
@@ -404,6 +412,15 @@ fn name_key(name: &str) -> String {
 /// credited artists goes by it, or else one of their members; otherwise it is
 /// shown without one.
 pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<RoleCredit>> {
+    role_credits(db, entry_id, true).await
+}
+
+/// [`entry_role_credits`], with or without what was read from descriptions.
+pub(crate) async fn role_credits(
+    db: &MusicDb,
+    entry_id: i64,
+    descriptions: bool,
+) -> anyhow::Result<Vec<RoleCredit>> {
     let members = component_members(db, entry_id).await?;
     let sources = db.source_rows_by_entry_ids(&members).await?;
     let mut pairs: Vec<(String, String)> = sources
@@ -419,13 +436,20 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
     if pairs.is_empty() {
         return Ok(Vec::new());
     }
+    let described = if descriptions {
+        db.description_credits(&pairs).await?
+    } else {
+        Vec::new()
+    };
+    // Whether a name stated as text has to be recognised.
+    let named = !text_credits.is_empty() || !described.is_empty();
 
     let mut rows: Vec<_> = db
         .credit_rows_for_track_pairs(&pairs)
         .await?
         .into_iter()
         // The main artists are only here to recognise names in text.
-        .filter(|row| !row.main_artist || !text_credits.is_empty())
+        .filter(|row| !row.main_artist || named)
         .map(|row| {
             let extra = row
                 .extra
@@ -435,7 +459,7 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
             (row, extra)
         })
         .collect();
-    if rows.is_empty() && text_credits.is_empty() {
+    if rows.is_empty() && !named {
         return Ok(Vec::new());
     }
 
@@ -521,12 +545,14 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
                     sources: vec![source.to_owned()],
                     guessed,
                     inherited,
+                    from_description: false,
+                    weak_label: false,
                 });
             }
         }
     }
 
-    if !text_credits.is_empty() {
+    if named {
         let credited = CreditedArtists::load(db, artists.values())
             .await?
             .named(db)
@@ -544,6 +570,27 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
                 &mut out,
             );
         }
+        if !described.is_empty() {
+            let pairs: Vec<_> = described.iter().filter_map(|c| c.artist.clone()).collect();
+            let entry_of_pair: HashMap<_, _> = db
+                .source_rows_for_pairs(&pairs)
+                .await?
+                .into_iter()
+                .map(|s| ((s.source, s.identifier), s.entry_id))
+                .collect();
+            let ids: Vec<i64> = entry_of_pair.values().copied().collect();
+            let mut known = entry_summaries(db, &ids).await?;
+            known.retain(|_, a| a.entry_type == "artist");
+            add_description_credits(&described, &hidden, &mut out, |c| {
+                // Someone on the song first, else the only one so named.
+                credited.find(&c.name, &here).or_else(|| {
+                    c.artist
+                        .as_ref()
+                        .and_then(|pair| entry_of_pair.get(pair))
+                        .and_then(|id| known.get(id))
+                })
+            });
+        }
     }
 
     out.sort_by(|a, b| {
@@ -555,6 +602,29 @@ pub async fn entry_role_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<V
                     .cmp(&b.role.to_ascii_lowercase())
             })
     });
+    Ok(out)
+}
+
+/// The roles a description's credit can't add on `entry_id`'s song: those
+/// the user or a provider states, and those the user hid a credit of.
+pub(crate) async fn stated_roles_of(
+    db: &MusicDb,
+    entry_id: i64,
+) -> anyhow::Result<HashSet<String>> {
+    let mut out: HashSet<String> = role_credits(db, entry_id, false)
+        .await?
+        .into_iter()
+        .map(|c| c.role.to_ascii_lowercase())
+        .collect();
+    let members = component_members(db, entry_id).await?;
+    let pairs: Vec<(String, String)> = db
+        .source_rows_by_entry_ids(&members)
+        .await?
+        .into_iter()
+        .map(|s| (s.source, s.identifier))
+        .collect();
+    let hidden = HiddenRoles::load(db, &pairs).await?;
+    out.extend(hidden.roles.into_iter().map(|(role, _)| role));
     Ok(out)
 }
 
@@ -579,6 +649,13 @@ pub struct HiddenRoles {
 }
 
 impl HiddenRoles {
+    /// Whether the user hid anyone's `role` here.
+    fn hides_role(&self, role: &str) -> bool {
+        self.roles
+            .iter()
+            .any(|(hidden, _)| hidden.eq_ignore_ascii_case(role))
+    }
+
     pub async fn load(db: &MusicDb, pairs: &[(String, String)]) -> anyhow::Result<Self> {
         let keys = db.hidden_credits(pairs).await?;
         if keys.is_empty() {
@@ -683,6 +760,50 @@ fn add_text_credit<'a>(
             sources: vec![source.to_owned()],
             guessed: false,
             inherited: false,
+            from_description: false,
+            weak_label: false,
+        });
+    }
+}
+
+/// Adds the credits read from descriptions, for the roles nothing else
+/// states: the user's edits and every provider come first. A role the user
+/// hid a credit of is theirs too.
+fn add_description_credits<'a>(
+    described: &[DescriptionCredit],
+    hidden: &HiddenRoles,
+    out: &mut Vec<RoleCredit>,
+    artist_of: impl Fn(&DescriptionCredit) -> Option<&'a EntrySummary>,
+) {
+    let stated: HashSet<String> = out.iter().map(|c| c.role.to_ascii_lowercase()).collect();
+    for credit in described {
+        if stated.contains(&credit.role) || hidden.hides_role(&credit.role) {
+            continue;
+        }
+        let artist = artist_of(credit);
+        let artist_id = artist.map(canonical_id);
+        let key = name_key(&credit.name);
+        let known = out.iter_mut().find(|c| {
+            c.role == credit.role
+                && (artist_id.is_some() && c.artist_id == artist_id || name_key(&c.name) == key)
+        });
+        if let Some(known) = known {
+            known.weak_label &= credit.weak;
+            continue;
+        }
+        out.push(RoleCredit {
+            artist_id,
+            name: credit.name.clone(),
+            artist_name: artist
+                .and_then(|a| a.title.clone())
+                .unwrap_or_else(|| credit.name.clone()),
+            role: credit.role.clone(),
+            attributes: Vec::new(),
+            sources: vec!["description".to_owned()],
+            guessed: false,
+            inherited: false,
+            from_description: true,
+            weak_label: credit.weak,
         });
     }
 }

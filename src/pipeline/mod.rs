@@ -5,6 +5,7 @@
 mod album_load;
 mod album_match;
 pub mod dedup;
+pub mod description_credits;
 pub mod embedding;
 mod embedding_gpu;
 #[cfg(feature = "ffi")]

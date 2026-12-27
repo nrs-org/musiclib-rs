@@ -101,6 +101,14 @@ def hidden_credits(db):
     return "SELECT NULL AS source, NULL AS identifier, NULL AS artist_source, NULL AS artist_identifier, NULL AS role, NULL AS action WHERE 0"
 
 
+def description_credits(db):
+    """Credits read from descriptions, or no rows from a PC whose server predates them."""
+    columns = "source, identifier, role, name, artist_source, artist_identifier, label, line, weak, batch, created_at".split(", ")
+    if db.execute("SELECT 1 FROM pc.sqlite_master WHERE type = 'table' AND name = 'description_credit'").fetchone():
+        return f"SELECT {', '.join(columns)} FROM pc.description_credit"
+    return "SELECT " + ", ".join(f"NULL AS {c}" for c in columns) + " WHERE 0"
+
+
 def export_snapshot(source, destination):
     """Build a fresh file in a private temporary directory, never changing the PC DB."""
     with closing(sqlite3.connect(destination.as_uri() + "?mode=rwc", uri=True)) as db:
@@ -108,9 +116,11 @@ def export_snapshot(source, destination):
         db.execute("ATTACH DATABASE ? AS pc", (source.resolve().as_uri() + "?mode=ro",))
         db.execute(f"CREATE TEMP VIEW pc_credit AS {pc_credits(db)}")
         db.execute(f"CREATE TEMP VIEW pc_hidden_credit AS {hidden_credits(db)}")
+        db.execute(f"CREATE TEMP VIEW pc_description_credit AS {description_credits(db)}")
         db.executescript(Path(__file__).with_name("edge-snapshot.sql").read_text())
         db.execute("DROP VIEW temp.pc_credit")
         db.execute("DROP VIEW temp.pc_hidden_credit")
+        db.execute("DROP VIEW temp.pc_description_credit")
         db.execute("DETACH DATABASE pc")
         # sqlite3_rsync expects a WAL database. Close before sending it.
         db.execute("PRAGMA journal_mode=WAL")
