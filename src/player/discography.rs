@@ -73,6 +73,8 @@ pub struct TrackRow {
     /// Counted plays (`MIN_COUNTED_PLAY_SECONDS`) across the row's entries.
     pub plays: i64,
     pub source_kinds: Vec<String>,
+    /// Name-only (`pipeline::promote`): the row offers "Get full info".
+    pub stub: bool,
 }
 
 /// A release's kind, from the most specific data its sources carry:
@@ -425,6 +427,7 @@ impl Catalogue {
                         .any(|s| embed_for(&s.source, &s.identifier).is_some()),
                     plays: g.entries.iter().filter_map(|e| plays.get(e)).sum(),
                     source_kinds: kinds,
+                    stub: false,
                 }
             })
             .collect();
@@ -441,6 +444,7 @@ impl Catalogue {
     async fn titled(&self, db: &MusicDb, tracks: Vec<TrackRow>) -> anyhow::Result<Vec<TrackRow>> {
         let reps: Vec<i64> = tracks.iter().map(|t| t.entry_id).collect();
         let titles = entry_titles_by(db, &reps, |id| self.display.members(id)).await?;
+        let stubs = crate::pipeline::promote::name_only(db, &reps).await?;
         Ok(tracks
             .into_iter()
             .map(|mut t| {
@@ -448,6 +452,7 @@ impl Catalogue {
                     t.title = title.clone();
                     t.source_kinds = source_kinds(sources);
                 }
+                t.stub = stubs.contains(&t.entry_id);
                 t
             })
             .collect())

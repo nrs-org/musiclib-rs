@@ -5,6 +5,7 @@ import { artBox } from "./art.js";
 import { PLATFORM_COLOR, providerLabel } from "./consts.js";
 import { entryLink, releasedText } from "./entry-edit.js";
 import { viewEntry } from "./entry-view.js";
+import { fullInfoItem, offersFullInfo } from "./full-info.js";
 import { svgIcon } from "./icons.js";
 import { Player } from "./player.js";
 import { Playlists } from "./playlists.js";
@@ -230,12 +231,14 @@ export function artistTrackRow(t, queue, { showDate = true } = {}) {
         Playlists.addButton("manifest-queue flex-none max-[760px]:hidden flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent aria-expanded:bg-(--paper-deeper) aria-expanded:text-base-content active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-9 max-[760px]:[.playlist-row_&]:min-w-9 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:min-h-11 max-[760px]:[.playlist-row_&]:-mr-1.5", `Add ${t.title || "track"} to a playlist`, () => [t.entry_id]),
         // Phones: one menu instead of three buttons, so the title keeps the width.
         rowMenuButton(
-          "manifest-more flex-none hidden max-[760px]:flex items-center justify-center max-[760px]:col-start-3 max-[760px]:row-start-1 w-11 h-11 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer active:bg-base-200",
+          // Phones only, except for a name-only song's "Get full info".
+          (offersFullInfo(t) ? "flex " : "hidden max-[760px]:flex ") + "manifest-more flex-none items-center justify-center max-[760px]:col-start-3 max-[760px]:row-start-1 w-11 h-11 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer active:bg-base-200",
           "More actions",
           () => [
             { label: playing ? "Pause" : "Play", disabled: !t.playable, onclick: () => (Player.isPlayingEntry(t.entry_id) ? Player.togglePlay() : startQueue(queue, queue.findIndex((q) => q.entry_id === t.entry_id))) },
             { label: "Add to queue", disabled: !t.playable, onclick: () => queueTrack(t.entry_id, t.title) },
             { label: "Add to playlist…", onclick: (opener) => Playlists.pick(opener, [t.entry_id]) },
+            ...(offersFullInfo(t) ? [fullInfoItem(t)] : []),
           ]
         ),
       ]

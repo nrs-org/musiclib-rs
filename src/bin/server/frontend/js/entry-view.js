@@ -7,6 +7,7 @@ import { mainEl, resultsEl } from "./dom.js";
 import { fillEditionList } from "./editions.js";
 import { buildFindCta, buildPlayCta, loadCredits, nameEditor, releasedText } from "./entry-edit.js";
 import { entryImportActions, fillSources } from "./entry-sources.js";
+import { fullInfoMenu } from "./full-info.js";
 import { viewGraph } from "./graph.js";
 import { svgIcon } from "./icons.js";
 import { afterDelay, skeletonPage } from "./skeleton.js";
@@ -300,6 +301,7 @@ export async function viewEntry(entryId, opts = {}) {
                     : null,
                 }, [queueIcon]),
                 Playlists.addButton("manifest-queue flex-none flex items-center justify-center w-6 h-6 p-0 bg-transparent border-0 rounded-[50%] text-base-content/68 cursor-pointer hover:bg-(--paper-deeper) hover:text-base-content [&[disabled]]:text-base-content/48 [&[disabled]]:cursor-default [&[disabled]:hover]:bg-transparent aria-expanded:bg-(--paper-deeper) aria-expanded:text-base-content active:[transform:scale(.94)] pointer-coarse:min-h-11 pointer-coarse:min-w-11 max-[760px]:[.playlist-row_&]:w-9 max-[760px]:[.playlist-row_&]:min-w-9 max-[760px]:[.playlist-row_&]:h-11 max-[760px]:[.playlist-row_&]:min-h-11 max-[760px]:[.playlist-row_&]:-mr-1.5", `Add ${t.title || "track"} to a playlist`, () => [t.entry_id]),
+                fullInfoMenu(t),
               ]
             ),
           ])

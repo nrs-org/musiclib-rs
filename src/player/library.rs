@@ -1033,6 +1033,14 @@ pub async fn release_tracks(state: &Core, id: &str) -> HyperResponse {
         playable_by_entry.insert(eid, playable);
     }
 
+    // Rows of name-only songs offer "Get full info"; without the answer
+    // they just don't.
+    let stubs = crate::pipeline::promote::name_only(&state.db, &ids)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!("couldn't tell which tracks are name-only: {e:#}");
+            Default::default()
+        });
     let tracks: Vec<_> = ordered
         .iter()
         .map(|(disc, track, eid)| {
@@ -1043,6 +1051,7 @@ pub async fn release_tracks(state: &Core, id: &str) -> HyperResponse {
                 "track_no": track,
                 "title": title,
                 "playable": playable_by_entry.get(eid).copied().unwrap_or(false),
+                "stub": stubs.contains(eid),
             })
         })
         .collect();

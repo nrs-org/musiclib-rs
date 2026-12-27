@@ -291,6 +291,17 @@ pub struct RegistryConfig {
     pub listings: std::collections::HashMap<String, ListingMode>,
 }
 
+impl RegistryConfig {
+    /// The ytmusicapi helper's URL, when YouTube is configured with one.
+    pub fn ytmusicapi_url(&self) -> Option<String> {
+        self.youtube_api
+            .as_ref()?
+            .ytmusicapi_server_url
+            .as_ref()?
+            .resolve()
+    }
+}
+
 impl Default for RegistryConfig {
     fn default() -> Self {
         Self {

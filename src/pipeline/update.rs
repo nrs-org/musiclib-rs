@@ -12,6 +12,9 @@
 //!    full walk is older than `UpdateOptions::full_walk_every`.
 //! 3. Full-refresh the oldest snapshots with the budget left.
 //! 4. Record each root's outcome on its row.
+//! 5. Give full data to name-only songs the user cares about
+//!    (`pipeline::promote`), if asked.
+//! 6. One soft-dedup pass over everything the steps above changed.
 
 use std::{
     collections::BTreeMap,
@@ -27,7 +30,13 @@ use sea_orm::DatabaseConnection;
 use serde::Serialize;
 use tracing::{info, warn};
 
-use super::{ingest::ingest_entries, softmatch::SoftMatchConfig, state::ImportProgress};
+use super::{
+    dedup::DedupConfig,
+    ingest::ingest_entries,
+    promote::{self, PromoteContext, PromoteReport},
+    softmatch::{SoftMatchConfig, match_changed_entries_offloaded},
+    state::{ImportPhase, ImportProgress},
+};
 use crate::{
     fetch_presets,
     http::{HttpClient, quota::QuotaLedger},
@@ -57,6 +66,15 @@ pub struct UpdateContext<'a> {
     pub on_step: Option<Arc<dyn Fn(UpdateStep) + Send + Sync>>,
     /// Where fetch-options presets are read from.
     pub fetch_options_dir: PathBuf,
+    /// Promote name-only songs after the roots.
+    pub promote: Option<PromoteRequest>,
+}
+
+/// What the promote step takes (`pipeline::promote`).
+pub struct PromoteRequest {
+    pub cap: usize,
+    /// The NRS app, whose songs are promoted too.
+    pub nrs_url: Option<String>,
 }
 
 /// Where an update is (`UpdateContext::on_step`).
@@ -81,6 +99,10 @@ pub enum UpdateStep {
     RootDone(RootOutcome),
     /// Spending the leftover budget on the oldest snapshots.
     FullRefresh,
+    /// Importing name-only songs: `done` of `of`.
+    Promote { done: usize, of: usize },
+    /// The one soft-dedup pass.
+    SoftDedup,
 }
 
 pub struct UpdateOptions {
@@ -129,6 +151,8 @@ pub struct UpdateReport {
     /// Units this update used, and today's total across every run.
     pub youtube_units: u64,
     pub youtube_units_today: Option<u64>,
+    /// Name-only songs given full data; `None` when the step didn't run.
+    pub promoted: Option<PromoteReport>,
 }
 
 /// Run the update over `roots` (the caller picks them: every enabled one,
@@ -214,7 +238,7 @@ pub async fn run_update(
                     &providers,
                     &pool,
                     root_id,
-                    ctx.soft_cfg,
+                    None,
                     members.iter().map(|r| r.url.clone()).collect(),
                     ctx.progress.clone(),
                     None,
@@ -277,6 +301,38 @@ pub async fn run_update(
         .context("full-refresh pass")?;
     listings.log_summary().await;
 
+    let promoted = match &ctx.promote {
+        None => None,
+        // A failure here must not lose the roots' report or the dedup.
+        Some(request) => match run_promote(&ctx, &providers, request, opts, now).await {
+            Ok(report) => Some(report),
+            Err(e) => {
+                warn!("promoting name-only songs failed: {e:#}");
+                Some(PromoteReport {
+                    notes: vec![format!("{e:#}")],
+                    ..Default::default()
+                })
+            }
+        },
+    };
+
+    if let Some(cfg) = ctx.soft_cfg {
+        step(UpdateStep::SoftDedup);
+        let mut cfg = cfg.clone();
+        cfg.progress = ctx.progress.clone();
+        if let Some(progress) = &ctx.progress {
+            progress.phase(&ImportPhase::Embedding);
+        }
+        match_changed_entries_offloaded(
+            ctx.db.clone(),
+            DedupConfig::load(ctx.db).await?,
+            Arc::clone(&providers),
+            cfg,
+        )
+        .await
+        .context("soft-dedup")?;
+    }
+
     let youtube_units = ctx.youtube_quota.load(Ordering::Relaxed) - units_before;
     let youtube_units_today = match ctx.ledger.used_today().await {
         Ok(units) => Some(units),
@@ -296,7 +352,56 @@ pub async fn run_update(
         listings: listings.stats(),
         youtube_units,
         youtube_units_today,
+        promoted,
     })
+}
+
+/// Step 5.
+async fn run_promote(
+    ctx: &UpdateContext<'_>,
+    providers: &Arc<Vec<Arc<dyn crate::providers::FetchProvider>>>,
+    request: &PromoteRequest,
+    opts: &UpdateOptions,
+    now: i64,
+) -> anyhow::Result<PromoteReport> {
+    let mut notes = Vec::new();
+    let mut nrs_urls = Vec::new();
+    if let Some(url) = &request.nrs_url {
+        match promote::nrs_track_urls(url).await {
+            Ok(urls) => nrs_urls = urls,
+            Err(e) => {
+                warn!("reading NRS entries for promotion: {e:#}");
+                notes.push("NRS didn't answer; its songs wait for another run".to_string());
+            }
+        }
+    }
+    let selection = promote::select(ctx.db, &nrs_urls, now, request.cap).await?;
+    info!(
+        "name-only songs: {} qualify, {} taken",
+        selection.eligible,
+        selection.candidates.len()
+    );
+    let on_step = ctx.on_step.clone();
+    let mut report = promote::promote(
+        PromoteContext {
+            db: ctx.db,
+            providers,
+            http: Arc::clone(&ctx.http),
+            youtube_budget: opts.quota_budget.map(|b| (Arc::clone(&ctx.ledger), b)),
+            ytmusicapi_url: ctx.registry.ytmusicapi_url(),
+            fetch_options_dir: ctx.fetch_options_dir.clone(),
+            progress: ctx.progress.clone(),
+            on_progress: on_step.map(|f| {
+                Arc::new(move |done, of| f(UpdateStep::Promote { done, of }))
+                    as Arc<dyn Fn(usize, usize) + Send + Sync>
+            }),
+        },
+        selection,
+        now,
+    )
+    .await?;
+    report.notes.splice(0..0, notes);
+    Ok(report)
 }
 
 /// Whether `root` is due a full walk with the preset hashing to `hash`.

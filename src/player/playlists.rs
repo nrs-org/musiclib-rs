@@ -214,6 +214,14 @@ async fn show(state: &Core, id: i64) -> HyperResponse {
                 HashMap::new()
             }
         };
+    // Rows of name-only songs offer "Get full info"; without the answer
+    // they just don't.
+    let stubs = crate::pipeline::promote::name_only(&state.db, &entry_ids)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!("couldn't tell which items are name-only: {e:#}");
+            Default::default()
+        });
     let items: Vec<Value> = items
         .iter()
         .map(|item| {
@@ -229,6 +237,7 @@ async fn show(state: &Core, id: i64) -> HyperResponse {
                 "title": summary.and_then(|s| s.title.clone()).or_else(|| item.title.clone()),
                 "artists": item.entry_id.and_then(|id| artists.get(&id)).cloned().unwrap_or_default(),
                 "playable": playable,
+                "stub": item.entry_id.is_some_and(|id| stubs.contains(&id)),
                 "added_at": item.added_at,
             })
         })

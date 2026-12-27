@@ -69,6 +69,12 @@ export const Jobs = (() => {
       plural(r.youtube_units ?? 0, "YouTube unit") +
         (r.youtube_units_today != null ? ` (${r.youtube_units_today} today)` : "")
     );
+    const promoted = r.promoted;
+    if (promoted && promoted.selected) {
+      parts.push(`${plural(promoted.promoted, "name-only song")} given full info`);
+      if (promoted.failed) parts.push(`${promoted.failed} failed`);
+    }
+    for (const note of promoted?.notes || []) parts.push(note);
     if (r.mirror && r.mirror.to !== r.mirror.from) {
       parts.push(`MusicBrainz mirror ${r.mirror.from} → ${r.mirror.to}`);
     }
@@ -469,7 +475,7 @@ export const Jobs = (() => {
     listeners.add(fn);
   }
 
-  const OP_LABEL = { ingest: "Import", update: "Update", attach_source: "Attach source" };
+  const OP_LABEL = { ingest: "Import", update: "Update", attach_source: "Attach source", full_info: "Full info" };
   const TRIGGER_LABEL = { manual: "", schedule: "scheduled", store_protocol: "from NRS" };
 
   function duration(v) {

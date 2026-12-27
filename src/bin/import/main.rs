@@ -14,11 +14,13 @@ use musiclib_rs::{
     httpcache,
     musicdb::{LINKS_COMPLETE, MusicDb},
     pipeline::{
-        dedup::enforce_barriers,
+        dedup::{DedupConfig, enforce_barriers},
         ingest::ingest_entries,
         progress,
+        promote::{self, PromoteConfig, PromoteContext},
         softmatch::default_soft_match_config,
-        update::{UpdateContext, UpdateOptions, run_update},
+        softmatch::match_changed_entries_offloaded,
+        update::{PromoteRequest, UpdateContext, UpdateOptions, run_update},
     },
     providers::{
         fetch_options_yaml::load_from_file,
@@ -36,7 +38,7 @@ use tracing::{info, warn};
 struct Args {
     /// URL(s) to import. All are traversed together in one run, so their
     /// fetches share API batches.
-    #[arg(required_unless_present_any = ["url_file", "backfill_links", "update"])]
+    #[arg(required_unless_present_any = ["url_file", "backfill_links", "update", "promote"])]
     urls: Vec<String>,
     /// File with more URLs to import, one per line (blank lines and lines
     /// starting with `#` are ignored).
@@ -71,6 +73,22 @@ struct Args {
         conflicts_with_all = ["urls", "url_file", "fetch_options", "backfill_links", "refresh"]
     )]
     update: bool,
+    /// Instead of importing URLs, give full data to the name-only songs the
+    /// update would (`pipeline::promote`): played, in a playlist or in NRS
+    /// (`$NRS_APP_URL`), then one soft-dedup pass. `--quota-budget` (default
+    /// 8000) bounds the day's YouTube units.
+    #[arg(
+        long,
+        conflicts_with_all = ["urls", "url_file", "fetch_options", "backfill_links", "refresh", "update"]
+    )]
+    promote: bool,
+    /// With `--promote`: only list what would be imported.
+    #[arg(long, requires = "promote")]
+    dry_run: bool,
+    /// With `--promote`: songs to take at most (default
+    /// `$MUSICLIB_PROMOTE_CAP`, or 200).
+    #[arg(long, requires = "promote")]
+    cap: Option<usize>,
     /// With `--update`: packets a self-hosted MusicBrainz server may be
     /// behind the newest published one before the update refuses to run.
     #[arg(long, default_value_t = 36, requires = "update")]
@@ -337,6 +355,43 @@ async fn run() -> anyhow::Result<()> {
     tokio::fs::create_dir_all(db_path.parent().unwrap()).await?;
     let db = MusicDb::new(&format!("sqlite://{}?mode=rwc", db_path.display())).await?;
 
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs() as i64;
+    let nrs_url = std::env::var("NRS_APP_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:3737".to_string());
+    let cap = args.cap.unwrap_or_else(|| PromoteConfig::from_env().cap);
+
+    // Before anything that writes, so listing is as harmless as it can be.
+    if args.dry_run {
+        let nrs_urls = promote::nrs_track_urls(&nrs_url).await.unwrap_or_else(|e| {
+            warn!("NRS didn't answer, its songs aren't listed: {e:#}");
+            Vec::new()
+        });
+        let selection = promote::select(&db, &nrs_urls, now, cap).await?;
+        for c in &selection.candidates {
+            println!(
+                "e{}\t{}\t{}\t{:?}\t{} play(s)\t{}",
+                c.entry_id,
+                c.title.as_deref().unwrap_or("?"),
+                c.artists.join(", "),
+                c.reasons,
+                c.plays,
+                c.pairs.first().map_or("", |p| p.1.as_str()),
+            );
+        }
+        println!(
+            "{} of {} qualifying song(s); {} waiting to be retried, {} with nothing to fetch",
+            selection.candidates.len(),
+            selection.eligible,
+            selection.waiting,
+            selection.unfetchable,
+        );
+        return Ok(());
+    }
+
     if !args.skip_dedup {
         enforce_barriers(&providers, &db).await?;
     }
@@ -355,6 +410,48 @@ async fn run() -> anyhow::Result<()> {
         .flatten();
     if let Some(cfg) = soft_cfg.as_mut() {
         cfg.http_client = Some(Arc::clone(&http_for_script));
+    }
+
+    if args.promote {
+        let nrs_urls = promote::nrs_track_urls(&nrs_url).await.unwrap_or_else(|e| {
+            warn!("NRS didn't answer, its songs wait for another run: {e:#}");
+            Vec::new()
+        });
+        let selection = promote::select(&db, &nrs_urls, now, cap).await?;
+        info!(
+            "{} qualifying song(s), {} taken",
+            selection.eligible,
+            selection.candidates.len()
+        );
+        let report = promote::promote(
+            PromoteContext {
+                db: &db,
+                providers: &providers,
+                http: Arc::clone(&http) as Arc<dyn musiclib_rs::http::HttpClient>,
+                youtube_budget: Some((Arc::clone(&ledger), args.quota_budget.unwrap_or(8000))),
+                ytmusicapi_url: registry_config.ytmusicapi_url(),
+                fetch_options_dir: fetch_presets::dir(),
+                progress: None,
+                on_progress: Some(Arc::new(|done, of| info!("promoted {done} of {of}"))),
+            },
+            selection,
+            now,
+        )
+        .await?;
+        // Record the quota now: a failed soft dedup must not lose it.
+        ledger.flush().await?;
+        if let Some(cfg) = &soft_cfg {
+            match_changed_entries_offloaded(
+                db.clone(),
+                DedupConfig::load(&db).await?,
+                Arc::clone(&providers),
+                cfg.clone(),
+            )
+            .await?;
+        }
+        ledger.flush().await?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
     }
 
     if args.update {
@@ -380,6 +477,10 @@ async fn run() -> anyhow::Result<()> {
                 progress: None,
                 on_step: None,
                 fetch_options_dir: fetch_presets::dir(),
+                promote: PromoteConfig::from_env().enabled.then(|| PromoteRequest {
+                    cap,
+                    nrs_url: Some(nrs_url.clone()),
+                }),
             },
             &roots,
             &UpdateOptions {
@@ -388,9 +489,7 @@ async fn run() -> anyhow::Result<()> {
                 full: args.full,
                 ..UpdateOptions::default()
             },
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_secs() as i64,
+            now,
         )
         .await?;
         let failed: Vec<_> = report.roots.iter().filter(|r| r.error.is_some()).collect();

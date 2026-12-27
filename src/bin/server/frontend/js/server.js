@@ -9,6 +9,7 @@ export const Server = (() => {
   let edge = false;
   let discord = false;
   let creditEdits = false;
+  let ingest = false;
 
   function ago(seconds) {
     const s = Math.max(0, Date.now() / 1000 - seconds);
@@ -28,6 +29,7 @@ export const Server = (() => {
     edge = caps.server === "edge";
     discord = edge && caps.discord_sdk === true;
     creditEdits = caps.credit_edits === true;
+    ingest = caps.ingest === true;
     document.documentElement.dataset.server = caps.server || "primary";
     if (!edge) return;
     const pending = caps.pending_ops ?? 0;
@@ -42,5 +44,5 @@ export const Server = (() => {
 
   const ready = refresh();
   setInterval(refresh, 60_000);
-  return { ready, isEdge: () => edge, hasDiscord: () => discord, creditEdits: () => creditEdits };
+  return { ready, isEdge: () => edge, hasDiscord: () => discord, creditEdits: () => creditEdits, canIngest: () => ingest };
 })();
