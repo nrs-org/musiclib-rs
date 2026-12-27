@@ -148,7 +148,7 @@ pub async fn get_artist(client: Arc<YtdlpClient>, url: &str) -> Result<EntityRes
         release_date: None,
         sources,
         extra: artist.extra,
-        specific_data: EntrySpecificData::Artist,
+        specific_data: EntrySpecificData::Artist { members: vec![] },
         children: vec![
             Arc::new(CachedChildSource::new(Box::new(albums_source))),
             Arc::new(CachedChildSource::new(Box::new(sets_source))),
@@ -229,7 +229,10 @@ mod tests {
         assert_eq!(artist.aliases[0].name, "Laser Imouto (All)");
         assert!(artist.aliases[0].primary);
 
-        assert!(matches!(artist.specific_data, EntrySpecificData::Artist));
+        assert!(matches!(
+            artist.specific_data,
+            EntrySpecificData::Artist { .. }
+        ));
 
         assert_eq!(
             artist.sources.get(SOURCE).unwrap(),

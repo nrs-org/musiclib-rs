@@ -536,7 +536,7 @@ mod tests {
             &pair.1,
             entry,
             None,
-            &EntrySpecificData::Artist,
+            &EntrySpecificData::Artist { members: vec![] },
             None,
         )
         .await

@@ -69,7 +69,7 @@ class EdgeSnapshotTest(unittest.TestCase):
                     CREATE TABLE dedup_block_key(entry_id,block_key);
                     INSERT INTO entry VALUES(31,'artist'),(55,'track');
                     INSERT INTO entry_source(source,identifier,entry_id,track_extra) VALUES
-                        ('test','a',31,NULL),
+                        ('test','a',31,'{"members":[{"identifier":"m","name":"M"}]}'),
                         ('test','b',55,'{"credits":[{"role":"Composer","name":"C"}],"songs":[["w"]]}');
                     INSERT INTO entry_alias VALUES
                         (18,'test','b','first song','en',1,0),(19,'test','b','hidden',NULL,0,1);
@@ -102,7 +102,7 @@ class EdgeSnapshotTest(unittest.TestCase):
                     FROM contribution"""), credits)
                 self.assertEqual(rows("SELECT role, manual FROM effective_credit"), shown)
                 self.assertEqual(rows("SELECT identifier, track_extra FROM entry_source ORDER BY 1"),
-                                 [("a", None), ("b", '{"credits":[{"role":"Composer","name":"C"}]}')])
+                                 [("a", '{"members":[{"identifier":"m","name":"M"}]}'), ("b", '{"credits":[{"role":"Composer","name":"C"}]}')])
                 self.assertEqual(rows("SELECT role, action FROM credit_edit"), hidden)
 
     def test_old_server_cannot_receive_a_snapshot(self):

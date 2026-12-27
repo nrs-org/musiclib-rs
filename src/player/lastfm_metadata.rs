@@ -237,9 +237,16 @@ mod tests {
 
     async fn artist(db: &MusicDb, source: &str, track: &str, who: &str) {
         let id = db.insert_entry(Some(EntryType::Artist)).await.unwrap();
-        db.upsert_pair(source, "artist", id, None, &EntrySpecificData::Artist, None)
-            .await
-            .unwrap();
+        db.upsert_pair(
+            source,
+            "artist",
+            id,
+            None,
+            &EntrySpecificData::Artist { members: vec![] },
+            None,
+        )
+        .await
+        .unwrap();
         db.insert_aliases_for_pair(
             source,
             "artist",

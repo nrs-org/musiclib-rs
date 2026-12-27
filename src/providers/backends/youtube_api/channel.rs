@@ -533,7 +533,7 @@ pub async fn get_channel(client: &YoutubeClient, url: &str) -> Result<EntityResu
                     release_date: None,
                     sources: [(SOURCE.into(), source_set)].into(),
                     extra: serde_json::to_value(&c).unwrap_or_default(),
-                    specific_data: EntrySpecificData::Artist,
+                    specific_data: EntrySpecificData::Artist { members: vec![] },
                     children,
                     aliases: vec![Alias {
                         name: c.snippet.title.clone(),
@@ -890,7 +890,10 @@ mod tests {
         .await?;
 
         // Basic metadata
-        assert!(matches!(channel.specific_data, EntrySpecificData::Artist));
+        assert!(matches!(
+            channel.specific_data,
+            EntrySpecificData::Artist { .. }
+        ));
         assert_eq!(channel.aliases.len(), 1);
         assert_eq!(channel.aliases[0].name, "Watame Ch. 角巻わため");
         assert!(

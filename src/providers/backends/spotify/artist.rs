@@ -191,7 +191,7 @@ pub async fn get_artist(client: &SpotifyClient, url: &str) -> Result<EntityResul
             release_date: None,
             sources: [(SOURCE.into(), HashSet::from([canonical]))].into(),
             extra: a.extra.clone(),
-            specific_data: EntrySpecificData::Artist,
+            specific_data: EntrySpecificData::Artist { members: vec![] },
             children: vec![Arc::new(CachedChildSource::new(Box::new(albums_source)))],
             aliases: vec![Alias {
                 name: a.name.clone(),
@@ -265,7 +265,10 @@ mod tests {
         let client = SpotifyClient::new_with_token(Arc::new(http_client), "test_token");
         let artist = get_artist(&client, &artist_url(id)).await?;
 
-        assert!(matches!(artist.specific_data, EntrySpecificData::Artist));
+        assert!(matches!(
+            artist.specific_data,
+            EntrySpecificData::Artist { .. }
+        ));
         assert_eq!(artist.aliases.len(), 1);
         assert_eq!(artist.aliases[0].name, "角巻わため");
         assert_eq!(

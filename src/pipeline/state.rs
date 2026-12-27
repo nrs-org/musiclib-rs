@@ -571,7 +571,10 @@ fn specific_data_bytes(d: &EntrySpecificData) -> usize {
         EntrySpecificData::ReleaseGroup { primary_type } => {
             primary_type.as_ref().map_or(0, |s| s.len()) + 8
         }
-        EntrySpecificData::Artist => 0,
+        EntrySpecificData::Artist { members } => members
+            .iter()
+            .map(|m| m.identifier.len() + m.name.len() + 48)
+            .sum(),
     }
 }
 

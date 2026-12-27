@@ -564,7 +564,7 @@ mod tests {
                         failed: false,
                     };
                     let specific_data = if parent == "artist" {
-                        EntrySpecificData::Artist
+                        EntrySpecificData::Artist { members: vec![] }
                     } else {
                         EntrySpecificData::Release {
                             release_type: None,
@@ -687,7 +687,7 @@ mod tests {
             };
             let (specific_data, children) = match identifier {
                 "artist" => (
-                    EntrySpecificData::Artist,
+                    EntrySpecificData::Artist { members: vec![] },
                     vec![child(EntryType::Track, "t1")],
                 ),
                 "t1" => (track, vec![child(EntryType::Release, "album")]),

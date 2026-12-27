@@ -8,7 +8,7 @@ use sea_orm::{
 use tracing::warn;
 
 use crate::providers::types::{
-    Alias, Contribution, EntrySpecificData, EntryType, Privacy, TextCredit,
+    Alias, Contribution, EntrySpecificData, EntryType, GroupMember, Privacy, TextCredit,
 };
 
 pub mod edge;
@@ -470,7 +470,7 @@ impl PairColumns {
             EntrySpecificData::ReleaseGroup { primary_type } => {
                 (&[][..], None, None, None, primary_type.clone())
             }
-            EntrySpecificData::Artist => (&[][..], None, None, None, None),
+            EntrySpecificData::Artist { .. } => (&[][..], None, None, None, None),
         };
         let track_extra = match specific_data {
             EntrySpecificData::Track { songs, credits, .. } => {
@@ -482,6 +482,9 @@ impl PairColumns {
                     extra.insert("credits".into(), serde_json::json!(credits));
                 }
                 (!extra.is_empty()).then(|| serde_json::Value::Object(extra).to_string())
+            }
+            EntrySpecificData::Artist { members } if !members.is_empty() => {
+                Some(serde_json::json!({ "members": members }).to_string())
             }
             _ => None,
         };
@@ -1531,6 +1534,7 @@ fn source_row_from_model(m: entry_source::Model) -> SourceRow {
         release_date: m.release_date,
         songs: songs_from_track_extra(m.track_extra.as_deref()),
         text_credits: text_credits_from_track_extra(m.track_extra.as_deref()),
+        members: members_from_track_extra(m.track_extra.as_deref()),
         fetched_at: m.fetched_at,
         gone_at: m.gone_at,
     }
@@ -1549,6 +1553,14 @@ pub fn text_credits_from_track_extra(track_extra: Option<&str>) -> Vec<TextCredi
     track_extra
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
         .and_then(|v| serde_json::from_value(v.get("credits")?.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// The `members` array of an `entry_source.track_extra` value.
+pub fn members_from_track_extra(track_extra: Option<&str>) -> Vec<GroupMember> {
+    track_extra
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .and_then(|v| serde_json::from_value(v.get("members")?.clone()).ok())
         .unwrap_or_default()
 }
 
@@ -5392,6 +5404,8 @@ pub struct SourceRow {
     pub songs: Vec<Vec<String>>,
     /// Credits the source states as text, from `track_extra`.
     pub text_credits: Vec<TextCredit>,
+    /// Who a group's source says is in it, from `track_extra`.
+    pub members: Vec<GroupMember>,
     /// NULL for a stub: a pair only ever seen in some listing, never fetched.
     pub fetched_at: Option<i64>,
     /// Set when the provider last reported this pair deleted (see
@@ -7096,6 +7110,18 @@ mod tests {
         let extra = topic.track_extra.as_deref();
         assert_eq!(text_credits_from_track_extra(extra), credits);
         assert!(songs_from_track_extra(extra).is_empty());
+
+        let members = vec![GroupMember {
+            identifier: "https://musicbrainz.org/artist/m".into(),
+            name: "Member".into(),
+        }];
+        let group = PairColumns::of(&EntrySpecificData::Artist {
+            members: members.clone(),
+        });
+        assert_eq!(
+            members_from_track_extra(group.track_extra.as_deref()),
+            members
+        );
     }
 
     /// A demoted alias (a raw name a cleanup rule replaced) is stored, and
@@ -7743,7 +7769,7 @@ mod tests {
             "v1",
             entry_id,
             None,
-            &EntrySpecificData::Artist,
+            &EntrySpecificData::Artist { members: vec![] },
             None,
         )
         .await
@@ -7780,7 +7806,7 @@ mod tests {
                 "v1",
                 entry_id,
                 None,
-                &EntrySpecificData::Artist,
+                &EntrySpecificData::Artist { members: vec![] },
                 None,
             )
             .await
@@ -7947,9 +7973,16 @@ mod tests {
         };
         for _ in 0..3 {
             let mdb = MusicDb::new(&db_url).await.unwrap();
-            mdb.upsert_pair("youtube", "v1", 1, None, &EntrySpecificData::Artist, None)
-                .await
-                .unwrap();
+            mdb.upsert_pair(
+                "youtube",
+                "v1",
+                1,
+                None,
+                &EntrySpecificData::Artist { members: vec![] },
+                None,
+            )
+            .await
+            .unwrap();
             mdb.insert_contribution("spotify", "track1", "spotify", "artist1", &contrib, None)
                 .await
                 .unwrap();

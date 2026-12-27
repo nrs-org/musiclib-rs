@@ -2008,7 +2008,7 @@ mod tests {
             privacy: None,
             entry_type: EntryType::Artist,
             release_date: None,
-            specific_data: crate::providers::types::EntrySpecificData::Artist,
+            specific_data: crate::providers::types::EntrySpecificData::Artist { members: vec![] },
             aliases: vec![],
         }
     }

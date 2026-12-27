@@ -68,6 +68,14 @@ pub struct TextCredit {
     pub name: String,
 }
 
+/// Someone (or some subgroup) in a group, past members included.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupMember {
+    /// The member's own page on the group's source.
+    pub identifier: String,
+    pub name: String,
+}
+
 // specific data for different entry types
 pub enum EntrySpecificData {
     Track {
@@ -96,7 +104,10 @@ pub enum EntrySpecificData {
     ReleaseGroup {
         primary_type: Option<String>,
     },
-    Artist,
+    Artist {
+        /// Who is in it, if it's a group and the source says so.
+        members: Vec<GroupMember>,
+    },
 }
 
 impl EntrySpecificData {
@@ -105,7 +116,7 @@ impl EntrySpecificData {
             EntrySpecificData::Track { .. } => EntryType::Track,
             EntrySpecificData::Release { .. } => EntryType::Release,
             EntrySpecificData::ReleaseGroup { .. } => EntryType::ReleaseGroup,
-            EntrySpecificData::Artist => EntryType::Artist,
+            EntrySpecificData::Artist { .. } => EntryType::Artist,
         }
     }
 }

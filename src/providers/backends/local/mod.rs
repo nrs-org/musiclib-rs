@@ -299,7 +299,7 @@ fn entry_to_entity_result(
         crate::providers::types::EntryType::ReleaseGroup => EntrySpecificData::ReleaseGroup {
             primary_type: entry.primary_type,
         },
-        crate::providers::types::EntryType::Artist => EntrySpecificData::Artist,
+        crate::providers::types::EntryType::Artist => EntrySpecificData::Artist { members: vec![] },
     };
 
     let aliases = entry
@@ -489,7 +489,10 @@ mod tests {
     async fn test_local_artist() -> anyhow::Result<()> {
         let artist = fetch("artist.yaml");
 
-        assert!(matches!(artist.specific_data, EntrySpecificData::Artist));
+        assert!(matches!(
+            artist.specific_data,
+            EntrySpecificData::Artist { .. }
+        ));
         assert_eq!(artist.aliases[0].name, "Local Artist");
 
         Ok(())

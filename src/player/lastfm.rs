@@ -754,7 +754,7 @@ mod tests {
             "artist",
             artist,
             None,
-            &EntrySpecificData::Artist,
+            &EntrySpecificData::Artist { members: vec![] },
             None,
         )
         .await

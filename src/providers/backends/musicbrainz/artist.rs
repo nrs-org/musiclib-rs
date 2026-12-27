@@ -17,7 +17,7 @@ use crate::providers::{
     types::{
         Alias, CachedChildSource, ChildPage, ChildRef, CompiledChildMatcher,
         CompiledEntryDataMatcher, CompiledMatcherExpr, EntityResult, EntrySpecificData, EntryType,
-        Error, PageFetcher, Tribool, default_eval_leaf, static_eval_expr,
+        Error, GroupMember, PageFetcher, Tribool, default_eval_leaf, static_eval_expr,
     },
 };
 
@@ -46,8 +46,18 @@ pub struct ArtistRelation {
     pub relation_type: String,
     #[serde(rename = "target-type")]
     pub target_type: String,
+    /// From the artist's side: `backward` when it is the relation's object.
+    #[serde(default)]
+    pub direction: String,
     pub recording: Option<ArtistRelationRecording>,
+    pub artist: Option<ArtistRelationArtist>,
     pub(crate) url: Option<UrlResource>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtistRelationArtist {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,7 +123,7 @@ pub struct ArtistRecording {
 
 // --- Constants ---
 
-pub(crate) const ARTIST_PARTS: &str = "aliases+recording-rels+url-rels";
+pub(crate) const ARTIST_PARTS: &str = "aliases+recording-rels+url-rels+artist-rels";
 pub(crate) const RELEASE_GROUPS_LIMIT: u32 = 100;
 pub(crate) const RELEASES_LIMIT: u32 = 100;
 pub(crate) const RECORDINGS_LIMIT: u32 = 100;
@@ -425,6 +435,34 @@ where
         .await
 }
 
+/// A group's members, subgroups and, for a collaboration, collaborators.
+/// Supporting musicians aren't among them: they play with the group without
+/// being it.
+fn group_members(relations: &[ArtistRelation]) -> Vec<GroupMember> {
+    let mut members: Vec<GroupMember> = Vec::new();
+    for rel in relations {
+        if rel.target_type != "artist"
+            || rel.direction != "backward"
+            || !matches!(
+                rel.relation_type.as_str(),
+                "member of band" | "subgroup" | "collaboration"
+            )
+        {
+            continue;
+        }
+        let Some(artist) = &rel.artist else { continue };
+        let identifier = artist_url(&artist.id);
+        // Someone who left and came back is there twice.
+        if !members.iter().any(|m| m.identifier == identifier) {
+            members.push(GroupMember {
+                identifier,
+                name: artist.name.clone(),
+            });
+        }
+    }
+    members
+}
+
 pub async fn get_artist(client: &MusicBrainzClient, url: &str) -> Result<EntityResult<()>, Error> {
     get_artist_raw::<ArtistResponse, _, _, Error, _>(client, url, |a, mbid| {
         let artist_url = artist_url(mbid);
@@ -545,7 +583,9 @@ pub async fn get_artist(client: &MusicBrainzClient, url: &str) -> Result<EntityR
             release_date: None,
             sources,
             extra: a.extra.clone(),
-            specific_data: EntrySpecificData::Artist,
+            specific_data: EntrySpecificData::Artist {
+                members: group_members(&a.relations),
+            },
             children: vec![
                 Arc::new(CachedChildSource::new(Box::new(rg_source))),
                 Arc::new(CachedChildSource::new(Box::new(release_source))),
@@ -643,7 +683,10 @@ mod tests {
         let artist = get_artist(&client, &format!("https://musicbrainz.org/artist/{mbid}")).await?;
 
         // Metadata
-        assert!(matches!(artist.specific_data, EntrySpecificData::Artist));
+        assert!(matches!(
+            artist.specific_data,
+            EntrySpecificData::Artist { .. }
+        ));
         assert_eq!(
             artist.sources.get(SOURCE).unwrap(),
             &HashSet::from([format!("https://musicbrainz.org/artist/{mbid}")])
@@ -713,5 +756,30 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    #[test]
+    fn a_groups_members_leave_out_its_support_and_its_own_groups() {
+        let rel = |kind: &str, direction: &str, id: &str| {
+            serde_json::json!({
+                "type": kind, "target-type": "artist", "direction": direction,
+                "artist": {"id": id, "name": id.to_uppercase()},
+            })
+        };
+        let relations = [
+            rel("member of band", "backward", "a"),
+            rel("member of band", "backward", "a"),
+            rel("supporting musician", "backward", "b"),
+            rel("member of band", "forward", "c"),
+            rel("subgroup", "backward", "d"),
+        ]
+        .map(|r| serde_json::from_value(r).unwrap());
+        let members: Vec<_> = super::group_members(&relations)
+            .into_iter()
+            .map(|m| (m.identifier, m.name))
+            .collect();
+        let expected = [("a", "A"), ("d", "D")]
+            .map(|(id, name)| (format!("https://musicbrainz.org/artist/{id}"), name.into()));
+        assert_eq!(members, expected);
     }
 }

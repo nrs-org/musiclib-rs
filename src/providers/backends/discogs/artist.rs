@@ -262,7 +262,7 @@ pub async fn get_artist(client: &DiscogsClient, url: &str) -> Result<EntityResul
             release_date: None,
             sources,
             extra: a.extra.clone(),
-            specific_data: EntrySpecificData::Artist,
+            specific_data: EntrySpecificData::Artist { members: vec![] },
             children: vec![Arc::new(CachedChildSource::new(Box::new(releases_source)))],
             aliases,
         });
@@ -327,7 +327,10 @@ mod tests {
         let artist = get_artist(&client, &format!("https://www.discogs.com/artist/{id}")).await?;
 
         // Specific data
-        assert!(matches!(artist.specific_data, EntrySpecificData::Artist));
+        assert!(matches!(
+            artist.specific_data,
+            EntrySpecificData::Artist { .. }
+        ));
 
         // Sources: canonical URL + external URLs
         assert_eq!(

@@ -102,7 +102,7 @@ pub async fn get_user(client: Arc<YtdlpClient>, url: &str) -> Result<EntityResul
         release_date: None,
         sources,
         extra: meta.extra,
-        specific_data: EntrySpecificData::Artist,
+        specific_data: EntrySpecificData::Artist { members: vec![] },
         children: vec![Arc::new(CachedChildSource::new(Box::new(video_source)))],
         aliases: meta
             .title
@@ -157,7 +157,10 @@ mod tests {
         let client = make_client(url, include_str!("./user_67047227.json"));
         let user = get_user(client, url).await?;
 
-        assert!(matches!(user.specific_data, EntrySpecificData::Artist));
+        assert!(matches!(
+            user.specific_data,
+            EntrySpecificData::Artist { .. }
+        ));
 
         assert_eq!(
             user.sources.get(SOURCE).unwrap(),
