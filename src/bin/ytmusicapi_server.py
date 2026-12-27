@@ -963,6 +963,39 @@ class Server(ThreadingHTTPServer):
 NON_ARTIST_PAGE_KEY = "musicImmersiveHeaderRenderer"
 
 
+def is_empty_artist_page(response: dict) -> bool:
+    """An artist page with nothing on it (common for "- Topic" channels): the
+    artist header, but tabs without any content. ytmusicapi fails on it with
+    a KeyError."""
+    if NON_ARTIST_PAGE_KEY not in (response.get("header") or {}):
+        return False
+    tabs = ((response.get("contents") or {}).get("singleColumnBrowseResultsRenderer") or {}).get("tabs")
+    return bool(tabs) and not any("content" in (t.get("tabRenderer") or {}) for t in tabs)
+
+
+def discography(yt, channel_id: str) -> list:
+    """Every album and single on a channel's artist page. A section that
+    fails to load raises: a partial list would be cached as the whole one."""
+    try:
+        artist = yt.get_artist(channel_id)
+    except KeyError as exc:
+        # No artist page: no albums or singles either.
+        if exc.args == (NON_ARTIST_PAGE_KEY,):
+            return []
+        if is_empty_artist_page(yt._send_request("browse", {"browseId": channel_id})):
+            return []
+        raise
+    results = []
+    for section_key in ("albums", "singles"):
+        section = artist.get(section_key) or {}
+        params = section.get("params")
+        if params:
+            results.extend(yt.get_artist_albums(section["browseId"], params, limit=None))
+        else:
+            results.extend(section.get("results") or [])
+    return results
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):  # noqa: A002
         print(f"[ytmusicapi_server] {self.address_string()} - {format % args}", file=sys.stderr)
@@ -1056,26 +1089,7 @@ class Handler(BaseHTTPRequestHandler):
             # Returns a flat list of all albums+singles, resolving pagination internally.
             elif parts[1] == "discography":
                 try:
-                    try:
-                        artist = yt.get_artist(channel_id)
-                    except KeyError as exc:
-                        # No artist page: no albums or singles either.
-                        if exc.args != (NON_ARTIST_PAGE_KEY,):
-                            raise
-                        self._send_json(200, b"[]")
-                        return
-                    results = []
-                    for section_key in ("albums", "singles"):
-                        section = artist.get(section_key) or {}
-                        params = section.get("params")
-                        if params:
-                            try:
-                                results.extend(yt.get_artist_albums(section["browseId"], params))
-                            except Exception as exc:
-                                print(f"[ytmusicapi_server] get_artist_albums failed for {section_key} ({channel_id}): {exc}", file=sys.stderr)
-                                results.extend(section.get("results") or [])
-                        else:
-                            results.extend(section.get("results") or [])
+                    results = discography(yt, channel_id)
                     self._send_json(200, json.dumps(results).encode())
                 except Exception as exc:
                     self._send_error(500, str(exc))
