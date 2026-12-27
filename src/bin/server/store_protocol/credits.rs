@@ -4,10 +4,15 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use musiclib_rs::musicdb::MusicDb;
+use musiclib_rs::{
+    musicdb::MusicDb,
+    player::roles::{Billing, Role, billings, stated_roles, text_roles},
+};
 use serde_json::{Value, json};
 
-use crate::entries::{EntrySummary, credit_name, entry_summaries};
+use crate::entries::{
+    CreditedArtists, EntrySummary, HiddenRoles, canonical_id, credit_name, entry_summaries,
+};
 
 use super::{SummaryExtras, URL_PRIORITY, summary_json};
 
@@ -18,6 +23,9 @@ pub(super) struct Credit {
     artist_source: String,
     artist_identifier: String,
     role: String,
+    /// `role` in the shared vocabulary; empty for one that only bills.
+    roles: Vec<Role>,
+    billing: Option<Billing>,
     main_artist: bool,
     name: String,
     credited_name: Option<String>,
@@ -29,14 +37,16 @@ pub(super) struct Credit {
 
 impl Credit {
     fn artist_id(&self) -> i64 {
-        self.artist
-            .soft_linked_ids
-            .iter()
-            .copied()
-            .chain([self.artist.entry_id])
-            .min()
-            .unwrap_or(self.artist.entry_id)
+        canonical_id(&self.artist)
     }
+}
+
+/// The roles that say what someone did, without those that only bill them.
+fn working_roles(roles: Vec<Role>) -> Vec<Role> {
+    roles
+        .into_iter()
+        .filter(|r| !r.is("listed_artist") && !r.is("uploader"))
+        .collect()
 }
 
 /// All roles on the entries' own soft-identity components. In particular,
@@ -135,6 +145,18 @@ pub(super) async fn load(
             };
             let credited_name = extra["credited_name"].as_str().filter(|n| !n.is_empty());
             let chosen = credit_name(&overrides, &members, artist);
+            let stated_by = if row.manual { "manual" } else { &row.source };
+            let roles = stated_roles(stated_by, &row.role, extra);
+            let billing = if roles.iter().any(|r| r.is("featuring")) {
+                Some(Billing::Featured)
+            } else if roles.iter().any(|r| r.is("uploader")) {
+                Some(Billing::Uploader)
+            } else if row.main_artist {
+                // Placed by its line's joinphrases below.
+                Some(Billing::Main)
+            } else {
+                None
+            };
             credits.push(Credit {
                 artist: artist.clone(),
                 source: row.source.clone(),
@@ -142,6 +164,8 @@ pub(super) async fn load(
                 artist_source: row.artist_source.clone(),
                 artist_identifier: row.artist_identifier.clone(),
                 role: row.role.clone(),
+                roles: working_roles(roles),
+                billing,
                 main_artist: row.main_artist,
                 name: chosen
                     .or(credited_name)
@@ -154,9 +178,120 @@ pub(super) async fn load(
                 extra: extra.clone(),
             });
         }
+        bill(&mut credits);
         out.insert(entry.entry_id, credits);
     }
     Ok(out)
+}
+
+/// Reads who is featured, or voices a character, off each source's artist
+/// line. `credits` are in the order `load` gives them.
+fn bill(credits: &mut [Credit]) {
+    let mut lines: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
+    for (i, c) in credits.iter().enumerate() {
+        if c.role == "listed_artist" && c.main_artist && !c.manual {
+            lines
+                .entry((c.source.clone(), c.identifier.clone()))
+                .or_default()
+                .push(i);
+        }
+    }
+    for line in lines.values() {
+        let joined = billings(
+            line.iter()
+                .map(|&i| credits[i].extra["joinphrase"].as_str().unwrap_or_default()),
+        );
+        for (&i, billing) in line.iter().zip(joined) {
+            credits[i].billing = Some(billing);
+        }
+    }
+}
+
+/// `json`, plus what takes the credited artists' own pages to tell: who is
+/// in which of the entry's groups, and who the names in credits stated as
+/// text (`TextCredit`) are.
+pub(super) async fn resolved_json(
+    db: &MusicDb,
+    entry: &EntrySummary,
+    credits: &[Credit],
+) -> anyhow::Result<Value> {
+    let artists: HashMap<i64, EntrySummary> = credits
+        .iter()
+        .map(|c| (c.artist_id(), c.artist.clone()))
+        .collect();
+    let mut credited = CreditedArtists::load(db, artists.values()).await?;
+    let members: Vec<i64> = entry.members.iter().map(|m| m.entry_id).collect();
+    let sources = db.source_rows_by_entry_ids(&members).await?;
+    let any_text = sources.iter().any(|s| !s.text_credits.is_empty());
+    if any_text {
+        credited = credited.named(db).await?;
+    }
+    let here: HashSet<i64> = artists.keys().copied().collect();
+    let mut billed: Vec<i64> = credits
+        .iter()
+        .filter(|c| c.billing.is_some())
+        .map(Credit::artist_id)
+        .collect();
+    billed.sort_unstable();
+    billed.dedup();
+    let member_of = |artist: Option<i64>, name: &str| -> Vec<String> {
+        credited
+            .groups_of(artist, name, &billed)
+            .iter()
+            .map(i64::to_string)
+            .collect()
+    };
+
+    let Value::Array(mut out) = json(credits) else {
+        return Ok(Value::Array(Vec::new()));
+    };
+    for (row, c) in out.iter_mut().zip(credits) {
+        row["member_of"] = json!(member_of(Some(c.artist_id()), &c.name));
+    }
+
+    if !any_text {
+        return Ok(Value::Array(out));
+    }
+    let pairs: Vec<_> = sources
+        .iter()
+        .map(|s| (s.source.clone(), s.identifier.clone()))
+        .collect();
+    let hidden = HiddenRoles::load(db, &pairs).await?;
+    let overrides = db.credit_display_names(&members).await?;
+    let extras = SummaryExtras::default();
+    for source in &sources {
+        for line in &source.text_credits {
+            let artist = credited.find(&line.name, &here);
+            let id = artist.map(canonical_id);
+            let mut roles = working_roles(text_roles(&line.role));
+            roles.retain(|r| !hidden.contains(&r.role, artist, &line.name));
+            if roles.is_empty() {
+                continue;
+            }
+            let chosen = artist.and_then(|a| credit_name(&overrides, &members, a));
+            let featured = roles.iter().any(|r| r.is("featuring"));
+            out.push(json!({
+                "artist": artist.map(|a| {
+                    let mut summary = summary_json(a, &extras);
+                    summary["store_id"] = json!(canonical_id(a).to_string());
+                    summary
+                }),
+                "name": chosen.unwrap_or(&line.name),
+                "credited_name": line.name,
+                "renamed": chosen.is_some(),
+                "role": line.role,
+                "roles": roles,
+                "billing": featured.then_some(Billing::Featured),
+                "member_of": member_of(id, &line.name),
+                "main_artist": false,
+                "origin": "text",
+                "source": {"source": source.source, "identifier": source.identifier},
+                "artist_source": null,
+                "extra": null,
+            }));
+        }
+    }
+    Ok(Value::Array(out))
 }
 
 /// Each credit carries an artist summary so NRS can recognize/bind the
@@ -175,6 +310,8 @@ pub(super) fn json(credits: &[Credit]) -> Value {
                     "credited_name": c.credited_name,
                     "renamed": c.renamed,
                     "role": c.role,
+                    "roles": c.roles,
+                    "billing": c.billing,
                     "main_artist": c.main_artist,
                     "origin": if c.manual { "manual" } else { "provider" },
                     "source": {"source": c.source, "identifier": c.identifier},
@@ -509,5 +646,131 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(json(&load_one().await), original);
+    }
+
+    /// What NRS reads: roles in one vocabulary, who is featured or a voice,
+    /// who belongs to a credited group, and credits stated as text.
+    #[tokio::test]
+    async fn credits_say_roles_billing_and_groups() {
+        use musiclib_rs::{
+            musicdb::CreditKey,
+            providers::types::{EntrySpecificData, GroupMember, TextCredit},
+        };
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let video = ("youtube", "https://www.youtube.com/watch?v=video");
+        let recording = ("musicbrainz", "https://musicbrainz.org/recording/r");
+        let band = ("musicbrainz", "https://musicbrainz.org/artist/band");
+        let character = ("musicbrainz", "https://musicbrainz.org/artist/character");
+        let actor = ("musicbrainz", "https://musicbrainz.org/artist/actor");
+        let gom = ("musicbrainz", "https://musicbrainz.org/artist/gom");
+        let id = entry(&db, EntryType::Track, recording, "Song").await;
+        let line = |role: &str, name: &str| TextCredit {
+            role: role.into(),
+            name: name.into(),
+        };
+        let data = EntrySpecificData::Track {
+            duration_ms: vec![],
+            positions: Default::default(),
+            songs: vec![],
+            credits: vec![
+                line("Composer, Lyricist", "GOM"),
+                line("Stringarranger", "Shito"),
+                line("Main Artist", "Band"),
+            ],
+        };
+        db.upsert_pair(video.0, video.1, id, None, &data, None)
+            .await
+            .unwrap();
+        let band_id = entry(&db, EntryType::Artist, band, "Band").await;
+        entry(&db, EntryType::Artist, character, "Character").await;
+        entry(&db, EntryType::Artist, actor, "Actor").await;
+        let gom_id = entry(&db, EntryType::Artist, gom, "Gom").await;
+        let member = |id: &str, name: &str| GroupMember {
+            identifier: id.into(),
+            name: name.into(),
+        };
+        let members = EntrySpecificData::Artist {
+            members: vec![
+                member(gom.1, "Gom"),
+                member("https://musicbrainz.org/artist/shito", "shito"),
+            ],
+        };
+        db.upsert_pair(band.0, band.1, band_id, None, &members, None)
+            .await
+            .unwrap();
+        for (i, (artist, joinphrase)) in [(band, " feat. "), (character, "(CV."), (actor, ")")]
+            .into_iter()
+            .enumerate()
+        {
+            let extra = json!({"index": i, "joinphrase": joinphrase});
+            contribute(&db, recording, artist, "listed_artist", true, extra).await;
+        }
+        contribute(&db, recording, gom, "arranger", false, Value::Null).await;
+
+        let summaries = entry_summaries(&db, &[id]).await.unwrap();
+        let credits = load(&db, &[&summaries[&id]]).await.unwrap();
+        let rows = resolved_json(&db, &summaries[&id], &credits[&id])
+            .await
+            .unwrap();
+        let shown: Vec<_> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                let roles: Vec<_> = r["roles"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|role| role["role"].as_str().unwrap())
+                    .collect();
+                (
+                    r["name"].as_str().unwrap(),
+                    roles.join("+"),
+                    r["billing"].as_str(),
+                    r["member_of"].as_array().unwrap().len(),
+                    r["origin"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        let row = |name, roles: &str, billing, groups, origin| {
+            (name, roles.to_owned(), billing, groups, origin)
+        };
+        assert_eq!(
+            shown,
+            [
+                row("Band", "", Some("main"), 0, "provider"),
+                row("Character", "", Some("featured"), 0, "provider"),
+                row("Actor", "", Some("voice"), 0, "provider"),
+                row("Gom", "arranger", None, 1, "provider"),
+                row("GOM", "composer+lyricist", None, 1, "text"),
+                row("Shito", "instrument arranger", None, 1, "text"),
+            ]
+        );
+        assert_eq!(rows[3]["member_of"], json!([band_id.to_string()]));
+        assert_eq!(rows[4]["artist"]["store_id"], gom_id.to_string());
+        assert_eq!(rows[5]["artist"], Value::Null);
+        assert_eq!(rows[5]["roles"][0]["attributes"], json!(["strings"]));
+
+        // With all of a member's own credits hidden, the text doesn't bring
+        // them back through the group.
+        let hidden = ["arranger", "composer"].map(|role| CreditKey {
+            source: recording.0.into(),
+            identifier: recording.1.into(),
+            artist_source: gom.0.into(),
+            artist_identifier: gom.1.into(),
+            role: role.into(),
+        });
+        db.set_credits_hidden(&hidden, true).await.unwrap();
+        let credits = load(&db, &[&summaries[&id]]).await.unwrap();
+        let rows = resolved_json(&db, &summaries[&id], &credits[&id])
+            .await
+            .unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 5);
+        assert_eq!(rows[3]["name"], "GOM");
+        assert_eq!(
+            rows[3]["roles"],
+            json!([{ "role": "lyricist", "known": true }])
+        );
     }
 }

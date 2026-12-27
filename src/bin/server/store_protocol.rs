@@ -440,7 +440,11 @@ async fn resolve(state: &Arc<AppState>, store_id: &str) -> HyperResponse {
         Ok(extras) => extras,
         Err(e) => return internal(e),
     };
-    extra["credits"] = credits::json(extras.credits.get(&entry_id).map_or(&[], Vec::as_slice));
+    let credits = extras.credits.get(&entry_id).map_or(&[][..], Vec::as_slice);
+    extra["credits"] = match credits::resolved_json(&state.db, entry, credits).await {
+        Ok(credits) => credits,
+        Err(e) => return internal(e),
+    };
     let mut body = summary_json(entry, &extras);
     body["cover_url"] = Value::Null;
     body["extra"] = extra;
