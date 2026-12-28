@@ -137,8 +137,9 @@ async fn main() -> anyhow::Result<()> {
     read.execute("VACUUM INTO ?1", params![backup.display().to_string()])?;
     drop(read);
 
-    // Only this provider: nothing is fetched over the network. Videos a page
-    // lists that the library lacks are stored unfetched.
+    // Only this provider: nothing is fetched over the network. A page joins
+    // at most one of the library's songs (docs/VOCADB.md); videos it lists
+    // that the library lacks are stored only if it joins none.
     let providers: Arc<Vec<Arc<dyn FetchProvider>>> = Arc::new(vec![Arc::new(
         Provider::new(mirror.clone()).with_resolve_originals(config.resolve_original_recordings),
     )]);

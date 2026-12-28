@@ -29,7 +29,7 @@ use crate::pipeline::album_load;
 use crate::pipeline::dedup::DedupConfig;
 use crate::pipeline::merge_guard::{MergeGuard, Objection};
 use crate::pipeline::state::{ImportPhase, ImportProgress};
-use crate::providers::FetchProvider;
+use crate::providers::{FetchProvider, is_info_only};
 
 type Pair = (String, String);
 
@@ -2030,6 +2030,36 @@ fn barrier_blocks(
 
 // ── Data loading ──────────────────────────────────────────────────────────────
 
+/// Whether all of an entry's pairs are database pages. False for an entry
+/// whose pairs weren't loaded.
+fn only_pages(sources_by_entry: &HashMap<i64, Vec<&SourceRow>>, entry: i64) -> bool {
+    sources_by_entry
+        .get(&entry)
+        .is_some_and(|sources| sources.iter().all(|s| is_info_only(&s.source)))
+}
+
+/// The database pages the matcher doesn't see, names, lengths and credits: those on an entry that is something without them. A page adds
+/// information to a song, and must not be what joins it to another
+/// (docs/VOCADB.md). An entry of pages only is matched by what they say.
+fn muted_pages(
+    sources_by_entry: &HashMap<i64, Vec<&SourceRow>>,
+    aliases_by_pair: &HashMap<Pair, Vec<&AliasRow>>,
+) -> HashSet<Pair> {
+    let pair = |s: &SourceRow| (s.source.clone(), s.identifier.clone());
+    sources_by_entry
+        .values()
+        .filter(|sources| {
+            sources.iter().any(|s| {
+                !is_info_only(&s.source)
+                    && (s.fetched_at.is_some() || aliases_by_pair.contains_key(&pair(s)))
+            })
+        })
+        .flatten()
+        .filter(|s| is_info_only(&s.source))
+        .map(|s| pair(s))
+        .collect()
+}
+
 async fn build_entry_infos(db: &MusicDb) -> anyhow::Result<HashMap<i64, EntryInfo>> {
     let entry_rows = db.all_entry_rows().await?;
     let source_rows: Vec<SourceRow> = db.all_source_rows().await?;
@@ -2058,6 +2088,8 @@ async fn build_entry_infos(db: &MusicDb) -> anyhow::Result<HashMap<i64, EntryInf
             .push(a);
     }
 
+    let muted = muted_pages(&sources_by_entry, &aliases_by_pair);
+
     // track positions: child_entry_id → [(release_entry_id, disc_no, track_no)]
     #[allow(clippy::type_complexity)]
     let mut positions_by_track: HashMap<i64, Vec<(i64, Option<i32>, Option<i32>)>> = HashMap::new();
@@ -2068,7 +2100,8 @@ async fn build_entry_infos(db: &MusicDb) -> anyhow::Result<HashMap<i64, EntryInf
         if let (Some(&parent_id), Some(&child_id)) = (
             pair_to_entry.get(&parent_key),
             pair_to_entry.get(&child_key),
-        ) {
+        ) && !muted.contains(&parent_key)
+        {
             positions_by_track
                 .entry(child_id)
                 .or_default()
@@ -2090,8 +2123,13 @@ async fn build_entry_infos(db: &MusicDb) -> anyhow::Result<HashMap<i64, EntryInf
             pair_to_entry.get(&track_key),
             pair_to_entry.get(&artist_key),
         ) {
-            track_to_artists.entry(te).or_default().insert(ae);
-            artist_to_tracks.entry(ae).or_default().insert(te);
+            if !muted.contains(&track_key) {
+                track_to_artists.entry(te).or_default().insert(ae);
+            }
+            // A page's credit counts for an artist only known by pages.
+            if !is_info_only(&track_key.0) || only_pages(&sources_by_entry, ae) {
+                artist_to_tracks.entry(ae).or_default().insert(te);
+            }
         }
     }
 
@@ -2105,6 +2143,13 @@ async fn build_entry_infos(db: &MusicDb) -> anyhow::Result<HashMap<i64, EntryInf
             .map(|s| (s.source.clone(), s.identifier.clone()))
             .collect();
         pairs.sort();
+        // The matcher looks each pair's facts up, so a muted page isn't one.
+        pairs.retain(|p| !muted.contains(p));
+        let sources: Vec<&SourceRow> = sources
+            .iter()
+            .copied()
+            .filter(|s| !muted.contains(&(s.source.clone(), s.identifier.clone())))
+            .collect();
 
         // Each per-source attribute is kept as a sorted set rather than collapsed
         // to one value, so the in-memory merge can reproduce it exactly.
@@ -2272,6 +2317,8 @@ pub async fn entry_infos_by_ids(
             .push(a);
     }
 
+    let muted = muted_pages(&sources_by_entry, &aliases_by_pair);
+
     // A release and one of its tracks can both be in `ids`, in which case the
     // same underlying child_entry row comes back from both the parent-side and
     // child-side queries — dedupe before folding into the position/children maps.
@@ -2294,7 +2341,8 @@ pub async fn entry_infos_by_ids(
         if let (Some(&parent_id), Some(&child_id)) = (
             pair_to_entry.get(&parent_key),
             pair_to_entry.get(&child_key),
-        ) {
+        ) && !muted.contains(&parent_key)
+        {
             positions_by_track
                 .entry(child_id)
                 .or_default()
@@ -2326,8 +2374,12 @@ pub async fn entry_infos_by_ids(
             pair_to_entry.get(&track_key),
             pair_to_entry.get(&artist_key),
         ) {
-            track_to_artists.entry(te).or_default().insert(ae);
-            artist_to_tracks.entry(ae).or_default().insert(te);
+            if !muted.contains(&track_key) {
+                track_to_artists.entry(te).or_default().insert(ae);
+            }
+            if !is_info_only(&track_key.0) || only_pages(&sources_by_entry, ae) {
+                artist_to_tracks.entry(ae).or_default().insert(te);
+            }
         }
     }
 
@@ -2341,6 +2393,13 @@ pub async fn entry_infos_by_ids(
             .map(|s| (s.source.clone(), s.identifier.clone()))
             .collect();
         pairs.sort();
+        // The matcher looks each pair's facts up, so a muted page isn't one.
+        pairs.retain(|p| !muted.contains(p));
+        let sources: Vec<&SourceRow> = sources
+            .iter()
+            .copied()
+            .filter(|s| !muted.contains(&(s.source.clone(), s.identifier.clone())))
+            .collect();
 
         let durations = dedup_sorted(
             sources
@@ -3607,19 +3666,20 @@ const ALBUM_CONFIDENCE: f64 = 0.97;
 /// A pair to score and the channels that found it.
 type ToScore = (Arc<EntryInfo>, Arc<EntryInfo>, Option<ChannelMask>);
 
-/// The `page_rules` of one scoring run: which clusters hold a database page,
-/// and what they may join.
+/// The `page_rules` of one scoring run: which entries are database pages
+/// only, and what they may join.
 struct PageBridges<'a> {
     db: &'a MusicDb,
     providers: &'a [Arc<dyn FetchProvider>],
     identity: &'a SoftIdentityProjection,
-    /// Entries holding a page.
+    /// Entries that are nothing but pages.
     pages: HashSet<i64>,
     /// Members of the clusters this run's merges made.
     joined: HashMap<i64, Vec<i64>>,
-    /// Cluster made of pages only -> the other clusters it could join.
-    partners: HashMap<i64, HashSet<i64>>,
-    held: HashSet<(i64, i64)>,
+    /// Entry pairs held for review, by this run or an earlier one.
+    held: Vec<(i64, i64)>,
+    /// Page merges refused because a better one, or none, is to be made.
+    passed_over: HashMap<usize, &'static str>,
 }
 
 impl<'a> PageBridges<'a> {
@@ -3628,15 +3688,19 @@ impl<'a> PageBridges<'a> {
         providers: &'a [Arc<dyn FetchProvider>],
         identity: &'a SoftIdentityProjection,
     ) -> anyhow::Result<Self> {
-        let sources = crate::providers::backends::vocadb::Site::ALL.map(|s| s.source());
         Ok(Self {
             db,
             providers,
             identity,
-            pages: db.entries_of_sources(&sources).await?,
+            pages: db.page_only_entries(None).await?,
             joined: HashMap::new(),
-            partners: HashMap::new(),
-            held: HashSet::new(),
+            held: db
+                .held_identities()
+                .await?
+                .into_iter()
+                .map(|h| (h.entry_a, h.entry_b))
+                .collect(),
+            passed_over: HashMap::new(),
         })
     }
 
@@ -3648,10 +3712,10 @@ impl<'a> PageBridges<'a> {
             .unwrap_or_else(|| vec![cluster])
     }
 
-    fn has_page(&self, cluster: i64) -> bool {
+    fn only_pages(&self, cluster: i64) -> bool {
         self.members(cluster)
             .iter()
-            .any(|id| self.pages.contains(id))
+            .all(|id| self.pages.contains(id))
     }
 
     fn join(&mut self, into: i64, from: i64) {
@@ -3662,62 +3726,103 @@ impl<'a> PageBridges<'a> {
         self.joined.insert(into, members);
     }
 
-    /// Whether this is the first time the pair of clusters is held.
-    fn hold(&mut self, a: i64, b: i64) -> bool {
-        self.held.insert(candidate_pair(a, b))
-    }
-
-    /// Moves artist merges with a page on a side to the end of `merges`,
-    /// keeping their order; returns how many there are.
-    fn order_artists_last(
+    /// Moves the merges that would attach a group of pages to a song or
+    /// artist to the end of `merges`, keeping their order; returns how many
+    /// there are.
+    fn order_attaches_last(
         &self,
         merges: &mut [usize],
         pairs: &[ToScore],
         canon: impl Fn(i64) -> i64,
     ) -> usize {
-        let waits = |&i: &usize| {
+        let attaches = |&i: &usize| {
             let (a, b, _) = &pairs[i];
-            a.entry_type == "artist"
-                && (self.has_page(canon(a.entry_id)) || self.has_page(canon(b.entry_id)))
+            let (a, b) = (canon(a.entry_id), canon(b.entry_id));
+            self.only_pages(a) != self.only_pages(b)
         };
-        merges.sort_by_key(waits);
-        merges.iter().filter(|i| waits(i)).count()
+        merges.sort_by_key(attaches);
+        merges.iter().filter(|i| attaches(i)).count()
     }
 
-    /// For each page-only cluster, the artists it could be: those this run
-    /// would join it to, and those held for it before.
-    async fn count_partners(
+    /// Picks the song or artist each group of pages attaches to and passes
+    /// over every other: a page joins one.
+    /// Among artists it must be tied to it by an account or a song, unless it
+    /// is the only one it could be.
+    async fn choose(
         &mut self,
-        merges: &[usize],
+        merges: &mut [usize],
         pairs: &[ToScore],
+        confidence: impl Fn(usize) -> f64,
         find: &mut impl FnMut(i64) -> i64,
     ) -> anyhow::Result<()> {
-        let mut edges: Vec<(i64, i64)> = merges
-            .iter()
-            .map(|&i| (pairs[i].0.entry_id, pairs[i].1.entry_id))
-            .collect();
-        edges.extend(
-            self.db
-                .held_identities()
+        // Tie, title, length closeness, confidence, the older entry.
+        type Rank = (u8, bool, i64, i64, std::cmp::Reverse<i64>);
+        let mut candidates: BTreeMap<i64, Vec<(Rank, i64, usize)>> = BTreeMap::new();
+        for &i in merges.iter() {
+            let (a, b, _) = &pairs[i];
+            let (ra, rb) = (find(a.entry_id), find(b.entry_id));
+            let (page, other, page_entry, entry) = match (self.only_pages(ra), self.only_pages(rb))
+            {
+                (true, false) => (ra, rb, a, b),
+                (false, true) => (rb, ra, b, a),
+                _ => continue,
+            };
+            let artist = entry.entry_type == "artist";
+            let tie = if artist {
+                let left = ArtistSide::load(self.db, &self.members(page)).await?;
+                let right = ArtistSide::load(self.db, &self.members(other)).await?;
+                page_rules::artist_tie(self.db, &left, &right).await?
+            } else if self
+                .refusal(&entry.entry_type, page, other)
                 .await?
-                .into_iter()
-                .map(|h| (h.entry_a, h.entry_b)),
-        );
-        let mut only_pages: HashMap<i64, bool> = HashMap::new();
-        for (a, b) in edges {
-            let (a, b) = (find(a), find(b));
-            if a == b {
+                .is_some()
+            {
                 continue;
-            }
-            for cluster in [a, b] {
-                if let std::collections::hash_map::Entry::Vacant(slot) = only_pages.entry(cluster) {
-                    let side = ArtistSide::load(self.db, &self.members(cluster)).await?;
-                    slot.insert(side.only_pages());
+            } else {
+                0
+            };
+            let off = page_entry
+                .durations
+                .iter()
+                .flat_map(|x| entry.durations.iter().map(move |y| (x - y).abs()))
+                .min();
+            let rank = (
+                tie,
+                page_rules::title_agrees(&page_entry.aliases, &entry.aliases),
+                if artist {
+                    0
+                } else {
+                    -off.unwrap_or(i64::MAX / 2) / 1000
+                },
+                (confidence(i) * 1e6) as i64,
+                std::cmp::Reverse(if artist { 0 } else { other }),
+            );
+            candidates.entry(page).or_default().push((rank, other, i));
+        }
+        for (page, mut found) in candidates {
+            found.sort_by(|a, b| b.0.cmp(&a.0).then(a.2.cmp(&b.2)));
+            let artist = pairs[found[0].2].0.entry_type == "artist";
+            // Those it could be, the ones held for it before among them.
+            let mut others: HashSet<i64> = found.iter().map(|f| f.1).collect();
+            for &(a, b) in &self.held {
+                let (a, b) = (find(a), find(b));
+                for (x, y) in [(a, b), (b, a)] {
+                    if x == page && !self.only_pages(y) {
+                        others.insert(y);
+                    }
                 }
             }
-            for (page, other) in [(a, b), (b, a)] {
-                if only_pages[&page] && !only_pages[&other] {
-                    self.partners.entry(page).or_default().insert(other);
+            let best = found[0].0;
+            let undecided = artist
+                && ((best.0 == 0 && others.len() > 1)
+                    || found.iter().any(|f| f.1 != found[0].1 && f.0 == best));
+            for &(_, other, i) in &found {
+                if undecided {
+                    self.passed_over
+                        .insert(i, "the page could be any of several artists");
+                } else if other != found[0].1 {
+                    self.passed_over
+                        .insert(i, "the page is joined to a better match");
                 }
             }
         }
@@ -3726,40 +3831,56 @@ impl<'a> PageBridges<'a> {
 
     /// Why clusters `a` and `b` must not be merged on their own.
     async fn refusal(&self, entry_type: &str, a: i64, b: i64) -> anyhow::Result<Option<String>> {
-        if !self.has_page(a) && !self.has_page(b) {
-            return Ok(None);
-        }
+        let (pages_a, pages_b) = (self.only_pages(a), self.only_pages(b));
+        let (page, other, other_is_pages) = match (pages_a, pages_b) {
+            (false, false) => return Ok(None),
+            (true, _) => (a, b, pages_b),
+            (false, true) => (b, a, false),
+        };
         match entry_type {
             "track" => {
                 page_rules::track_refusal(
                     self.db,
                     self.providers,
-                    &self.members(a),
-                    &self.members(b),
+                    &self.members(page),
+                    &self.members(other),
+                    other_is_pages,
                 )
                 .await
             }
-            "artist" => {
-                let left = ArtistSide::load(self.db, &self.members(a)).await?;
-                let right = ArtistSide::load(self.db, &self.members(b)).await?;
-                // Two pages are not two artists the library had.
-                if left.only_pages() && right.only_pages() {
-                    return Ok(None);
-                }
-                // A page that could be only one artist joins it.
-                let sole = [(&left, a), (&right, b)]
-                    .into_iter()
-                    .any(|(side, cluster)| {
-                        side.only_pages()
-                            && self.partners.get(&cluster).is_none_or(|p| p.len() <= 1)
-                    });
-                if sole || page_rules::artists_tied(self.db, &left, &right).await? {
-                    return Ok(None);
-                }
-                Ok(Some("no shared song or account".into()))
-            }
             _ => Ok(None),
         }
+    }
+
+    /// Why the merge of pair `i`, joining `ra` and `rb`, must not be made.
+    async fn verdict(
+        &self,
+        i: usize,
+        (a, b, _): &ToScore,
+        ra: i64,
+        rb: i64,
+    ) -> anyhow::Result<Option<String>> {
+        let (pages_a, pages_b) = (self.only_pages(ra), self.only_pages(rb));
+        // Two songs or artists: only what they are by themselves joins them.
+        if !pages_a && !pages_b {
+            return Ok(
+                (self.pages.contains(&a.entry_id) || self.pages.contains(&b.entry_id))
+                    .then(|| "only a database page connects them".to_string()),
+            );
+        }
+        if pages_a != pages_b {
+            if let Some(&why) = self.passed_over.get(&i) {
+                return Ok(Some(why.to_string()));
+            }
+            let held = self
+                .held
+                .iter()
+                .any(|&(x, y)| candidate_pair(x, y) == candidate_pair(a.entry_id, b.entry_id));
+            if held {
+                return Ok(Some("held for review before".to_string()));
+            }
+        }
+        self.refusal(&a.entry_type, ra, rb).await
     }
 }
 
@@ -3771,6 +3892,7 @@ async fn track_merge_guard<T>(
     scored: &[(Arc<EntryInfo>, Arc<EntryInfo>, T)],
     verdicts: &[Scored],
     merges: &[usize],
+    pages: &HashSet<i64>,
 ) -> anyhow::Result<MergeGuard> {
     let mut guard = MergeGuard::default();
     for &i in merges {
@@ -3793,7 +3915,12 @@ async fn track_merge_guard<T>(
             Verdict::Distinct | Verdict::Relate { .. } => false,
             Verdict::Defer { .. } => continue,
         };
-        if ids.contains(&a.entry_id) && ids.contains(&b.entry_id) {
+        // A database page has no say in whether two others are one song.
+        if ids.contains(&a.entry_id)
+            && ids.contains(&b.entry_id)
+            && !pages.contains(&a.entry_id)
+            && !pages.contains(&b.entry_id)
+        {
             guard.vote(a.entry_id, b.entry_id, same);
         }
     }
@@ -4067,17 +4194,33 @@ async fn score_candidates(
     });
     let mut apart = ClusterBlocks::new(soft_identity);
     let mut blocked = 0usize;
-    let mut guard = track_merge_guard(db, known, &entries, &to_score, &verdicts, &merges).await?;
+    let mut guard = track_merge_guard(
+        db,
+        known,
+        &entries,
+        &to_score,
+        &verdicts,
+        &merges,
+        &pages.pages,
+    )
+    .await?;
     let (mut same_disc, mut outvoted) = (0usize, 0usize);
-    // Artist merges a database page is part of go last: the songs that tie
-    // two artists may be merged by this very run.
-    let waiting = pages.order_artists_last(&mut merges, &to_score, |id| known.canon(id));
-    for (done, &i) in merges.iter().enumerate() {
-        if done == merges.len() - waiting {
+    // What attaches a database page goes last, so that it can't stand between
+    // two songs or artists this run joins by themselves.
+    let waiting = pages.order_attaches_last(&mut merges, &to_score, |id| known.canon(id));
+    let first_waiting = merges.len() - waiting;
+    for done in 0..merges.len() {
+        if done == first_waiting {
             pages
-                .count_partners(&merges[done..], &to_score, &mut |id| run.find(id))
+                .choose(
+                    &mut merges[done..],
+                    &to_score,
+                    |i| verdicts[i].verdict.confidence(),
+                    &mut |id| run.find(id),
+                )
                 .await?;
         }
+        let i = merges[done];
         if done % APPLY_REPORT_EVERY == 0 {
             report(
                 progress,
@@ -4123,10 +4266,16 @@ async fn score_candidates(
             continue;
         }
         if ra != rb
-            && let Some(why) = pages.refusal(&ea.entry_type, ra, rb).await?
+            && let Some(why) = pages.verdict(i, &to_score[i], ra, rb).await?
         {
             let confidence = verdicts[i].verdict.confidence();
-            if pages.hold(ra, rb) {
+            let pair = candidate_pair(ea.entry_id, eb.entry_id);
+            if !pages
+                .held
+                .iter()
+                .any(|&(a, b)| candidate_pair(a, b) == pair)
+            {
+                pages.held.push(pair);
                 info!(
                     "Held for review: entry {} and {}: {why}",
                     ea.entry_id, eb.entry_id
@@ -5688,7 +5837,8 @@ mod tests {
     }
 
     /// Scores every pair of `ids` with a script that merges whatever involves
-    /// an entry titled "PAGE", as a database page bridging older entries does.
+    /// an entry titled "PAGE", as a database page bridging older entries does,
+    /// and whatever is titled alike.
     async fn merge_through_page(
         db: &MusicDb,
         name: &str,
@@ -5701,7 +5851,9 @@ mod tests {
         std::fs::write(
             &path,
             r#"fn decide(ctx, a, b) {
-                if a.title == "PAGE" || b.title == "PAGE" { merge(0.99, "same") }
+                if a.title == "PAGE" || b.title == "PAGE" || a.title == b.title {
+                    merge(0.99, "same")
+                }
                 else { defer(0.5, "no") }
             }"#,
         )
@@ -5855,6 +6007,50 @@ mod tests {
         assert!(identity.are_same(page, original));
         assert!(!identity.are_same(page, other));
         assert!(!identity.are_same(page, cover));
+    }
+
+    /// Two database pages matched to each other and each to one song can't
+    /// chain the two songs, while songs matched by themselves still merge.
+    #[tokio::test]
+    async fn pages_chain_nothing_and_stop_nothing() {
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let a = insert_track(&db, "youtube", "https://youtu.be/a", "one", 200_000).await;
+        let b = insert_track(&db, "youtube", "https://youtu.be/b", "two", 200_000).await;
+        let p = insert_track(&db, "vocadb", "https://vocadb.net/S/1", "PAGE", 200_000).await;
+        let q = insert_track(&db, "utaitedb", "https://utaitedb.net/S/2", "PAGE", 200_000).await;
+        let identity = merge_through_page(&db, "page-chain", &[a, b, p, q], &[]).await;
+        assert!(!identity.are_same(a, b));
+        assert!(identity.are_same(p, q));
+        assert!(identity.are_same(p, a) != identity.are_same(p, b));
+
+        // Run again: the page stays where it is.
+        let again = merge_through_page(&db, "page-chain-again", &[a, b, p, q], &[]).await;
+        assert!(!again.are_same(a, b));
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let a = insert_track(&db, "youtube", "https://youtu.be/a", "one", 200_000).await;
+        let b = insert_track(&db, "youtube", "https://youtu.be/b", "one", 200_000).await;
+        let p = insert_track(&db, "vocadb", "https://vocadb.net/S/1", "PAGE", 200_000).await;
+        let identity = merge_through_page(&db, "page-direct", &[a, b, p], &[]).await;
+        assert!(identity.are_same(a, b) && identity.are_same(a, p));
+    }
+
+    /// A page's names are not the matcher's on an entry that has its own.
+    #[tokio::test]
+    async fn a_page_on_a_song_is_not_matched_by() {
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let song = insert_track(&db, "youtube", "https://youtu.be/a", "own", 200_000).await;
+        let other = insert_track(&db, "vocadb", "https://vocadb.net/S/1", "PAGE", 201_000).await;
+        db.merge_entries(other, song).await.unwrap();
+        for infos in [
+            entry_infos_by_ids(&db, &[song]).await.unwrap(),
+            build_entry_infos(&db).await.unwrap(),
+        ] {
+            assert_eq!(infos[&song].aliases, ["own"]);
+            assert_eq!(infos[&song].durations, [200_000]);
+            assert_eq!(infos[&song].pairs.len(), 1);
+        }
+        assert!(db.page_only_entries(None).await.unwrap().is_empty());
     }
 
     /// Two songs on one disc stay apart whatever the script says, also when

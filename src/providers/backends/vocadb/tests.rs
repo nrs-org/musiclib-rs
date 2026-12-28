@@ -290,3 +290,86 @@ fn artists_that_would_join_library_artists_are_left_out() {
         0
     );
 }
+
+/// What `vocadb_link` does: a page stating two videos the library has as two
+/// songs joins one and holds the other.
+#[tokio::test]
+async fn linking_the_library_joins_no_two_songs() -> anyhow::Result<()> {
+    use crate::{musicdb::MusicDb, pipeline::ingest::ingest_linked, providers::types::EntryType};
+
+    let song: super::mirror::Song = serde_json::from_value(serde_json::json!({
+        "id": 7,
+        "names": [{"name": "Song", "locale": "ja"}],
+        "song_type": "Original",
+        "original": null,
+        "length": 200,
+        "artists": [],
+        "pvs": [
+            {"service": "Youtube", "id": "aaaaaaaaaaa", "pv_type": "Original",
+             "disabled": false, "length": 200},
+            {"service": "Youtube", "id": "bbbbbbbbbbb", "pv_type": "Original",
+             "disabled": false, "length": 200}
+        ]
+    }))?;
+    let mirror = Mirror::in_memory()?;
+    mirror.store(Site::VocaDb, &[song], &[], false)?;
+    let providers: Arc<Vec<Arc<dyn FetchProvider>>> =
+        Arc::new(vec![Arc::new(Provider::new(Arc::new(mirror)))]);
+
+    let tmp = tempfile::tempdir()?;
+    let db = MusicDb::new(&format!(
+        "sqlite://{}?mode=rwc",
+        tmp.path().join("m.db").display()
+    ))
+    .await?;
+    let videos = ["aaaaaaaaaaa", "bbbbbbbbbbb"].map(|id| format!("https://youtu.be/{id}"));
+    for url in &videos {
+        let id = db.insert_entry(Some(EntryType::Track)).await?;
+        let data = EntrySpecificData::Track {
+            duration_ms: vec![200_000],
+            positions: Default::default(),
+            songs: vec![],
+            credits: vec![],
+        };
+        db.upsert_pair("youtube", url, id, None, &data, None)
+            .await?;
+    }
+    let entry = async |source: &str, url: &str| db.find_entry_id_by_pair(source, url).await;
+    let before = [
+        entry("youtube", &videos[0]).await?,
+        entry("youtube", &videos[1]).await?,
+    ];
+    assert!(before[0].is_some() && before[0] != before[1]);
+
+    let page = "https://vocadb.net/S/7".to_string();
+    let links = videos
+        .iter()
+        .map(|v| {
+            (
+                ("youtube".to_string(), v.clone()),
+                ("vocadb".to_string(), page.clone()),
+            )
+        })
+        .collect();
+    ingest_linked(
+        &db,
+        &providers,
+        &Arc::new(EntryFetchOptionsPool::default()),
+        EntryFetchOptionsPool::DEFAULT_ID,
+        None,
+        vec![page.clone()],
+        links,
+        None,
+        None,
+        true,
+    )
+    .await?;
+    let after = [
+        entry("youtube", &videos[0]).await?,
+        entry("youtube", &videos[1]).await?,
+    ];
+    assert_ne!(after[0], after[1]);
+    assert!(after.contains(&entry("vocadb", &page).await?));
+    assert_eq!(db.held_identities().await?.len(), 1);
+    Ok(())
+}

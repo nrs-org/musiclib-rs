@@ -55,11 +55,39 @@ artists (`vocadb_update --library`, recomputed each run).
 ## Joining rules
 
 A page is a database's statement about a song or an artist, not another
-upload, so what it may join is limited where the links are made
-(`pipeline/page_rules.rs`). The matcher's scores and threshold are untouched.
+upload. **It adds credits and information, and never joins two songs or artists
+of the library by itself.** Sources that work this way (`vocadb`, `utaitedb`,
+`touhoudb`, `anisongdb`) are listed in `providers::info_only_sources`; an
+info-only provider added later goes there. Links other providers state work as
+before, joins already made stay, and a person's Link or Unlink always wins.
 
-**Song pages and videos** (every flush, `vocadb_link` included). A YouTube or
-Niconico video is not linked to a page, though the page lists it, when:
+A page attaches to **at most one** song or artist: a whole `same_identity`
+group, not one entry. A group of pages alone (a song's VocaDB and UtaiteDB
+pages) counts as a page.
+
+**Which one**, among those that pass the checks below:
+
+- Import (`flush`, `vocadb_link`, promotion): an existing one before a new one,
+  then one whose title is the page's. Songs: then a video the page itself
+  lists, the closest length, the older entry. Artists: then the one holding
+  most of the page's profiles, then the best kind of account (MusicBrainz,
+  YouTube, Niconico, Spotify, SoundCloud, VGMdb, Discogs). Two artists equal
+  on all of these: neither.
+- Soft-dedup: songs by title, length, the matcher's confidence, the older
+  entry. Artists by a shared account, then a shared song; with several
+  candidates and neither, or two equally good, none.
+
+**Never a second one.** Once attached, a page stays with it: a video imported
+later that the page lists is its own song, unless the matcher joins it to that
+song on their own data. A video or profile that only the page speaks of is not
+stored when the page has a song or artist to join, so that importing it later
+starts fresh.
+
+**The matcher** sees an entry's page names, lengths and credits only when the
+entry is nothing but pages. Two songs or artists merge only on a verdict about
+entries that are something without their pages.
+
+**Songs, version checks.** A song page does not attach to a recording when:
 
 - its length differs from the page's by more than 30 s;
 - its title says it is a version the page's song is not (English, live,
@@ -69,26 +97,14 @@ Niconico video is not linked to a page, though the page lists it, when:
   refused if one of them is not on the page at all, or if the title says it is
   a cover and the page's song is not one.
 
-**Songs, soft-dedup.** A merge with a page on either side must pass the same
-checks for every recording on both sides, and both sides must have the same
-version words and a length within 30 s of each other.
-
-**Artists, soft-dedup.** A merge with a page on either side is made only when
-one side is nothing but pages and has a single possible artist, or both sides
-state the same account link, or are credited on the same song (or on tracks
-with one title and length).
-
-**Held merges.** A refused merge is stored as a disabled `same_identity`
-relation with origin `vocadb_hold`: it joins nothing. `dedup --list-held`
-prints them with the reason. To accept one, restore it in the player's
-relation graph ("Show removed links").
-
-The rules apply to what is written from now on; joins already made stay, though
-a page fetched again states only the links that pass, so re-import can retract a
-link now refused.
+**Held joins.** A refused join is stored as a disabled `same_identity` relation
+with origin `vocadb_hold`: it joins nothing, and no page takes it up again.
+`dedup --list-held` prints them with the reason. To accept one, restore it in
+the player's relation graph ("Show removed links").
 
 Known gaps: a video with no length, version word or credit cannot be told from
-the original, and a remaster or "rework" of the same length passes.
+the original, and a remaster or "rework" of the same length passes; the one
+video or artist a page does attach to can still be the wrong one.
 
 ## Credits
 

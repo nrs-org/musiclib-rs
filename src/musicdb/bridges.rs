@@ -187,20 +187,43 @@ impl MusicDb {
         Ok(out.into_iter().collect())
     }
 
-    /// The entries that hold a pair of one of `sources`.
-    pub async fn entries_of_sources(&self, sources: &[&str]) -> Result<HashSet<i64>, Error> {
-        let rows = self
-            .raw(
-                format!(
-                    "SELECT DISTINCT entry_id FROM entry_source WHERE source IN ({})",
-                    placeholders(sources.len())
-                ),
-                sources.iter().map(|&s| s.into()).collect(),
-            )
-            .await?;
-        rows.into_iter()
-            .map(|row| Ok(row.try_get("", "entry_id")?))
-            .collect()
+    /// The entries, of `among` or else of the whole library, that are
+    /// nothing but database pages: they hold an info-only pair
+    /// (`providers::is_info_only`), and no other pair that was fetched or
+    /// has a name. Pairs a page merely lists say nothing of their own.
+    pub async fn page_only_entries(&self, among: Option<&[i64]>) -> Result<HashSet<i64>, Error> {
+        let sources = crate::providers::info_only_sources();
+        let marks = placeholders(sources.len());
+        let mut out = HashSet::new();
+        let chunks: Vec<Option<&[i64]>> = match among {
+            Some(ids) => ids.chunks(400).map(Some).collect(),
+            None => vec![None],
+        };
+        for chunk in chunks {
+            let only = chunk.map_or_else(String::new, |c| {
+                format!(" AND s.entry_id IN ({})", placeholders(c.len()))
+            });
+            let mut values: Vec<sea_orm::Value> = sources.iter().map(|&s| s.into()).collect();
+            values.extend(chunk.into_iter().flatten().map(|&id| id.into()));
+            values.extend(sources.iter().map(|&s| sea_orm::Value::from(s)));
+            for row in self
+                .raw(
+                    format!(
+                        "SELECT DISTINCT s.entry_id FROM entry_source s \
+                         WHERE s.source IN ({marks}){only} AND NOT EXISTS ( \
+                         SELECT 1 FROM entry_source o WHERE o.entry_id = s.entry_id \
+                         AND o.source NOT IN ({marks}) AND (o.fetched_at IS NOT NULL OR EXISTS ( \
+                         SELECT 1 FROM entry_alias a WHERE a.source = o.source \
+                         AND a.identifier = o.identifier)))"
+                    ),
+                    values,
+                )
+                .await?
+            {
+                out.insert(row.try_get("", "entry_id")?);
+            }
+        }
+        Ok(out)
     }
 
     /// Stores `a` = `b` as a suggestion for a person. An existing row of the

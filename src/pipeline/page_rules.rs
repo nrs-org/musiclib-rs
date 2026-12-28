@@ -1,32 +1,33 @@
-//! Rules for links made through VocaDB, UtaiteDB and TouhouDB pages
+//! What a database page (`providers::is_info_only`) may join
 //! (docs/VOCADB.md, "Joining rules").
 //!
 //! A page is a database's statement about a song or an artist, not another
-//! upload, so what it may join is checked here, where the links are made: the
-//! flush (a page's video links) and soft-dedup (bridges). The matcher's scores
-//! are not touched; a refused merge is kept as a suggestion for a person.
+//! upload: it adds credits and information, and never joins two songs or
+//! artists of the library. It attaches to at most one of them. This is
+//! enforced where links are made: the flush ([`join_pages`]) and soft-dedup
+//! (`softmatch`). The matcher's scores are not touched; a refused join is kept
+//! as a suggestion for a person.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{Arc, LazyLock},
 };
 
 use regex::Regex;
 
-use crate::musicdb::{MusicDb, RecordingRow};
+use crate::musicdb::{DIFFERENT_IDENTITY, MusicDb, RecordingRow, SAME_IDENTITY};
+use crate::providers::types::{EntrySpecificData, EntryType};
 use crate::providers::{
-    FetchProvider, ISRC_DURATION_TOLERANCE_MS, StatedRecording,
-    backends::vocadb::{Site, links::profile},
+    FetchProvider, ISRC_DURATION_TOLERANCE_MS, StatedRecording, backends::vocadb::links::profile,
+    is_info_only,
 };
+
+use super::state::{ChildEdge, IsRel, PairMetadata, StubInfo};
 
 type Pair = (String, String);
 
 /// Lengths further apart than this are different versions.
 const VERSION_LENGTH_MS: i64 = 30_000;
-
-pub fn is_page_source(source: &str) -> bool {
-    Site::from_source(source).is_some()
-}
 
 /// Version words, by what they say about a recording. Two recordings of one
 /// song must carry the same ones.
@@ -144,32 +145,9 @@ pub fn page_refusal(page: &StatedRecording, rec: &RecordingRow) -> Option<String
     None
 }
 
-/// Why two sides' recordings are not one, or `None` if they may be.
-pub fn versions_differ(a: &[RecordingRow], b: &[RecordingRow]) -> Option<String> {
-    if a.is_empty() || b.is_empty() {
-        return None;
-    }
-    let of = |side: &[RecordingRow]| versions(side.iter().flat_map(|r| &r.titles));
-    if let Some(v) = of(a).symmetric_difference(&of(b)).next() {
-        return Some(format!("only one side is a {v} version"));
-    }
-    let lengths =
-        |side: &[RecordingRow]| -> Vec<i64> { side.iter().filter_map(|r| r.duration_ms).collect() };
-    let (x, y) = (lengths(a), lengths(b));
-    if !x.is_empty()
-        && !y.is_empty()
-        && !x
-            .iter()
-            .any(|x| y.iter().any(|y| (x - y).abs() <= VERSION_LENGTH_MS))
-    {
-        return Some("clearly different lengths".into());
-    }
-    None
-}
-
 /// What the pages among `pairs` say.
 pub fn stated(providers: &[Arc<dyn FetchProvider>], pair: &Pair) -> Option<StatedRecording> {
-    is_page_source(&pair.0)
+    is_info_only(&pair.0)
         .then(|| {
             providers
                 .iter()
@@ -178,44 +156,38 @@ pub fn stated(providers: &[Arc<dyn FetchProvider>], pair: &Pair) -> Option<State
         .flatten()
 }
 
-/// Why two tracks must not be merged on their own, when either holds a page.
+/// Why the song in `pages`, entries that are only database pages, must not
+/// attach to `target`, or why two such groups must not be one.
 pub async fn track_refusal(
     db: &MusicDb,
     providers: &[Arc<dyn FetchProvider>],
-    a: &[i64],
-    b: &[i64],
+    pages: &[i64],
+    target: &[i64],
+    target_is_pages: bool,
 ) -> anyhow::Result<Option<String>> {
-    let split = |rows: Vec<RecordingRow>| -> (Vec<StatedRecording>, Vec<RecordingRow>) {
-        let mut pages = Vec::new();
-        let mut recordings = Vec::new();
-        for row in rows {
-            if is_page_source(&row.source) {
-                pages.extend(stated(providers, &(row.source, row.identifier)));
-            } else {
-                recordings.push(row);
-            }
-        }
-        (pages, recordings)
+    let said = async |ids: &[i64]| -> anyhow::Result<Vec<StatedRecording>> {
+        Ok(db
+            .pairs_by_entry_ids(ids)
+            .await?
+            .iter()
+            .filter_map(|pair| stated(providers, pair))
+            .collect())
     };
-    let (pages_a, a) = split(db.recording_rows(a, true).await?);
-    let (pages_b, b) = split(db.recording_rows(b, true).await?);
-    if pages_a.is_empty() && pages_b.is_empty() {
-        return Ok(None);
+    let mine = said(pages).await?;
+    if !target_is_pages {
+        let recordings: Vec<RecordingRow> = db
+            .recording_rows(target, true)
+            .await?
+            .into_iter()
+            .filter(|r| !is_info_only(&r.source))
+            .collect();
+        return Ok(mine
+            .iter()
+            .find_map(|page| recordings.iter().find_map(|r| page_refusal(page, r))));
     }
-    for page in pages_a.iter().chain(&pages_b) {
-        if let Some(why) = a.iter().chain(&b).find_map(|r| page_refusal(page, r)) {
-            return Ok(Some(why));
-        }
-    }
-    // Two pages, on whichever sites, must be about one version too.
-    for page in &pages_a {
-        for other in &pages_b {
-            let as_recording = RecordingRow {
-                duration_ms: other.duration_ms,
-                titles: other.titles.clone(),
-                performers: other.vocalists.iter().map(|v| vec![v.clone()]).collect(),
-                ..Default::default()
-            };
+    // Two pages, on whichever sites, must be about one version.
+    for page in &mine {
+        for other in &said(target).await? {
             let apart = !page.vocalists.is_empty()
                 && !other.vocalists.is_empty()
                 && !other
@@ -225,14 +197,446 @@ pub async fn track_refusal(
             if apart {
                 return Ok(Some("the two pages name different singers".into()));
             }
-            if let (Some(x), Some(y)) = (page.duration_ms, as_recording.duration_ms)
+            if let (Some(x), Some(y)) = (page.duration_ms, other.duration_ms)
                 && (x - y).abs() > VERSION_LENGTH_MS
             {
                 return Ok(Some("the two pages' lengths differ".into()));
             }
         }
     }
-    Ok(versions_differ(&a, &b))
+    Ok(None)
+}
+
+/// How squarely `titles` name the song or artist the page calls `names`.
+pub fn title_agrees(names: &[String], titles: &[String]) -> bool {
+    titles.iter().any(|t| names_one(t, names))
+}
+
+/// Which account is the better sign of who an artist is, smallest first: a
+/// music database's ID, then the channels they publish on.
+fn account_rank(source: &str) -> usize {
+    [
+        "musicbrainz",
+        "youtube",
+        "nicovideo",
+        "spotify",
+        "soundcloud",
+        "vgmdb",
+        "discogs",
+    ]
+    .iter()
+    .position(|s| *s == source)
+    .unwrap_or(usize::MAX)
+}
+
+/// The outcome of [`join_pages`].
+pub struct PageJoins {
+    /// The run's links without those a page may not make.
+    pub is_rel: Vec<IsRel>,
+    /// Refused joins to keep for a person: a pair on each side, and why.
+    pub held: Vec<(Pair, Pair, String)>,
+}
+
+fn root(parents: &mut [usize], mut i: usize) -> usize {
+    while parents[i] != i {
+        parents[i] = parents[parents[i]];
+        i = parents[i];
+    }
+    i
+}
+
+fn union(parents: &mut [usize], a: usize, b: usize) {
+    let (a, b) = (root(parents, a), root(parents, b));
+    parents[a.max(b)] = a.min(b);
+}
+
+/// What one class of pairs, joined by everything but pages, amounts to.
+#[derive(Default)]
+struct Class {
+    nodes: Vec<usize>,
+    entries: BTreeSet<i64>,
+    /// Identity components of those entries: the songs or artists it is in.
+    groups: BTreeSet<i64>,
+    /// Holds a database page.
+    page: bool,
+    /// Holds something of its own: more than pages and what they list.
+    real: bool,
+}
+
+/// Applies the rule to a flush's links. Every link a page is part of (at
+/// either end, or as what stated it) may only:
+///
+/// - stay within what is one entry already, or is joined without any page;
+/// - attach a group made of pages only to one song or artist, the best of
+///   those it links to, or to the one it is already softly part of.
+///
+/// Other such links are dropped and returned as held. A pair only a page
+/// speaks of, which the library lacks, is dropped too when the page has a
+/// song or artist to attach to, so that a later import of it is not joined
+/// there by the page.
+pub async fn join_pages(
+    db: &MusicDb,
+    providers: &[Arc<dyn FetchProvider>],
+    metadata: &HashMap<Pair, PairMetadata>,
+    stubs: &HashMap<Pair, StubInfo>,
+    root_stubs: &HashSet<Pair>,
+    has_rel: &[ChildEdge],
+    is_rel: Vec<IsRel>,
+) -> anyhow::Result<PageJoins> {
+    let by_page = |r: &IsRel| {
+        [&r.a, &r.b, &r.asserted_by]
+            .into_iter()
+            .any(|p| is_info_only(&p.0))
+    };
+    if !is_rel.iter().any(by_page) {
+        return Ok(PageJoins {
+            is_rel,
+            held: Vec::new(),
+        });
+    }
+
+    // Every pair linked, and every pair of the entries they are on.
+    let linked: BTreeSet<Pair> = is_rel
+        .iter()
+        .flat_map(|r| [r.a.clone(), r.b.clone()])
+        .collect();
+    let linked: Vec<Pair> = linked.into_iter().collect();
+    let mut entry_of = db.entry_ids_by_pairs(&linked).await?;
+    let ids: Vec<i64> = entry_of
+        .values()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut nodes: BTreeSet<Pair> = linked.into_iter().collect();
+    for row in db.source_rows_by_entry_ids(&ids).await? {
+        let pair = (row.source, row.identifier);
+        entry_of.insert(pair.clone(), row.entry_id);
+        nodes.insert(pair);
+    }
+    let nodes: Vec<Pair> = nodes.into_iter().collect();
+    let index: HashMap<&Pair, usize> = nodes.iter().enumerate().map(|(i, p)| (p, i)).collect();
+
+    let mut parents: Vec<usize> = (0..nodes.len()).collect();
+    for r in is_rel.iter().filter(|r| !by_page(r)) {
+        union(&mut parents, index[&r.a], index[&r.b]);
+    }
+    let mut first_of: HashMap<i64, usize> = HashMap::new();
+    for (i, pair) in nodes.iter().enumerate() {
+        if let Some(&id) = entry_of.get(pair) {
+            let first = *first_of.entry(id).or_insert(i);
+            union(&mut parents, first, i);
+        }
+    }
+
+    // The songs and artists those entries are part of, and which of them are
+    // nothing but pages.
+    let neighbourhood = db.relation_neighborhood(ids.iter().copied()).await?;
+    let identity = neighbourhood.soft_identity_projection();
+    let group_of = |id: i64| identity.component_of(id).unwrap_or(id);
+    let members = |group: i64| -> Vec<i64> {
+        identity
+            .members_by_component
+            .get(&group)
+            .cloned()
+            .unwrap_or_else(|| vec![group])
+    };
+    let everyone: Vec<i64> = ids
+        .iter()
+        .flat_map(|&id| members(group_of(id)))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let page_only = db.page_only_entries(Some(&everyone)).await?;
+
+    // Pairs that are something without any page saying so.
+    let mut own: HashSet<Pair> = metadata.keys().chain(root_stubs).cloned().collect();
+    for r in is_rel.iter().filter(|r| !by_page(r)) {
+        own.extend([r.a.clone(), r.b.clone()]);
+    }
+    own.extend(
+        has_rel
+            .iter()
+            .filter(|e| !is_info_only(&e.parent.0))
+            .map(|e| e.child.clone()),
+    );
+
+    let mut classes: BTreeMap<usize, Class> = BTreeMap::new();
+    for (i, pair) in nodes.iter().enumerate() {
+        let class = classes.entry(root(&mut parents, i)).or_default();
+        class.nodes.push(i);
+        let entry = entry_of.get(pair).copied();
+        if let Some(id) = entry {
+            class.entries.insert(id);
+            class.groups.insert(group_of(id));
+        }
+        if is_info_only(&pair.0) {
+            class.page = true;
+        } else {
+            class.real |= own.contains(pair) || entry.is_some_and(|id| !page_only.contains(&id));
+        }
+    }
+    let attached = |class: &Class| {
+        class.real
+            || class
+                .groups
+                .iter()
+                .any(|&g| members(g).iter().any(|id| !page_only.contains(id)))
+    };
+    let loose = |i: usize| !is_info_only(&nodes[i].0) && !entry_of.contains_key(&nodes[i]);
+    let class_at: Vec<usize> = (0..nodes.len()).map(|i| root(&mut parents, i)).collect();
+
+    // Pages that list each other are one, unless they are in two songs.
+    let mut merged: Vec<usize> = (0..nodes.len()).map(|i| class_at[i]).collect();
+    let mut groups_at: HashMap<usize, BTreeSet<i64>> = classes
+        .iter()
+        .map(|(&k, c)| (k, c.groups.clone()))
+        .collect();
+    for r in is_rel.iter().filter(|r| by_page(r)) {
+        let (a, b) = (class_at[index[&r.a]], class_at[index[&r.b]]);
+        let (ca, cb) = (&classes[&a], &classes[&b]);
+        if !(ca.page && cb.page) || ca.real || cb.real {
+            continue;
+        }
+        let (ra, rb) = (root(&mut merged, a), root(&mut merged, b));
+        if ra == rb {
+            continue;
+        }
+        let groups: BTreeSet<i64> = [ra, rb]
+            .iter()
+            .flat_map(|k| groups_at.get(k).into_iter().flatten().copied())
+            .collect();
+        if groups.len() <= 1 {
+            union(&mut merged, ra, rb);
+            groups_at.insert(ra.min(rb), groups);
+        }
+    }
+
+    // Unlinks and removed links between two entries, which no page undoes.
+    let unlinks = db.unlink_sides().await?;
+    let removed: HashSet<(i64, i64)> = neighbourhood
+        .rows
+        .iter()
+        .filter(|r| {
+            (r.kind == SAME_IDENTITY && !r.enabled) || (r.kind == DIFFERENT_IDENTITY && r.enabled)
+        })
+        .flat_map(|r| [(r.entry_a, r.entry_b), (r.entry_b, r.entry_a)])
+        .collect();
+    let apart = |page: &Class, other: &Class| -> Option<String> {
+        let side =
+            |class: &Class, pairs: &[Pair]| class.nodes.iter().any(|&i| pairs.contains(&nodes[i]));
+        let unlinked = unlinks
+            .iter()
+            .any(|[x, y]| (side(page, x) && side(other, y)) || (side(page, y) && side(other, x)));
+        let barred = page.entries.iter().any(|&a| {
+            other
+                .groups
+                .iter()
+                .any(|&g| members(g).iter().any(|&b| removed.contains(&(a, b))))
+        });
+        (unlinked || barred).then(|| "kept apart before".to_string())
+    };
+
+    // Rows of the existing songs a page might join, to check versions.
+    let mut rows: HashMap<Pair, RecordingRow> = db
+        .recording_rows(&ids, true)
+        .await?
+        .into_iter()
+        .map(|r| ((r.source.clone(), r.identifier.clone()), r))
+        .collect();
+    for pair in &nodes {
+        let row = rows.entry(pair.clone()).or_default();
+        if let Some(meta) = metadata.get(pair) {
+            row.titles
+                .extend(meta.aliases.iter().map(|a| a.name.clone()));
+            if let EntrySpecificData::Track { duration_ms, .. } = &meta.specific_data {
+                row.duration_ms = duration_ms.first().copied().or(row.duration_ms);
+            }
+        } else if let Some(stub) = stubs.get(pair) {
+            row.titles.extend(stub.name.clone());
+            row.duration_ms = row.duration_ms.or(stub.duration_ms);
+        }
+    }
+    let mut page_types: HashMap<usize, EntryType> = HashMap::new();
+    for (i, pair) in nodes.iter().enumerate() {
+        if !is_info_only(&pair.0) {
+            continue;
+        }
+        for p in providers {
+            if let Some(c) = p.canonicalize(&pair.0, &pair.1).await {
+                page_types.insert(root(&mut merged, class_at[i]), c.entry_type);
+                break;
+            }
+        }
+    }
+
+    // Why each refused group of pages did not join each candidate.
+    let mut reasons: HashMap<(usize, usize), String> = HashMap::new();
+    let mut alone: HashSet<usize> = HashSet::new();
+    let page_roots: BTreeSet<usize> = classes
+        .iter()
+        .filter(|(_, c)| c.page && !c.real)
+        .map(|(&k, _)| root(&mut merged, k))
+        .collect();
+    for &page in &page_roots {
+        let mut whole = Class::default();
+        for (&k, c) in &classes {
+            if root(&mut merged, k) == page {
+                whole.nodes.extend(&c.nodes);
+                whole.entries.extend(&c.entries);
+                whole.groups.extend(&c.groups);
+            }
+        }
+        let is_attached = attached(&whole);
+        // Candidate class -> the pairs of it the page links, and whether the
+        // page states the link itself.
+        let mut candidates: BTreeMap<usize, (BTreeSet<usize>, bool)> = BTreeMap::new();
+        for r in is_rel.iter().filter(|r| by_page(r)) {
+            for (x, y) in [(&r.a, &r.b), (&r.b, &r.a)] {
+                let (x, y) = (index[x], index[y]);
+                if root(&mut merged, class_at[x]) != page || !classes[&class_at[y]].real {
+                    continue;
+                }
+                let found = candidates.entry(class_at[y]).or_default();
+                found.0.insert(y);
+                found.1 |= is_info_only(&r.asserted_by.0);
+            }
+        }
+        if candidates.is_empty() {
+            if !is_attached {
+                alone.insert(page);
+            }
+            continue;
+        }
+        let artist = page_types.get(&page) == Some(&EntryType::Artist);
+        let pages: Vec<&Pair> = whole
+            .nodes
+            .iter()
+            .map(|&i| &nodes[i])
+            .filter(|p| is_info_only(&p.0))
+            .collect();
+        let said: Vec<StatedRecording> =
+            pages.iter().filter_map(|p| stated(providers, p)).collect();
+        let page_names: Vec<String> = whole
+            .nodes
+            .iter()
+            .filter(|&&i| is_info_only(&nodes[i].0))
+            .flat_map(|&i| rows[&nodes[i]].titles.clone())
+            .chain(said.iter().flat_map(|s| s.titles.iter().cloned()))
+            .collect();
+        let page_length = said.iter().find_map(|s| s.duration_ms);
+
+        type Rank = (bool, bool, bool, i64, std::cmp::Reverse<usize>);
+        let mut ranked: Vec<(Rank, usize)> = Vec::new();
+        for (&target, (pairs, stated_by_page)) in &candidates {
+            let class = &classes[&target];
+            let mut refusal = apart(&whole, class);
+            if refusal.is_none() && !whole.groups.is_empty() && is_attached {
+                refusal = (!whole.groups.iter().all(|g| class.groups.contains(g)))
+                    .then(|| "the page is part of another already".to_string());
+            }
+            if refusal.is_none() {
+                refusal = said.iter().find_map(|page| {
+                    pairs
+                        .iter()
+                        .find_map(|&i| page_refusal(page, &rows[&nodes[i]]))
+                });
+            }
+            if let Some(why) = refusal {
+                reasons.insert((page, target), why);
+                continue;
+            }
+            let titles: Vec<String> = class
+                .nodes
+                .iter()
+                .filter(|&&i| !is_info_only(&nodes[i].0))
+                .flat_map(|&i| rows[&nodes[i]].titles.clone())
+                .collect();
+            let agrees = title_agrees(&page_names, &titles);
+            let existing = !class.entries.is_empty();
+            let rank = if artist {
+                (
+                    existing,
+                    agrees,
+                    false,
+                    pairs.len() as i64,
+                    std::cmp::Reverse(
+                        pairs
+                            .iter()
+                            .map(|&i| account_rank(&nodes[i].0))
+                            .min()
+                            .unwrap_or(usize::MAX),
+                    ),
+                )
+            } else {
+                let off = page_length.and_then(|length| {
+                    pairs
+                        .iter()
+                        .filter_map(|&i| rows[&nodes[i]].duration_ms)
+                        .map(|ms| (ms - length).abs())
+                        .min()
+                });
+                (
+                    existing,
+                    agrees,
+                    *stated_by_page,
+                    -off.map_or(VERSION_LENGTH_MS, |ms| ms) / 1000,
+                    // A tie between two songs the page lists: the older.
+                    std::cmp::Reverse(class.entries.first().map_or(usize::MAX, |&id| id as usize)),
+                )
+            };
+            ranked.push((rank, target));
+        }
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        // Two accounts that say equally much of who the artist is: neither.
+        let undecided = artist && ranked.len() > 1 && ranked[0].0 == ranked[1].0;
+        for (n, &(_, target)) in ranked.iter().enumerate() {
+            if n > 0 || undecided {
+                let why = if undecided {
+                    "the page could be any of several artists"
+                } else {
+                    "the page is joined to another of its links"
+                };
+                reasons.insert((page, target), why.to_string());
+            }
+        }
+        if let Some(&(_, chosen)) = ranked.first()
+            && !undecided
+        {
+            union(&mut merged, page, chosen);
+        }
+    }
+
+    let mut kept = Vec::with_capacity(is_rel.len());
+    let mut held = BTreeMap::new();
+    for r in is_rel {
+        if !by_page(&r) {
+            kept.push(r);
+            continue;
+        }
+        let (x, y) = (index[&r.a], index[&r.b]);
+        let (a, b) = (class_at[x], class_at[y]);
+        let (ra, rb) = (root(&mut merged, a), root(&mut merged, b));
+        // A page that joins nothing keeps what only it speaks of.
+        if ra == rb || (loose(x) && alone.contains(&rb)) || (loose(y) && alone.contains(&ra)) {
+            kept.push(r);
+            continue;
+        }
+        let why = reasons
+            .get(&(ra, b))
+            .or_else(|| reasons.get(&(rb, a)))
+            .cloned()
+            .unwrap_or_else(|| "only a database page connects them".to_string());
+        tracing::debug!("{} not linked to {}: {why}", r.a.1, r.b.1);
+        let written = |i: usize, k: usize| !loose(i) || classes[&k].real || own.contains(&nodes[i]);
+        if written(x, a) && written(y, b) {
+            held.insert((r.a.clone(), r.b.clone()), why);
+        }
+    }
+    Ok(PageJoins {
+        is_rel: kept,
+        held: held.into_iter().map(|((a, b), why)| (a, b, why)).collect(),
+    })
 }
 
 /// Everything one side of a proposed artist merge holds.
@@ -248,15 +652,6 @@ impl ArtistSide {
         })
     }
 
-    pub fn has_page(&self) -> bool {
-        self.pairs.iter().any(|p| is_page_source(&p.0))
-    }
-
-    /// Only database pages: not an artist the library had yet.
-    pub fn only_pages(&self) -> bool {
-        !self.pairs.is_empty() && self.pairs.iter().all(|p| is_page_source(&p.0))
-    }
-
     fn accounts(&self) -> HashSet<String> {
         self.pairs
             .iter()
@@ -266,16 +661,17 @@ impl ArtistSide {
     }
 }
 
-/// Whether both sides state one account, or are credited on one song: the
-/// same library song, or tracks of one title and length.
-pub async fn artists_tied(db: &MusicDb, a: &ArtistSide, b: &ArtistSide) -> anyhow::Result<bool> {
+/// How two sides are tied: 2, both state one account; 1, both are credited
+/// on one song (the same library song, or tracks of one title and length);
+/// 0, neither.
+pub async fn artist_tie(db: &MusicDb, a: &ArtistSide, b: &ArtistSide) -> anyhow::Result<u8> {
     if !a.accounts().is_disjoint(&b.accounts()) {
-        return Ok(true);
+        return Ok(2);
     }
     let left = db.credited_tracks(&a.pairs).await?;
     let right = db.credited_tracks(&b.pairs).await?;
     if left.is_empty() || right.is_empty() {
-        return Ok(false);
+        return Ok(0);
     }
     let identity = db
         .relation_neighborhood(left.iter().chain(&right).copied())
@@ -284,7 +680,7 @@ pub async fn artists_tied(db: &MusicDb, a: &ArtistSide, b: &ArtistSide) -> anyho
     let canon = |id: &i64| identity.component_of(*id).unwrap_or(*id);
     let songs: HashSet<i64> = left.iter().map(canon).collect();
     if right.iter().any(|id| songs.contains(&canon(id))) {
-        return Ok(true);
+        return Ok(1);
     }
     let mut lengths: HashMap<String, Vec<i64>> = HashMap::new();
     for row in db.recording_rows(&left, false).await? {
@@ -293,17 +689,19 @@ pub async fn artists_tied(db: &MusicDb, a: &ArtistSide, b: &ArtistSide) -> anyho
             lengths.entry(squash(title)).or_default().push(ms);
         }
     }
-    Ok(db.recording_rows(&right, false).await?.iter().any(|row| {
-        row.duration_ms.is_some_and(|ms| {
-            row.titles.iter().any(|title| {
-                lengths.get(&squash(title)).is_some_and(|others| {
-                    others
-                        .iter()
-                        .any(|o| (o - ms).abs() <= ISRC_DURATION_TOLERANCE_MS)
+    Ok(u8::from(
+        db.recording_rows(&right, false).await?.iter().any(|row| {
+            row.duration_ms.is_some_and(|ms| {
+                row.titles.iter().any(|title| {
+                    lengths.get(&squash(title)).is_some_and(|others| {
+                        others
+                            .iter()
+                            .any(|o| (o - ms).abs() <= ISRC_DURATION_TOLERANCE_MS)
+                    })
                 })
             })
-        })
-    }))
+        }),
+    ))
 }
 
 #[cfg(test)]

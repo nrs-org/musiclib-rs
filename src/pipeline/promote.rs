@@ -26,7 +26,7 @@ use crate::{
     http::{HttpClient, Request, quota::QuotaLedger},
     musicdb::{IdentityJudgment, MusicDb, NewDedupFeedback, SourceRow},
     providers::{
-        FetchProvider,
+        FetchProvider, is_info_only,
         types::{EntryFetchOptionsPool, OptionsId},
     },
 };
@@ -459,12 +459,13 @@ pub(super) async fn describe(db: &MusicDb, c: &mut Candidate) -> anyhow::Result<
         .get(&c.entry_id)
         .map(|s| s.1.clone())
         .unwrap_or_default();
-    let pairs: Vec<(String, String)> = db
-        .source_rows_by_entry_ids(&members)
-        .await?
-        .into_iter()
-        .map(|r| (r.source, r.identifier))
-        .collect();
+    // Database pages' names and credits don't decide which video is this
+    // song's, unless the song is nothing but pages.
+    let pages_only = db.page_only_entries(Some(&members)).await?.len() == members.len();
+    let mut rows = db.source_rows_by_entry_ids(&members).await?;
+    rows.retain(|r| pages_only || !is_info_only(&r.source));
+    c.durations_ms = rows.iter().flat_map(|r| r.duration_ms.clone()).collect();
+    let pairs: Vec<(String, String)> = rows.into_iter().map(|r| (r.source, r.identifier)).collect();
     let mut aliases = db.alias_rows_for_pairs(&pairs).await?;
     aliases.sort_by_key(|a| (!a.primary_alias, a.source != "spotify", a.name.clone()));
     c.title = aliases.first().map(|a| a.name.clone());
@@ -1253,6 +1254,33 @@ mod tests {
         assert_eq!(again.waiting, 1);
         let later = select(&db, &nrs, 10_000 + 86_400, 10).await?;
         assert_eq!(later.candidates.len(), 1);
+        Ok(())
+    }
+
+    /// A database page on a song doesn't say which video the song is.
+    #[tokio::test]
+    async fn a_pages_names_do_not_describe_its_song() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let song = stub(&db, "https://s/good").await;
+        db.upsert_pair(
+            "vocadb",
+            "https://vocadb.net/S/1",
+            song,
+            None,
+            &EntrySpecificData::Track {
+                duration_ms: vec![300_000],
+                positions: Default::default(),
+                songs: vec![],
+                credits: vec![],
+            },
+            None,
+        )
+        .await?;
+        db.insert_stub_alias("vocadb", "https://vocadb.net/S/1", "Page Name", None)
+            .await?;
+        // The song's own pair was never fetched, but it has a name.
+        let candidate = candidate_for(&db, song).await?;
+        assert!(candidate.is_none_or(|c| c.names == ["Good Song"]));
         Ok(())
     }
 

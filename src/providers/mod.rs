@@ -79,6 +79,20 @@ pub struct StatedRecording {
     pub song_type: String,
 }
 
+/// Sources whose pages add credits and information but never join two songs
+/// or artists of the library by themselves (`pipeline::page_rules`): database
+/// pages, which list links rather than being an upload. An info-only provider
+/// puts its source here, which holds whether or not it is running.
+pub fn is_info_only(source: &str) -> bool {
+    info_only_sources().contains(&source)
+}
+
+/// See [`is_info_only`].
+pub fn info_only_sources() -> [&'static str; 4] {
+    let [vocadb, utaitedb, touhoudb] = backends::vocadb::Site::ALL.map(|s| s.source());
+    [vocadb, utaitedb, touhoudb, crate::musicdb::ANISONGDB_SOURCE]
+}
+
 /// Two recordings sharing an ISRC whose lengths differ by more than this are
 /// different versions: labels reuse an ISRC for an edit or a remaster.
 pub const ISRC_DURATION_TOLERANCE_MS: i64 = 5_000;

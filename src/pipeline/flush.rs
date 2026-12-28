@@ -3,11 +3,11 @@ use std::sync::Arc;
 
 use crate::musicdb::{
     FetchedPair, ImageOrigin, LINKS_COMPLETE, LinkKey, LinkRow, MusicDb, NewChildEdge,
-    PROVIDER_ORIGIN, RecordingRow, StubPair, link_key,
+    PROVIDER_ORIGIN, StubPair, link_key,
 };
 use crate::providers::std_values::{StandardProviderKeys, normalize_isrc};
 use crate::providers::types::{Contribution, EntrySpecificData, EntryType};
-use crate::providers::{FetchProvider, ISRC_DURATION_TOLERANCE_MS, StatedRecording};
+use crate::providers::{FetchProvider, ISRC_DURATION_TOLERANCE_MS, is_info_only};
 use tracing::{debug, info, warn};
 
 use super::dedup::{AnchorId, DedupConfig};
@@ -188,9 +188,34 @@ pub async fn flush(
         }
     }
     let is_rel = drop_mismatched_listed_isrcs(db, &metadata, &stubs, is_rel).await?;
-    let is_rel = drop_mismatched_page_videos(db, providers, &metadata, &stubs, is_rel).await?;
+    // What database pages may join (`page_rules`) is decided with everything
+    // known: a periodic flush leaves their links to the final one.
+    let (is_rel, held) = if final_flush {
+        let roots: HashSet<Pair> = root_stubs.iter().map(|p| canon[p].clone()).collect();
+        let joins =
+            page_rules::join_pages(db, providers, &metadata, &stubs, &roots, &has_rel, is_rel)
+                .await?;
+        (joins.is_rel, joins.held)
+    } else {
+        (is_rel, Vec::new())
+    };
+    let page_linked: HashSet<Pair> = if final_flush {
+        HashSet::new()
+    } else {
+        is_rel
+            .iter()
+            .filter(|r| {
+                [&r.a, &r.b, &r.asserted_by]
+                    .iter()
+                    .any(|p| is_info_only(&p.0))
+            })
+            .flat_map(|r| [r.a.clone(), r.b.clone()])
+            .collect()
+    };
     for rel in &is_rel {
-        state.note_link(rel);
+        if final_flush || !page_linked.contains(&rel.a) {
+            state.note_link(rel);
+        }
     }
 
     info!(
@@ -413,7 +438,11 @@ pub async fn flush(
     } else {
         classes
             .values()
-            .filter(|members| members.iter().any(|p| existing[p].is_some()))
+            .filter(|members| {
+                members
+                    .iter()
+                    .any(|p| existing[p].is_some() || page_linked.contains(p))
+            })
             .flatten()
             .cloned()
             .collect()
@@ -611,6 +640,9 @@ pub async fn flush(
     for (pair, entry_id) in moved {
         db.set_pair_entry(&pair.0, &pair.1, entry_id).await?;
     }
+
+    // 7a. Joins a database page asked for and did not get.
+    hold_page_joins(db, &held).await?;
 
     // 7b. Listing names for pairs that are still stubs (no-op once fetched).
     for (pair, info) in &stubs {
@@ -1186,77 +1218,30 @@ async fn drop_mismatched_listed_isrcs(
         .collect())
 }
 
-/// Drops the links by which a VocaDB-family song page would take in a video
-/// that is another version or has other singers (`page_rules`): the page then
-/// stays its own entry, or joins only the videos that are its recording.
-async fn drop_mismatched_page_videos(
-    db: &MusicDb,
-    providers: &[Arc<dyn FetchProvider>],
-    metadata: &HashMap<Pair, PairMetadata>,
-    stubs: &HashMap<Pair, StubInfo>,
-    is_rel: Vec<IsRel>,
-) -> anyhow::Result<Vec<IsRel>> {
-    let video = |pair: &Pair| pair.0 == StandardProviderKeys::YOUTUBE || pair.0 == "nicovideo";
-    let mut pages: HashMap<Pair, Option<StatedRecording>> = HashMap::new();
-    // (link index, page, video) of every link a page is part of.
-    let mut checks: Vec<(usize, Pair, Pair)> = Vec::new();
-    for (i, r) in is_rel.iter().enumerate() {
-        let Some(page) = [&r.a, &r.b, &r.asserted_by].into_iter().find(|p| {
-            pages
-                .entry((*p).clone())
-                .or_insert_with(|| page_rules::stated(providers, p))
-                .is_some()
-        }) else {
+/// Keeps each refused join of a page as a suggestion, where its two pairs
+/// are stored on different songs or artists.
+async fn hold_page_joins(db: &MusicDb, held: &[(Pair, Pair, String)]) -> anyhow::Result<()> {
+    if held.is_empty() {
+        return Ok(());
+    }
+    let pairs: Vec<Pair> = held
+        .iter()
+        .flat_map(|(a, b, _)| [a.clone(), b.clone()])
+        .collect();
+    let entry_of = db.entry_ids_by_pairs(&pairs).await?;
+    let identity = db
+        .relation_neighborhood(entry_of.values().copied())
+        .await?
+        .soft_identity_projection();
+    for (a, b, why) in held {
+        let (Some(&a), Some(&b)) = (entry_of.get(a), entry_of.get(b)) else {
             continue;
         };
-        for other in [&r.a, &r.b] {
-            if video(other) {
-                checks.push((i, page.clone(), other.clone()));
-            }
+        if a != b && !identity.are_same(a, b) {
+            db.hold_identity(a, b, 1.0, why).await?;
         }
     }
-    if checks.is_empty() {
-        return Ok(is_rel);
-    }
-    let wanted: Vec<Pair> = checks.iter().map(|(_, _, v)| v.clone()).collect();
-    let entry_of = db.entry_ids_by_pairs(&wanted).await?;
-    let ids: Vec<i64> = entry_of
-        .values()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let mut recordings: HashMap<Pair, RecordingRow> = db
-        .recording_rows(&ids, true)
-        .await?
-        .into_iter()
-        .map(|r| ((r.source.clone(), r.identifier.clone()), r))
-        .collect();
-    let mut rejected: HashSet<usize> = HashSet::new();
-    for (i, page, video) in checks {
-        let rec = recordings.entry(video.clone()).or_default();
-        if let Some(meta) = metadata.get(&video) {
-            rec.titles
-                .extend(meta.aliases.iter().map(|a| a.name.clone()));
-            if let EntrySpecificData::Track { duration_ms, .. } = &meta.specific_data {
-                rec.duration_ms = duration_ms.first().copied().or(rec.duration_ms);
-            }
-        } else if let Some(stub) = stubs.get(&video) {
-            rec.titles.extend(stub.name.clone());
-            rec.duration_ms = rec.duration_ms.or(stub.duration_ms);
-        }
-        let stated = pages[&page].as_ref().expect("only pages are checked");
-        if let Some(why) = page_rules::page_refusal(stated, rec) {
-            info!("{}: not linked to {}: {why}", page.1, video.1);
-            rejected.insert(i);
-        }
-    }
-    Ok(is_rel
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| !rejected.contains(i))
-        .map(|(_, r)| r)
-        .collect())
+    Ok(())
 }
 
 fn names_remaster(names: &[String]) -> bool {
@@ -2967,6 +2952,235 @@ mod tests {
         assert_ne!(entry_of(&db, &orig).await?, club_entry);
         assert_eq!(entry_of(&db, &track).await?, club_entry);
         assert_eq!(entry_of(&db, &leftover).await?, club_entry);
+        Ok(())
+    }
+
+    fn page_providers() -> Vec<Arc<dyn FetchProvider>> {
+        use crate::providers::backends::vocadb::{Mirror, Provider};
+        let mirror = Arc::new(Mirror::in_memory().unwrap());
+        vec![Arc::new(Provider::new(mirror))]
+    }
+
+    fn video(name: &str) -> Pair {
+        ("youtube".to_string(), format!("https://youtu.be/{name}"))
+    }
+
+    fn song_page(source: &str, id: u32) -> Pair {
+        (source.to_string(), format!("https://{source}.net/S/{id}"))
+    }
+
+    /// Flushes `fetched` and `links` (a, b, stated by) through the providers
+    /// that know database pages, and commits.
+    async fn flush_pages(
+        db: &MusicDb,
+        fetched: Vec<(Pair, PairMetadata)>,
+        edges: Vec<ChildEdge>,
+        links: &[(&Pair, &Pair, &Pair)],
+    ) -> anyhow::Result<()> {
+        let state = Arc::new(State::new());
+        for (pair, meta) in fetched {
+            state.insert_metadata(pair, meta);
+        }
+        for e in edges {
+            state.push_has_rel(e);
+        }
+        for (a, b, by) in links {
+            state.push_is_rel((*a).clone(), (*b).clone(), (*by).clone(), LinkVia::Fetch);
+        }
+        let run_id = db.start_import_run().await?;
+        flush(
+            Arc::clone(&state),
+            &page_providers(),
+            db,
+            &DedupConfig::default(),
+            Some(run_id),
+            true,
+        )
+        .await?;
+        db.commit_import_run(run_id, &state.take_replacements())
+            .await?;
+        Ok(())
+    }
+
+    fn song_named(name: &str) -> PairMetadata {
+        named(track_of_length(200_000), &[(name, true)])
+    }
+
+    async fn songs(db: &MusicDb, videos: &[&Pair]) -> anyhow::Result<()> {
+        for v in videos {
+            flush_pages(db, vec![((*v).clone(), song_named("Song"))], vec![], &[]).await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_page_joins_one_of_two_existing_songs() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let (a, b, page) = (video("a"), video("b"), song_page("vocadb", 1));
+        songs(&db, &[&a, &b]).await?;
+        let links = [(&page, &a, &page), (&page, &b, &page)];
+        flush_pages(
+            &db,
+            vec![(page.clone(), song_named("Song"))],
+            vec![],
+            &links,
+        )
+        .await?;
+        assert_ne!(entry_of(&db, &a).await?, entry_of(&db, &b).await?);
+        assert_eq!(entry_of(&db, &page).await?, entry_of(&db, &a).await?);
+        let held = db.held_identities().await?;
+        assert_eq!(held.len(), 1);
+        // Nothing changes when the page is fetched again.
+        flush_pages(
+            &db,
+            vec![(page.clone(), song_named("Song"))],
+            vec![],
+            &links,
+        )
+        .await?;
+        assert_ne!(entry_of(&db, &a).await?, entry_of(&db, &b).await?);
+        assert_eq!(entry_of(&db, &page).await?, entry_of(&db, &a).await?);
+        assert_eq!(db.held_identities().await?.len(), 1);
+        Ok(())
+    }
+
+    /// Two pages sharing a video can't chain three songs together.
+    #[tokio::test]
+    async fn two_pages_chain_nothing() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let (a, b, c) = (video("a"), video("b"), video("c"));
+        let (p, q) = (song_page("vocadb", 1), song_page("utaitedb", 2));
+        songs(&db, &[&a, &b, &c]).await?;
+        flush_pages(
+            &db,
+            vec![
+                (p.clone(), song_named("Song")),
+                (q.clone(), song_named("Song")),
+            ],
+            vec![],
+            &[(&p, &a, &p), (&p, &b, &p), (&q, &b, &q), (&q, &c, &q)],
+        )
+        .await?;
+        let ids = [
+            entry_of(&db, &a).await?,
+            entry_of(&db, &b).await?,
+            entry_of(&db, &c).await?,
+        ];
+        assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
+        assert!(ids.contains(&entry_of(&db, &p).await?));
+        assert!(ids.contains(&entry_of(&db, &q).await?));
+        Ok(())
+    }
+
+    /// A video imported after a page that lists it has a song stays its own.
+    #[tokio::test]
+    async fn a_later_video_is_not_joined_through_its_page() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let (a, w, page) = (video("a"), video("w"), song_page("vocadb", 1));
+        songs(&db, &[&a]).await?;
+        let listed = [(&page, &a, &page), (&page, &w, &page)];
+        flush_pages(
+            &db,
+            vec![(page.clone(), song_named("Song"))],
+            vec![],
+            &listed,
+        )
+        .await?;
+        // Not stored: the import of it must not find it on the page's song.
+        assert!(db.find_entry_id_by_pair(&w.0, &w.1).await?.is_none());
+
+        flush_pages(
+            &db,
+            vec![(w.clone(), song_named("Song"))],
+            vec![],
+            &[(&w, &page, &w)],
+        )
+        .await?;
+        assert_ne!(entry_of(&db, &w).await?, entry_of(&db, &a).await?);
+        assert_eq!(entry_of(&db, &page).await?, entry_of(&db, &a).await?);
+        assert_eq!(db.held_identities().await?.len(), 1);
+        Ok(())
+    }
+
+    /// A join made before stays through a refresh of its page, and the page
+    /// keeps giving its credits.
+    #[tokio::test]
+    async fn a_page_refresh_keeps_its_song_and_credits() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        db.set_setting(crate::musicdb::LINKS_COMPLETE, "1").await?;
+        let (a, b, page) = (video("a"), video("b"), song_page("vocadb", 1));
+        let artist = ("vocadb".to_string(), "https://vocadb.net/Ar/5".to_string());
+        // Joined by the page before the rule, as an import then left it.
+        let state = Arc::new(State::new());
+        state.insert_metadata(page.clone(), song_named("Song"));
+        state.insert_metadata(a.clone(), song_named("Song"));
+        state.insert_metadata(b.clone(), song_named("Song"));
+        for v in [&a, &b] {
+            state.push_is_rel(page.clone(), v.clone(), page.clone(), LinkVia::Fetch);
+        }
+        flush(state, &[], &db, &DedupConfig::default(), None, true).await?;
+        // The other video is put on the page's entry by hand.
+        let other = entry_of(&db, &b).await?;
+        db.merge_entries(other, entry_of(&db, &a).await?).await?;
+
+        flush_pages(
+            &db,
+            vec![(page.clone(), song_named("Song"))],
+            vec![edge(&page, &artist, Some("vocal"))],
+            &[(&page, &a, &page), (&page, &b, &page)],
+        )
+        .await?;
+        assert_eq!(entry_of(&db, &a).await?, entry_of(&db, &b).await?);
+        assert_eq!(entry_of(&db, &page).await?, entry_of(&db, &a).await?);
+        assert_eq!(credited_on(&db, &page).await?.len(), 1);
+        Ok(())
+    }
+
+    /// An artist page listing accounts of two library artists joins the one
+    /// with the database ID and holds the other.
+    #[tokio::test]
+    async fn an_artist_page_bridges_no_artists() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let channel = (
+            "youtube".to_string(),
+            "https://youtube.com/channel/a".to_string(),
+        );
+        let mb = (
+            "musicbrainz".to_string(),
+            "https://musicbrainz.org/artist/m".to_string(),
+        );
+        let page = ("vocadb".to_string(), "https://vocadb.net/Ar/5".to_string());
+        for pair in [&channel, &mb] {
+            let meta = named(artist_metadata(), &[("Artist", true)]);
+            flush_pages(&db, vec![(pair.clone(), meta)], vec![], &[]).await?;
+        }
+        flush_pages(
+            &db,
+            vec![(page.clone(), named(artist_metadata(), &[("Artist", true)]))],
+            vec![],
+            &[(&page, &channel, &page), (&page, &mb, &page)],
+        )
+        .await?;
+        assert_ne!(entry_of(&db, &channel).await?, entry_of(&db, &mb).await?);
+        assert_eq!(entry_of(&db, &page).await?, entry_of(&db, &mb).await?);
+        assert_eq!(db.held_identities().await?.len(), 1);
+        Ok(())
+    }
+
+    /// A page with no song of the library to join keeps what it lists.
+    /// page unlinked from a song by hand joins the other.
+    #[tokio::test]
+    async fn a_page_alone_keeps_what_it_lists() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let (w, page) = (video("w"), song_page("vocadb", 1));
+        flush_pages(
+            &db,
+            vec![(page.clone(), song_named("Song"))],
+            vec![],
+            &[(&page, &w, &page)],
+        )
+        .await?;
+        assert_eq!(entry_of(&db, &page).await?, entry_of(&db, &w).await?);
         Ok(())
     }
 }
