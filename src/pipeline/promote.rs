@@ -867,7 +867,10 @@ async fn link_topic(db: &MusicDb, song: i64, url: &str) -> anyhow::Result<bool> 
             } else {
                 r.entry_a
             };
-            b_members.contains(&other) && !(r.kind == "same_identity" && r.enabled)
+            b_members.contains(&other)
+                && !(r.kind == "same_identity" && r.enabled)
+                // A merge merely held back for review says nothing.
+                && r.origin != crate::musicdb::HELD_ORIGIN
         });
         if differs {
             return Ok(false);

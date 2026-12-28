@@ -57,6 +57,26 @@ pub trait FetchProvider: CanonicalizeProvider {
     fn soft_match_exclusions(&self) -> Vec<(String, String)> {
         Vec::new()
     }
+    /// What this provider's page `identifier` says about the recording it
+    /// describes, when the page is a database's statement about a song
+    /// rather than one upload of it. Links through such a page are checked
+    /// against it (`pipeline::page_rules`).
+    fn stated_recording(&self, _source: &str, _identifier: &str) -> Option<StatedRecording> {
+        None
+    }
+}
+
+/// See [`FetchProvider::stated_recording`].
+#[derive(Clone, Debug, Default)]
+pub struct StatedRecording {
+    /// Every name of everyone the page says sings.
+    pub vocalists: Vec<String>,
+    /// Every name of everyone on the page, the singers included.
+    pub people: Vec<String>,
+    pub duration_ms: Option<i64>,
+    pub titles: Vec<String>,
+    /// `Original`, `Cover`, `Live`, ...
+    pub song_type: String,
 }
 
 /// Two recordings sharing an ISRC whose lengths differ by more than this are

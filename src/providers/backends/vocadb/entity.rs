@@ -12,9 +12,12 @@ use super::{
     mirror::{Artist, Mirror, Name, Song, SongArtist},
     roles::{self, Facts, Inherited},
 };
-use crate::providers::types::{
-    Alias, CachedChildSource, ChildRef, Contribution, EntityResult, EntrySpecificData, EntryType,
-    ExternalSources,
+use crate::providers::{
+    StatedRecording,
+    types::{
+        Alias, CachedChildSource, ChildRef, Contribution, EntityResult, EntrySpecificData,
+        EntryType, ExternalSources,
+    },
 };
 
 /// Song types that keep the original's words and tune.
@@ -290,6 +293,46 @@ fn artist_ref(mirror: &Mirror, site: Site, credit: &Credit) -> rusqlite::Result<
         }],
         ..Default::default()
     })
+}
+
+/// What a song page says about its recording.
+pub(super) fn stated(
+    mirror: &Mirror,
+    site: Site,
+    id: i64,
+) -> rusqlite::Result<Option<StatedRecording>> {
+    let Some(song) = mirror.song(site, id)? else {
+        return Ok(None);
+    };
+    let mut out = StatedRecording {
+        duration_ms: (song.length > 0).then(|| song.length * 1000),
+        titles: song.names.iter().map(|n| n.name.clone()).collect(),
+        song_type: song.song_type.clone(),
+        ..Default::default()
+    };
+    for row in &song.artists {
+        let mut names = vec![row.name.clone()];
+        let mut singer = row.roles.split(", ").any(|r| r == "Vocalist");
+        if let Some(id) = row.id {
+            let own = mirror.artist(site, id)?;
+            let voice = mirror.voice(site, id)?;
+            singer |= row.roles == "Default"
+                && voice
+                    .as_ref()
+                    .is_some_and(|a| roles::is_singer_type(&a.artist_type));
+            names.extend(
+                [own, voice]
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|a| a.names.into_iter().map(|n| n.name)),
+            );
+        }
+        if singer {
+            out.vocalists.extend(names.iter().cloned());
+        }
+        out.people.extend(names);
+    }
+    Ok(Some(out))
 }
 
 pub(super) fn song(

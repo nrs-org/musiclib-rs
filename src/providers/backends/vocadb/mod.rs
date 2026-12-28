@@ -12,7 +12,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::providers::{
-    CanonicalizeProvider, FetchProvider, ResolveContext,
+    CanonicalizeProvider, FetchProvider, ResolveContext, StatedRecording,
     matcher::filter_children,
     types::{
         CanonicalizeResult, EntityResult, EntryFetchOptionsPool, EntryType, Error, ExternalSources,
@@ -108,6 +108,17 @@ fn mirror_error(e: rusqlite::Error) -> Error {
 
 #[async_trait]
 impl FetchProvider for Provider {
+    fn stated_recording(&self, source: &str, identifier: &str) -> Option<StatedRecording> {
+        let page = canonicalize::parse(identifier)?;
+        if page.entry_type != EntryType::Track || page.site.source() != source {
+            return None;
+        }
+        entity::stated(&self.mirror, page.site, page.id)
+            .inspect_err(|e| tracing::warn!("vocadb mirror: {identifier}: {e}"))
+            .ok()
+            .flatten()
+    }
+
     async fn fetch_entry(
         self: Arc<Self>,
         _source_key: &str,

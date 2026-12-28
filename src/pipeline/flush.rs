@@ -3,14 +3,15 @@ use std::sync::Arc;
 
 use crate::musicdb::{
     FetchedPair, ImageOrigin, LINKS_COMPLETE, LinkKey, LinkRow, MusicDb, NewChildEdge,
-    PROVIDER_ORIGIN, StubPair, link_key,
+    PROVIDER_ORIGIN, RecordingRow, StubPair, link_key,
 };
 use crate::providers::std_values::{StandardProviderKeys, normalize_isrc};
 use crate::providers::types::{Contribution, EntrySpecificData, EntryType};
-use crate::providers::{FetchProvider, ISRC_DURATION_TOLERANCE_MS};
+use crate::providers::{FetchProvider, ISRC_DURATION_TOLERANCE_MS, StatedRecording};
 use tracing::{debug, info, warn};
 
 use super::dedup::{AnchorId, DedupConfig};
+use super::page_rules;
 use super::state::{ChildEdge, IsRel, LinkVia, Pair, PairMetadata, State, StubInfo};
 
 /// Reduce all collected events to DB writes.
@@ -187,6 +188,7 @@ pub async fn flush(
         }
     }
     let is_rel = drop_mismatched_listed_isrcs(db, &metadata, &stubs, is_rel).await?;
+    let is_rel = drop_mismatched_page_videos(db, providers, &metadata, &stubs, is_rel).await?;
     for rel in &is_rel {
         state.note_link(rel);
     }
@@ -1181,6 +1183,79 @@ async fn drop_mismatched_listed_isrcs(
     Ok(is_rel
         .into_iter()
         .filter(|r| !listed(r).is_some_and(|l| rejected.contains(&l)))
+        .collect())
+}
+
+/// Drops the links by which a VocaDB-family song page would take in a video
+/// that is another version or has other singers (`page_rules`): the page then
+/// stays its own entry, or joins only the videos that are its recording.
+async fn drop_mismatched_page_videos(
+    db: &MusicDb,
+    providers: &[Arc<dyn FetchProvider>],
+    metadata: &HashMap<Pair, PairMetadata>,
+    stubs: &HashMap<Pair, StubInfo>,
+    is_rel: Vec<IsRel>,
+) -> anyhow::Result<Vec<IsRel>> {
+    let video = |pair: &Pair| pair.0 == StandardProviderKeys::YOUTUBE || pair.0 == "nicovideo";
+    let mut pages: HashMap<Pair, Option<StatedRecording>> = HashMap::new();
+    // (link index, page, video) of every link a page is part of.
+    let mut checks: Vec<(usize, Pair, Pair)> = Vec::new();
+    for (i, r) in is_rel.iter().enumerate() {
+        let Some(page) = [&r.a, &r.b, &r.asserted_by].into_iter().find(|p| {
+            pages
+                .entry((*p).clone())
+                .or_insert_with(|| page_rules::stated(providers, p))
+                .is_some()
+        }) else {
+            continue;
+        };
+        for other in [&r.a, &r.b] {
+            if video(other) {
+                checks.push((i, page.clone(), other.clone()));
+            }
+        }
+    }
+    if checks.is_empty() {
+        return Ok(is_rel);
+    }
+    let wanted: Vec<Pair> = checks.iter().map(|(_, _, v)| v.clone()).collect();
+    let entry_of = db.entry_ids_by_pairs(&wanted).await?;
+    let ids: Vec<i64> = entry_of
+        .values()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut recordings: HashMap<Pair, RecordingRow> = db
+        .recording_rows(&ids, true)
+        .await?
+        .into_iter()
+        .map(|r| ((r.source.clone(), r.identifier.clone()), r))
+        .collect();
+    let mut rejected: HashSet<usize> = HashSet::new();
+    for (i, page, video) in checks {
+        let rec = recordings.entry(video.clone()).or_default();
+        if let Some(meta) = metadata.get(&video) {
+            rec.titles
+                .extend(meta.aliases.iter().map(|a| a.name.clone()));
+            if let EntrySpecificData::Track { duration_ms, .. } = &meta.specific_data {
+                rec.duration_ms = duration_ms.first().copied().or(rec.duration_ms);
+            }
+        } else if let Some(stub) = stubs.get(&video) {
+            rec.titles.extend(stub.name.clone());
+            rec.duration_ms = rec.duration_ms.or(stub.duration_ms);
+        }
+        let stated = pages[&page].as_ref().expect("only pages are checked");
+        if let Some(why) = page_rules::page_refusal(stated, rec) {
+            info!("{}: not linked to {}: {why}", page.1, video.1);
+            rejected.insert(i);
+        }
+    }
+    Ok(is_rel
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| !rejected.contains(i))
+        .map(|(_, r)| r)
         .collect())
 }
 

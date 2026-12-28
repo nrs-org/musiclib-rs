@@ -14,6 +14,7 @@ pub mod flush;
 pub mod importer;
 pub mod ingest;
 mod merge_guard;
+pub mod page_rules;
 pub mod pair_facts;
 pub mod progress;
 pub mod promote;

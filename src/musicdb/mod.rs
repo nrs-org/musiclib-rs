@@ -11,6 +11,8 @@ use crate::providers::types::{
     Alias, Contribution, EntrySpecificData, EntryType, GroupMember, Privacy, TextCredit,
 };
 
+pub mod bridges;
+pub use bridges::{HELD_ORIGIN, Held, RecordingRow};
 pub mod edge;
 pub mod listening;
 

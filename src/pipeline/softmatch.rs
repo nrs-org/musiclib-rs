@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use anyhow::Context as _;
 use rhai::{AST, Dynamic, Engine, ImmutableString, Map as RhaiMap, Scope};
 
+use crate::pipeline::page_rules::{self, ArtistSide};
 use crate::pipeline::pair_facts::PairFactsSource;
 use serde::Serialize;
 use std::time::Instant;
@@ -3603,6 +3604,165 @@ pub async fn edition_parent_repairs(db: &MusicDb) -> anyhow::Result<EditionParen
 /// Confidence of a MERGE from the whole-album step.
 const ALBUM_CONFIDENCE: f64 = 0.97;
 
+/// A pair to score and the channels that found it.
+type ToScore = (Arc<EntryInfo>, Arc<EntryInfo>, Option<ChannelMask>);
+
+/// The `page_rules` of one scoring run: which clusters hold a database page,
+/// and what they may join.
+struct PageBridges<'a> {
+    db: &'a MusicDb,
+    providers: &'a [Arc<dyn FetchProvider>],
+    identity: &'a SoftIdentityProjection,
+    /// Entries holding a page.
+    pages: HashSet<i64>,
+    /// Members of the clusters this run's merges made.
+    joined: HashMap<i64, Vec<i64>>,
+    /// Cluster made of pages only -> the other clusters it could join.
+    partners: HashMap<i64, HashSet<i64>>,
+    held: HashSet<(i64, i64)>,
+}
+
+impl<'a> PageBridges<'a> {
+    async fn load(
+        db: &'a MusicDb,
+        providers: &'a [Arc<dyn FetchProvider>],
+        identity: &'a SoftIdentityProjection,
+    ) -> anyhow::Result<Self> {
+        let sources = crate::providers::backends::vocadb::Site::ALL.map(|s| s.source());
+        Ok(Self {
+            db,
+            providers,
+            identity,
+            pages: db.entries_of_sources(&sources).await?,
+            joined: HashMap::new(),
+            partners: HashMap::new(),
+            held: HashSet::new(),
+        })
+    }
+
+    fn members(&self, cluster: i64) -> Vec<i64> {
+        self.joined
+            .get(&cluster)
+            .or_else(|| self.identity.members_by_component.get(&cluster))
+            .cloned()
+            .unwrap_or_else(|| vec![cluster])
+    }
+
+    fn has_page(&self, cluster: i64) -> bool {
+        self.members(cluster)
+            .iter()
+            .any(|id| self.pages.contains(id))
+    }
+
+    fn join(&mut self, into: i64, from: i64) {
+        let mut members = self.members(into);
+        members.extend(self.members(from));
+        members.sort_unstable();
+        members.dedup();
+        self.joined.insert(into, members);
+    }
+
+    /// Whether this is the first time the pair of clusters is held.
+    fn hold(&mut self, a: i64, b: i64) -> bool {
+        self.held.insert(candidate_pair(a, b))
+    }
+
+    /// Moves artist merges with a page on a side to the end of `merges`,
+    /// keeping their order; returns how many there are.
+    fn order_artists_last(
+        &self,
+        merges: &mut [usize],
+        pairs: &[ToScore],
+        canon: impl Fn(i64) -> i64,
+    ) -> usize {
+        let waits = |&i: &usize| {
+            let (a, b, _) = &pairs[i];
+            a.entry_type == "artist"
+                && (self.has_page(canon(a.entry_id)) || self.has_page(canon(b.entry_id)))
+        };
+        merges.sort_by_key(waits);
+        merges.iter().filter(|i| waits(i)).count()
+    }
+
+    /// For each page-only cluster, the artists it could be: those this run
+    /// would join it to, and those held for it before.
+    async fn count_partners(
+        &mut self,
+        merges: &[usize],
+        pairs: &[ToScore],
+        find: &mut impl FnMut(i64) -> i64,
+    ) -> anyhow::Result<()> {
+        let mut edges: Vec<(i64, i64)> = merges
+            .iter()
+            .map(|&i| (pairs[i].0.entry_id, pairs[i].1.entry_id))
+            .collect();
+        edges.extend(
+            self.db
+                .held_identities()
+                .await?
+                .into_iter()
+                .map(|h| (h.entry_a, h.entry_b)),
+        );
+        let mut only_pages: HashMap<i64, bool> = HashMap::new();
+        for (a, b) in edges {
+            let (a, b) = (find(a), find(b));
+            if a == b {
+                continue;
+            }
+            for cluster in [a, b] {
+                if let std::collections::hash_map::Entry::Vacant(slot) = only_pages.entry(cluster) {
+                    let side = ArtistSide::load(self.db, &self.members(cluster)).await?;
+                    slot.insert(side.only_pages());
+                }
+            }
+            for (page, other) in [(a, b), (b, a)] {
+                if only_pages[&page] && !only_pages[&other] {
+                    self.partners.entry(page).or_default().insert(other);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Why clusters `a` and `b` must not be merged on their own.
+    async fn refusal(&self, entry_type: &str, a: i64, b: i64) -> anyhow::Result<Option<String>> {
+        if !self.has_page(a) && !self.has_page(b) {
+            return Ok(None);
+        }
+        match entry_type {
+            "track" => {
+                page_rules::track_refusal(
+                    self.db,
+                    self.providers,
+                    &self.members(a),
+                    &self.members(b),
+                )
+                .await
+            }
+            "artist" => {
+                let left = ArtistSide::load(self.db, &self.members(a)).await?;
+                let right = ArtistSide::load(self.db, &self.members(b)).await?;
+                // Two pages are not two artists the library had.
+                if left.only_pages() && right.only_pages() {
+                    return Ok(None);
+                }
+                // A page that could be only one artist joins it.
+                let sole = [(&left, a), (&right, b)]
+                    .into_iter()
+                    .any(|(side, cluster)| {
+                        side.only_pages()
+                            && self.partners.get(&cluster).is_none_or(|p| p.len() <= 1)
+                    });
+                if sole || page_rules::artists_tied(self.db, &left, &right).await? {
+                    return Ok(None);
+                }
+                Ok(Some("no shared song or account".into()))
+            }
+            _ => Ok(None),
+        }
+    }
+}
+
 /// The guard over every track cluster a MERGE verdict touches.
 async fn track_merge_guard<T>(
     db: &MusicDb,
@@ -3694,6 +3854,7 @@ async fn score_candidates(
     embed_cache: Option<&EmbeddingCache>,
     precomputed: Option<CandidateChannels>,
     album: &[(i64, i64)],
+    providers: &[Arc<dyn FetchProvider>],
 ) -> anyhow::Result<HashMap<String, [usize; 4]>> {
     let soft_identity = &known.identity;
     let mut stats: HashMap<String, [usize; 4]> = HashMap::new();
@@ -3887,6 +4048,7 @@ async fn score_candidates(
     }
     let strength = |verdict: &Verdict| std::cmp::Reverse((verdict.confidence() * 1e6) as i64);
 
+    let mut pages = PageBridges::load(db, providers, soft_identity).await?;
     let canon = |id| known.canon(id);
     let mut run = RunIdentity {
         canon: &canon,
@@ -3907,7 +4069,15 @@ async fn score_candidates(
     let mut blocked = 0usize;
     let mut guard = track_merge_guard(db, known, &entries, &to_score, &verdicts, &merges).await?;
     let (mut same_disc, mut outvoted) = (0usize, 0usize);
+    // Artist merges a database page is part of go last: the songs that tie
+    // two artists may be merged by this very run.
+    let waiting = pages.order_artists_last(&mut merges, &to_score, |id| known.canon(id));
     for (done, &i) in merges.iter().enumerate() {
+        if done == merges.len() - waiting {
+            pages
+                .count_partners(&merges[done..], &to_score, &mut |id| run.find(id))
+                .await?;
+        }
         if done % APPLY_REPORT_EVERY == 0 {
             report(
                 progress,
@@ -3952,12 +4122,33 @@ async fn score_candidates(
             };
             continue;
         }
+        if ra != rb
+            && let Some(why) = pages.refusal(&ea.entry_type, ra, rb).await?
+        {
+            let confidence = verdicts[i].verdict.confidence();
+            if pages.hold(ra, rb) {
+                info!(
+                    "Held for review: entry {} and {}: {why}",
+                    ea.entry_id, eb.entry_id
+                );
+                if config.apply_relates {
+                    db.hold_identity(ea.entry_id, eb.entry_id, confidence, &why)
+                        .await?;
+                }
+            }
+            verdicts[i].verdict = Verdict::Defer {
+                confidence,
+                reason: why,
+            };
+            continue;
+        }
         let scored = verdicts[i].clone();
         let verdict = apply_candidate(db, ea, eb, channels.as_ref(), scored, None, config).await?;
         if let Verdict::Merge { .. } = verdict {
             parents.merge(known.canon(ea.entry_id), known.canon(eb.entry_id));
             run.union(ea.entry_id, eb.entry_id);
             let root = run.find(ea.entry_id);
+            pages.join(root, if root == ra { rb } else { ra });
             apart.join(root, if root == ra { rb } else { ra });
             guard.join(root, if root == ra { rb } else { ra });
         }
@@ -4577,6 +4768,7 @@ pub async fn match_db(
         embed_cache.as_deref(),
         None,
         &album,
+        providers,
     )
     .await?;
     let t_score = t4.elapsed();
@@ -4731,6 +4923,7 @@ async fn match_focus(
         embed_cache.as_deref(),
         Some(candidate_channels),
         &album,
+        providers,
     )
     .await;
     lap.mark("score");
@@ -5408,6 +5601,7 @@ mod tests {
             None,
             Some(channels),
             &[],
+            &[],
         )
         .await
         .unwrap();
@@ -5493,6 +5687,176 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// Scores every pair of `ids` with a script that merges whatever involves
+    /// an entry titled "PAGE", as a database page bridging older entries does.
+    async fn merge_through_page(
+        db: &MusicDb,
+        name: &str,
+        ids: &[i64],
+        providers: &[Arc<dyn FetchProvider>],
+    ) -> SoftIdentityProjection {
+        let dir = std::env::temp_dir().join(format!("{name}-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("match.rhai");
+        std::fs::write(
+            &path,
+            r#"fn decide(ctx, a, b) {
+                if a.title == "PAGE" || b.title == "PAGE" { merge(0.99, "same") }
+                else { defer(0.5, "no") }
+            }"#,
+        )
+        .unwrap();
+        let ctx = load_script(path.to_str().unwrap(), None, None, None)
+            .await
+            .unwrap();
+        let known = KnownRelations::load(db).await.unwrap();
+        let entries = entry_infos_by_ids(db, ids).await.unwrap();
+        let channels: CandidateChannels = ids
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &a)| ids[i + 1..].iter().map(move |&b| ((a, b), ChannelMask(1))))
+            .collect();
+        let config = SoftMatchConfig {
+            script_path: path.display().to_string(),
+            apply_relates: true,
+            embed_db_path: None,
+            embed_dim: 256,
+            embed_k: 20,
+            embed_sim_threshold: 0.45,
+            embed_max_pages: 1,
+            candidate_max_block: 50,
+            candidate_ngram_k: 30,
+            verbose_decisions: false,
+            http_client: None,
+            progress: None,
+        };
+        score_candidates(
+            db,
+            entries,
+            None,
+            &ctx,
+            &known,
+            &HashMap::new(),
+            &[],
+            &config,
+            None,
+            Some(channels),
+            &[],
+            providers,
+        )
+        .await
+        .unwrap();
+        std::fs::remove_dir_all(dir).ok();
+        db.soft_identity_projection().await.unwrap()
+    }
+
+    async fn insert_artist(db: &MusicDb, source: &str, identifier: &str, name: &str) -> i64 {
+        use crate::providers::types::{Alias, EntrySpecificData, EntryType};
+
+        let entry_id = db.insert_entry(Some(EntryType::Artist)).await.unwrap();
+        let data = EntrySpecificData::Artist { members: vec![] };
+        db.upsert_pair(source, identifier, entry_id, None, &data, None)
+            .await
+            .unwrap();
+        let alias = Alias {
+            name: name.to_string(),
+            source: source.to_string(),
+            locale: None,
+            extra: serde_json::Value::Null,
+            primary: true,
+            demoted: false,
+        };
+        db.insert_aliases_for_pair(source, identifier, &[alias], None)
+            .await
+            .unwrap();
+        entry_id
+    }
+
+    /// ゆう。 and ユウ are two people: a database artist page that looks like
+    /// both, with no song or account in common with either, joins neither and
+    /// is kept as a suggestion. A page with one possible artist joins it.
+    #[tokio::test]
+    async fn artist_page_does_not_bridge_two_artists() {
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let a = insert_artist(&db, "youtube", "https://youtube.com/channel/a", "ゆう。").await;
+        let b = insert_artist(&db, "youtube", "https://youtube.com/channel/b", "ユウ").await;
+        let page = insert_artist(&db, "utaitedb", "https://utaitedb.net/Ar/1", "PAGE").await;
+        let identity = merge_through_page(&db, "page-artist", &[a, b, page], &[]).await;
+        assert!(!identity.are_same(a, b));
+        assert!(!identity.are_same(a, page) && !identity.are_same(b, page));
+        assert_eq!(db.held_identities().await.unwrap().len(), 2);
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let a = insert_artist(&db, "youtube", "https://youtube.com/channel/a", "ゆう。").await;
+        let page = insert_artist(&db, "utaitedb", "https://utaitedb.net/Ar/1", "PAGE").await;
+        let identity = merge_through_page(&db, "page-one-artist", &[a, page], &[]).await;
+        assert!(identity.are_same(a, page));
+    }
+
+    /// utaitedb.net/S/49546 (ロマンチックウェディング) lists the original and
+    /// another group's version: the page joins only its own singers' video,
+    /// and no cover upload.
+    #[tokio::test]
+    async fn song_page_does_not_join_other_versions() {
+        use crate::providers::backends::vocadb::{Mirror, Provider, Site, mirror::Song};
+
+        let song: Song = serde_json::from_value(serde_json::json!({
+            "id": 49546,
+            "names": [{"name": "ロマンチックウェディング", "locale": "ja"}],
+            "song_type": "Original",
+            "original": null,
+            "length": 250,
+            "artists": [
+                {"id": null, "name": "戸松遥", "roles": "Vocalist", "support": false},
+                {"id": null, "name": "阿澄佳奈", "roles": "Vocalist", "support": false},
+                {"id": null, "name": "豊崎愛生", "roles": "Vocalist", "support": false}
+            ]
+        }))
+        .unwrap();
+        let mirror = Mirror::in_memory().unwrap();
+        mirror.store(Site::UtaiteDb, &[song], &[], false).unwrap();
+        let providers: Vec<Arc<dyn FetchProvider>> =
+            vec![Arc::new(Provider::new(Arc::new(mirror)))];
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let page = "https://utaitedb.net/S/49546";
+        let page = insert_track(&db, "utaitedb", page, "PAGE", 250_000).await;
+        let original = insert_track(
+            &db,
+            "youtube",
+            "https://youtu.be/SeaC4ZJUhrQ",
+            "ロマンチックウェディング feat. 榎本夏樹・早坂あかり・合田美桜（CV：戸松遥・阿澄佳奈・豊崎愛生）",
+            250_000,
+        )
+        .await;
+        let other = insert_track(
+            &db,
+            "youtube",
+            "https://youtu.be/T3FwiCSioYg",
+            "ロマンチックウェディング (feat. Hanon, Kotoha & かぴ)",
+            250_000,
+        )
+        .await;
+        let cover = insert_track(
+            &db,
+            "youtube",
+            "https://youtu.be/cover",
+            "ロマンチックウェディング 歌ってみた",
+            250_000,
+        )
+        .await;
+        let identity = merge_through_page(
+            &db,
+            "page-song",
+            &[page, original, other, cover],
+            &providers,
+        )
+        .await;
+        assert!(identity.are_same(page, original));
+        assert!(!identity.are_same(page, other));
+        assert!(!identity.are_same(page, cover));
+    }
+
     /// Two songs on one disc stay apart whatever the script says, also when
     /// a third entry would join them.
     #[tokio::test]
@@ -5562,6 +5926,7 @@ mod tests {
             &config,
             None,
             Some(channels),
+            &[],
             &[],
         )
         .await
@@ -5644,6 +6009,7 @@ mod tests {
             &config,
             None,
             Some(channels),
+            &[],
             &[],
         )
         .await
@@ -5746,6 +6112,7 @@ mod tests {
             &config,
             None,
             Some(channels),
+            &[],
             &[],
         )
         .await

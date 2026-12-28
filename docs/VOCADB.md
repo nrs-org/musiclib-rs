@@ -52,6 +52,44 @@ Twitter, Spotify, VGMdb, Discogs, SoundCloud), except links two pages of a
 site share, and every link of an artist whose page would join several library
 artists (`vocadb_update --library`, recomputed each run).
 
+## Joining rules
+
+A page is a database's statement about a song or an artist, not another
+upload, so what it may join is limited where the links are made
+(`pipeline/page_rules.rs`). The matcher's scores and threshold are untouched.
+
+**Song pages and videos** (every flush, `vocadb_link` included). A YouTube or
+Niconico video is not linked to a page, though the page lists it, when:
+
+- its length differs from the page's by more than 30 s;
+- its title says it is a version the page's song is not (English, live,
+  TV-size/short, instrumental, remix, acoustic, remake, sing-along);
+- its title names someone after `feat.` / `covered by` who is not on the page;
+- it credits performers, and neither they nor its title name a page singer:
+  refused if one of them is not on the page at all, or if the title says it is
+  a cover and the page's song is not one.
+
+**Songs, soft-dedup.** A merge with a page on either side must pass the same
+checks for every recording on both sides, and both sides must have the same
+version words and a length within 30 s of each other.
+
+**Artists, soft-dedup.** A merge with a page on either side is made only when
+one side is nothing but pages and has a single possible artist, or both sides
+state the same account link, or are credited on the same song (or on tracks
+with one title and length).
+
+**Held merges.** A refused merge is stored as a disabled `same_identity`
+relation with origin `vocadb_hold`: it joins nothing. `dedup --list-held`
+prints them with the reason. To accept one, restore it in the player's
+relation graph ("Show removed links").
+
+The rules apply to what is written from now on; joins already made stay, though
+a page fetched again states only the links that pass, so re-import can retract a
+link now refused.
+
+Known gaps: a video with no length, version word or credit cannot be told from
+the original, and a remaster or "rework" of the same length passes.
+
 ## Credits
 
 A version of a voicebank (`初音ミク V4X`, `重音テトSV`) is credited as the

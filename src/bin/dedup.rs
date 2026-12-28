@@ -44,6 +44,9 @@ struct Args {
     /// Print the stored barriers and exit.
     #[arg(long)]
     list: bool,
+    /// Print the merges held back for review (docs/VOCADB.md) and exit.
+    #[arg(long)]
+    list_held: bool,
     /// Make the unlinks done in the player before unlinks were permanent
     /// stay split: print what would change and exit. Add --apply to write.
     #[arg(long)]
@@ -79,6 +82,27 @@ fn yaml_paths_in_dir(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
         .collect();
     paths.sort();
     Ok(paths)
+}
+
+async fn list_held(db: &MusicDb) -> anyhow::Result<()> {
+    let held = db.held_identities().await?;
+    let ids: Vec<i64> = held.iter().flat_map(|h| [h.entry_a, h.entry_b]).collect();
+    let infos = entry_infos_by_ids(db, &ids).await?;
+    let name = |id: i64| {
+        let title = infos.get(&id).and_then(|e| e.best_title.as_deref());
+        format!("{id} {}", title.unwrap_or("?"))
+    };
+    for h in &held {
+        println!(
+            "[{}] = [{}] ({:.2}): {}",
+            name(h.entry_a),
+            name(h.entry_b),
+            h.confidence,
+            h.reason
+        );
+    }
+    println!("{} held", held.len());
+    Ok(())
 }
 
 async fn migrate_unlinks(db: &MusicDb, apply: bool) -> anyhow::Result<()> {
@@ -194,6 +218,9 @@ async fn run() -> anyhow::Result<()> {
             }
         }
         return Ok(());
+    }
+    if args.list_held {
+        return list_held(&db).await;
     }
     if args.migrate_unlinks {
         return migrate_unlinks(&db, args.apply).await;
