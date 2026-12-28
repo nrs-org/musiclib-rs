@@ -19,6 +19,7 @@ use std::{
 };
 
 use anyhow::Context as _;
+use futures::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
@@ -48,7 +49,10 @@ const ORIGIN: &str = "topic_import";
 const TOPIC_SUFFIX: &str = " - Topic";
 const TOLERANCE_MS: i64 = 2_000;
 /// Videos looked up between two budget checks.
-const FETCH_CHUNK: usize = 500;
+const FETCH_CHUNK: usize = 100;
+/// Checks run at once. Each reads several databases, and hundreds waiting
+/// together time out on their connection pools.
+const CHECKS_AT_ONCE: usize = 8;
 /// Videos imported in one committed run.
 const IMPORT_CHUNK: usize = 200;
 
@@ -775,11 +779,13 @@ pub async fn run(ctx: Context<'_>, rows: Vec<Row>, opts: &Options) -> anyhow::Re
                 None => None,
             })
             .collect();
-        let joins = futures::future::join_all(
+        let joins: Vec<_> = futures::stream::iter(
             checks
                 .iter()
                 .map(|(item, song)| would_join(db, ctx.providers, &fetched, &item.url, song)),
         )
+        .buffered(CHECKS_AT_ONCE)
+        .collect()
         .await;
         for ((item, song), join) in checks.into_iter().zip(joins) {
             match join? {
