@@ -9,9 +9,10 @@ use std::{
 
 use hyper::StatusCode;
 use musiclib_rs::{
-    musicdb::{CreditKey, MusicDb, SourceRow},
+    musicdb::{ContribRow, CreditKey, MusicDb, SourceRow},
     player::{
         entries::{canonical_id, component_members, credit_name, entry_summaries, role_sort_rank},
+        inherited::version_credits,
         library::{credits_json, parse_entry_id},
         roles::{Role, stated_roles},
     },
@@ -45,6 +46,8 @@ struct Item {
     manual: bool,
     /// Every credit in it is hidden.
     hidden: bool,
+    /// From the song's original; hiding it hides it on this version only.
+    inherited: bool,
     /// The providers stating it.
     providers: BTreeSet<String>,
     /// What to send back to hide, show or remove it.
@@ -55,7 +58,21 @@ struct Item {
 /// sources a new one can go on, the best first.
 async fn editor(db: &MusicDb, entry_id: i64) -> anyhow::Result<Value> {
     let targets = targets(db, entry_id).await?;
-    let items = items(db, entry_id, &targets).await?;
+    let mut items = items(db, entry_id, &targets).await?;
+    for (artist_id, name, key) in inherited_keys(db, entry_id, &targets).await? {
+        items.push(Item {
+            artist_id,
+            name,
+            roles: vec![key.role.clone()],
+            stated: Vec::new(),
+            main_artist: false,
+            manual: false,
+            hidden: false,
+            inherited: true,
+            providers: BTreeSet::new(),
+            credits: vec![key],
+        });
+    }
     // A code or a bare link is a poor thing to pick, unless it's all there is.
     let is_page = |source: &str| !matches!(source, "isrc" | "unknown_url");
     let any_page = targets.iter().any(|(source, _)| is_page(source));
@@ -102,6 +119,41 @@ async fn targets(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<(String, Str
     Ok(rows.into_iter().map(|r| (r.source, r.identifier)).collect())
 }
 
+/// What hiding each inherited credit on this version alone would store: a
+/// hide on the version's own best pair, naming no provider's row.
+async fn inherited_keys(
+    db: &MusicDb,
+    entry_id: i64,
+    targets: &[(String, String)],
+) -> anyhow::Result<Vec<(i64, String, CreditKey)>> {
+    let Some((source, identifier)) = targets.first() else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for inherited in version_credits(db, entry_id).await?.inherited {
+        let credit = inherited.credit;
+        // A name given only as text has no artist to key the hide by.
+        let Some(artist_id) = credit.artist_id else {
+            continue;
+        };
+        let Some((artist_source, artist_identifier)) = artist_pair(db, artist_id).await? else {
+            continue;
+        };
+        let key = CreditKey {
+            source: source.clone(),
+            identifier: identifier.clone(),
+            artist_source,
+            artist_identifier,
+            role: credit.role.to_ascii_lowercase(),
+        };
+        // Lead and backing vocals share one hide.
+        if !out.iter().any(|(_, _, known)| *known == key) {
+            out.push((artist_id, credit.name, key));
+        }
+    }
+    Ok(out)
+}
+
 /// The pair an added credit names `artist_id` by: its MusicBrainz one if it
 /// has one, being the least likely to be split off to another entry.
 async fn artist_pair(db: &MusicDb, artist_id: i64) -> anyhow::Result<Option<(String, String)>> {
@@ -135,6 +187,20 @@ async fn items(
             .into_iter()
             .filter(|r| r.manual),
     );
+    // A hide no provider row matches: an inherited credit hidden here.
+    let listed: HashSet<CreditKey> = rows.iter().map(CreditKey::of).collect();
+    let orphans: HashSet<CreditKey> = hidden.difference(&listed).cloned().collect();
+    rows.extend(orphans.iter().map(|key| ContribRow {
+        id: 0,
+        source: key.source.clone(),
+        identifier: key.identifier.clone(),
+        artist_source: key.artist_source.clone(),
+        artist_identifier: key.artist_identifier.clone(),
+        role: key.role.clone(),
+        main_artist: false,
+        extra: None,
+        manual: false,
+    }));
     let artist_pairs: Vec<_> = rows
         .iter()
         .map(|r| (r.artist_source.clone(), r.artist_identifier.clone()))
@@ -181,6 +247,7 @@ async fn items(
             main_artist: row.main_artist,
             manual: row.manual,
             hidden: !row.manual && hidden.contains(&key),
+            inherited: orphans.contains(&key),
             providers: BTreeSet::from([row.source.clone()]),
             credits: vec![key],
         };
@@ -200,6 +267,7 @@ async fn items(
             other.stated.append(&mut item.stated);
             other.main_artist |= item.main_artist;
             other.hidden &= item.hidden;
+            other.inherited &= item.inherited;
             other.providers.append(&mut item.providers);
             for key in item.credits {
                 if !other.credits.contains(&key) {
@@ -263,12 +331,20 @@ async fn hide(
     req: HideRequest,
 ) -> anyhow::Result<Result<(), Refused>> {
     let pairs = targets(db, entry_id).await?;
-    let stated: HashSet<CreditKey> = db
+    let mut stated: HashSet<CreditKey> = db
         .contrib_rows_for_track_pairs(&pairs)
         .await?
         .iter()
         .map(CreditKey::of)
         .collect();
+    // Inherited credits, and earlier hides of them, have no row of their own.
+    stated.extend(db.hidden_credits(&pairs).await?);
+    stated.extend(
+        inherited_keys(db, entry_id, &pairs)
+            .await?
+            .into_iter()
+            .map(|(_, _, key)| key),
+    );
     if req.credits.is_empty() || !req.credits.iter().all(|key| stated.contains(key)) {
         return Ok(Err(NOT_HERE));
     }
@@ -641,5 +717,53 @@ mod tests {
             hidden: true,
         };
         assert!(hide(&db, a, req).await.unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn an_inherited_credit_is_hidden_on_one_version() {
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let original_pair = ("youtube", "https://www.youtube.com/watch?v=original");
+        let cover_pair = ("youtube", "https://www.youtube.com/watch?v=cover");
+        let writer = ("musicbrainz", "https://musicbrainz.org/artist/writer");
+        let original = entry(&db, EntryType::Track, original_pair, "Song").await;
+        let cover = entry(&db, EntryType::Track, cover_pair, "Song (cover)").await;
+        let other = entry(&db, EntryType::Track, ("local", "local://other"), "Other").await;
+        entry(&db, EntryType::Artist, writer, "Writer").await;
+        state_credit(&db, original_pair, writer, "composer").await;
+        for version in [cover, other] {
+            let extra = json!({ "derived_entry": version, "source_entry": original });
+            db.upsert_relation(
+                original,
+                version,
+                "cover",
+                1.0,
+                "manual",
+                Some(&extra.to_string()),
+            )
+            .await
+            .unwrap();
+        }
+        let inherited = async |id| {
+            credits_json(&db, id).await.unwrap()["inherited"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+
+        let listed = editor(&db, cover).await.unwrap()["items"].clone();
+        assert_eq!(listed[0]["inherited"], true);
+        let keys: Vec<CreditKey> = serde_json::from_value(listed[0]["credits"].clone()).unwrap();
+        let hide_it = |hidden| HideRequest {
+            credits: keys.clone(),
+            hidden,
+        };
+        hide(&db, cover, hide_it(true)).await.unwrap().unwrap();
+        assert_eq!((inherited(cover).await, inherited(other).await), (0, 1));
+        // Still listed, so it can be shown again.
+        let listed = editor(&db, cover).await.unwrap()["items"].clone();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["hidden"], true);
+        hide(&db, cover, hide_it(false)).await.unwrap().unwrap();
+        assert_eq!(inherited(cover).await, 1);
     }
 }

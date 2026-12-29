@@ -447,6 +447,52 @@ mod tests {
         .unwrap();
     }
 
+    /// NRS pays a writer or singer for the original alone: what the player
+    /// shows a version as inheriting never reaches the protocol.
+    #[tokio::test]
+    async fn versions_state_no_inherited_credits() {
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let original = ("musicbrainz", "https://musicbrainz.org/recording/original");
+        let remix = ("musicbrainz", "https://musicbrainz.org/recording/remix");
+        let composer = ("musicbrainz", "https://musicbrainz.org/artist/composer");
+        let original_id = entry(&db, EntryType::Track, original, "Song").await;
+        let remix_id = entry(&db, EntryType::Track, remix, "Song (remix)").await;
+        entry(&db, EntryType::Artist, composer, "Composer").await;
+        contribute(&db, original, composer, "composer", false, Value::Null).await;
+        contribute(&db, original, composer, "vocal", false, Value::Null).await;
+        let extra = json!({
+            "derived_entry": remix_id, "source_entry": original_id, "transformation": "remix",
+        });
+        db.upsert_relation(
+            original_id,
+            remix_id,
+            "derived_from",
+            1.0,
+            "manual",
+            Some(&extra.to_string()),
+        )
+        .await
+        .unwrap();
+
+        let shown = musiclib_rs::player::library::credits_json(&db, remix_id)
+            .await
+            .unwrap();
+        assert_eq!(shown["inherited"].as_array().unwrap().len(), 2);
+
+        let summaries = entry_summaries(&db, &[remix_id]).await.unwrap();
+        let summary = &summaries[&remix_id];
+        let credits = load(&db, &[summary])
+            .await
+            .unwrap()
+            .remove(&remix_id)
+            .unwrap();
+        assert_eq!(
+            resolved_json(&db, summary, &credits).await.unwrap(),
+            json!([])
+        );
+        assert_eq!(subtitle(&credits), None);
+    }
+
     #[tokio::test]
     async fn artist_credits_keep_roles_names_order_and_source_evidence() {
         let db = MusicDb::new("sqlite::memory:").await.unwrap();

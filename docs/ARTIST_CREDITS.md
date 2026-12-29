@@ -123,7 +123,8 @@ and entry-specific name overrides are respected. Main artists the user added
 replace an uploader, and otherwise follow the listed ones.
 
 Credits span the requested entry's soft-linked duplicates. Other editions
-and originals are not sources of inherited performer credits. Work credits
+and originals are not sources of inherited credits (the player shows some,
+apart: [Inherited credits](#inherited-credits)). Work credits
 are projected only from works the recording explicitly performs. Discogs
 release credits are projected only through explicit matching track selectors.
 Only targets whose entry type is `artist` count. An empty array means no
@@ -155,6 +156,43 @@ with `IN`; SQLite can't push a join into it.
 On the PC's server, `GET /api/entries/{id}/credits/edits` lists every credit,
 hidden ones included, and `POST` to `…/credits/hide`, `…/credits/add` and
 `…/credits/remove` changes them. The edge answers these with `409 pc_only`.
+
+## Inherited credits
+
+The player shows a version the credits it has from the song it was made
+from, in their own "From the original" group
+(`src/player/inherited.rs`, `inherited` in `GET /api/entries/{id}/credits`,
+each with its originals in `from`). Nothing is copied: it is worked out from
+the version relations when read, so fixing the original fixes its versions,
+and removing a wrong link removes what came with it. The Store Protocol above
+does not include them, so NRS never credits them.
+
+| Version (`transformation`, else relation kind) | Inherits |
+|---|---|
+| cover, live, unnamed `derived_from`, any other | composer, lyricist, writer |
+| remix | composer, lyricist, writer, vocal |
+| instrumental, off_vocal, karaoke | composer, arranger, instrument |
+| tv_size, short_ver, game_ver, edit | composer, lyricist, writer, vocal, arranger, instrument |
+| arrangement | composer; lyricist and writer if the version has a vocal credit |
+
+Nothing else is inherited: no billing, mixing, mastering, recording,
+producer or release staff, and the byline is unchanged.
+
+- A version of several kinds takes only what passes all of them.
+- What a source or the user states for the version wins, one role at a time.
+  A main-artist or uploader row states no role. An inherited `writer` is left
+  out beside a stated composer or lyricist.
+- Both ends of a relation are whole songs (soft-identity components). A
+  disabled relation, one with no recorded direction, or one a different-song
+  mark keeps apart passes nothing.
+- A chain passes a role only if every step does, stopping at the nearest
+  version that states it. Several originals (a medley) all pass theirs; a
+  version linked both to a song and to another version of it uses the song.
+- VocaDB's own `inherited` writers are shown in the same group, one line per
+  person, and give way to a composer or lyricist stated for the version.
+- Hides on the original apply. **edit credits** also hides one inherited
+  credit on one version: a `credit_edit` hide on the version's own pair that
+  matches no provider row.
 
 ## Import coverage
 

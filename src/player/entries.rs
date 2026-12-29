@@ -346,7 +346,7 @@ pub async fn entry_credits(db: &MusicDb, entry_id: i64) -> anyhow::Result<Vec<Cr
 /// instrument), deduplicated per `(role, artist)` across sources. Someone who
 /// both leads and backs has a `vocal` for each: one with the other's
 /// attributes would say they only back.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct RoleCredit {
     /// `None` for a name a source states as text, when it isn't one of the
     /// entry's other credited artists.
@@ -423,36 +423,39 @@ pub(crate) async fn role_credits(
     entry_id: i64,
     descriptions: bool,
 ) -> anyhow::Result<Vec<RoleCredit>> {
-    let members = component_members(db, entry_id).await?;
+    let groups = db.display_groups(&[entry_id]).await?;
+    let mut out =
+        role_credits_of(db, &[(entry_id, groups.members(entry_id))], descriptions).await?;
+    Ok(out.remove(&entry_id).unwrap_or_default())
+}
+
+/// [`role_credits`] of many entries, each given with the members of its
+/// soft-identity component, at the cost of one: every lookup is batched.
+pub(crate) async fn role_credits_of(
+    db: &MusicDb,
+    entries: &[(i64, Vec<i64>)],
+    descriptions: bool,
+) -> anyhow::Result<HashMap<i64, Vec<RoleCredit>>> {
+    let members: Vec<i64> = entries.iter().flat_map(|(_, m)| m.clone()).collect();
     let sources = db.source_rows_by_entry_ids(&members).await?;
-    let mut pairs: Vec<(String, String)> = sources
+    let mut all_pairs: Vec<(String, String)> = sources
         .iter()
         .map(|s| (s.source.clone(), s.identifier.clone()))
         .collect();
-    pairs.sort();
-    pairs.dedup();
-    let mut text_credits: Vec<(&str, &TextCredit)> = sources
-        .iter()
-        .flat_map(|s| s.text_credits.iter().map(|c| (s.source.as_str(), c)))
-        .collect();
-    text_credits.sort_by_key(|(source, _)| gives_way(source));
-    if pairs.is_empty() {
-        return Ok(Vec::new());
+    all_pairs.sort();
+    all_pairs.dedup();
+    if all_pairs.is_empty() {
+        return Ok(HashMap::new());
     }
     let described = if descriptions {
-        db.description_credits(&pairs).await?
+        db.description_credits(&all_pairs).await?
     } else {
         Vec::new()
     };
-    // Whether a name stated as text has to be recognised.
-    let named = !text_credits.is_empty() || !described.is_empty();
-
     let mut rows: Vec<_> = db
-        .credit_rows_for_track_pairs(&pairs)
+        .credit_rows_for_track_pairs(&all_pairs)
         .await?
         .into_iter()
-        // The main artists are only here to recognise names in text.
-        .filter(|row| !row.main_artist || named)
         .map(|row| {
             let extra = row
                 .extra
@@ -462,10 +465,6 @@ pub(crate) async fn role_credits(
             (row, extra)
         })
         .collect();
-    if rows.is_empty() && !named {
-        return Ok(Vec::new());
-    }
-
     rows.sort_by(|(a, ax), (b, bx)| {
         (a.source != "musicbrainz")
             .cmp(&(b.source != "musicbrainz"))
@@ -478,6 +477,55 @@ pub(crate) async fn role_credits(
             })
             .then_with(|| a.id.cmp(&b.id))
     });
+
+    // Each entry's own slice of what was read above.
+    struct Group<'a> {
+        id: i64,
+        members: &'a [i64],
+        pairs: HashSet<(String, String)>,
+        text_credits: Vec<(&'a str, &'a TextCredit)>,
+        named: bool,
+    }
+    let mut groups = Vec::with_capacity(entries.len());
+    for (id, members) in entries {
+        let own: Vec<_> = sources
+            .iter()
+            .filter(|s| members.contains(&s.entry_id))
+            .collect();
+        let pairs: HashSet<(String, String)> = own
+            .iter()
+            .map(|s| (s.source.clone(), s.identifier.clone()))
+            .collect();
+        let mut text_credits: Vec<(&str, &TextCredit)> = own
+            .iter()
+            .flat_map(|s| s.text_credits.iter().map(|c| (s.source.as_str(), c)))
+            .collect();
+        text_credits.sort_by_key(|(source, _)| gives_way(source));
+        // Whether a name stated as text has to be recognised.
+        let named = !text_credits.is_empty()
+            || described
+                .iter()
+                .any(|c| pairs.contains(&(c.source.clone(), c.identifier.clone())));
+        groups.push(Group {
+            id: *id,
+            members,
+            pairs,
+            text_credits,
+            named,
+        });
+    }
+    // The main artists are only here to recognise names in text.
+    let named_pairs: HashSet<&(String, String)> = groups
+        .iter()
+        .filter(|g| g.named)
+        .flat_map(|g| &g.pairs)
+        .collect();
+    rows.retain(|(row, _)| {
+        !row.main_artist || named_pairs.contains(&(row.source.clone(), row.identifier.clone()))
+    });
+    if rows.is_empty() && named_pairs.is_empty() {
+        return Ok(HashMap::new());
+    }
 
     let mut artist_pairs: Vec<(String, String)> = rows
         .iter()
@@ -502,110 +550,154 @@ pub(crate) async fn role_credits(
     let artists = entry_summaries(db, &artist_ids).await?;
     let overrides = db.credit_display_names(&members).await?;
 
-    let mut index: HashMap<(String, bool, i64), usize> = HashMap::new();
-    let mut out: Vec<RoleCredit> = Vec::new();
-    for (row, extra) in rows.iter().filter(|(row, _)| !row.main_artist) {
-        let Some(artist) = artist_of_pair
-            .get(&(row.artist_source.clone(), row.artist_identifier.clone()))
-            .and_then(|id| artists.get(id))
-        else {
-            continue;
-        };
-        let canonical_artist_id = canonical_id(artist);
-        let artist_name = artist.title.clone().unwrap_or_default();
-        let chosen = credit_name(&overrides, &members, artist);
-        let credited_name = extra["credited_name"].as_str().filter(|n| !n.is_empty());
-        let display_name = chosen.or(credited_name).unwrap_or(&artist_name).to_owned();
+    let credited = if named_pairs.is_empty() {
+        CreditedArtists::default()
+    } else {
+        CreditedArtists::load(db, artists.values())
+            .await?
+            .named(db)
+            .await?
+    };
+    let text_pairs: Vec<(String, String)> =
+        named_pairs.iter().map(|pair| (*pair).clone()).collect();
+    let hidden_keys = db.hidden_credits(&text_pairs).await?;
+    let described_artists: Vec<_> = described.iter().filter_map(|c| c.artist.clone()).collect();
+    let described_entry: HashMap<_, _> = db
+        .source_rows_for_pairs(&described_artists)
+        .await?
+        .into_iter()
+        .map(|s| ((s.source, s.identifier), s.entry_id))
+        .collect();
+    let described_ids: Vec<i64> = described_entry.values().copied().collect();
+    let mut known = entry_summaries(db, &described_ids).await?;
+    known.retain(|_, a| a.entry_type == "artist");
 
-        let source = if row.manual { "manual" } else { &row.source };
-        for stated in stated_roles(source, &row.role, extra) {
-            let (guessed, inherited) = (stated.guessed, stated.inherited);
-            let (role, attrs) = (stated.role, stated.attributes);
-            let key = (
-                role.to_ascii_lowercase(),
-                only_backs(&attrs),
-                canonical_artist_id,
-            );
-            if let Some(&pos) = index.get(&key) {
-                let existing = &mut out[pos];
-                existing.guessed &= guessed;
-                existing.inherited &= inherited;
-                for attr in &attrs {
-                    push_unique_ci(&mut existing.attributes, attr);
+    let mut result = HashMap::with_capacity(groups.len());
+    for group in &groups {
+        let members = group.members;
+        let mut index: HashMap<(String, bool, i64), usize> = HashMap::new();
+        let mut out: Vec<RoleCredit> = Vec::new();
+        let mut here: HashSet<i64> = HashSet::new();
+        for (row, extra) in &rows {
+            if !group
+                .pairs
+                .contains(&(row.source.clone(), row.identifier.clone()))
+            {
+                continue;
+            }
+            let Some(artist) = artist_of_pair
+                .get(&(row.artist_source.clone(), row.artist_identifier.clone()))
+                .and_then(|id| artists.get(id))
+            else {
+                continue;
+            };
+            let canonical_artist_id = canonical_id(artist);
+            here.insert(canonical_artist_id);
+            if row.main_artist {
+                continue;
+            }
+            let artist_name = artist.title.clone().unwrap_or_default();
+            let chosen = credit_name(&overrides, members, artist);
+            let credited_name = extra["credited_name"].as_str().filter(|n| !n.is_empty());
+            let display_name = chosen.or(credited_name).unwrap_or(&artist_name).to_owned();
+
+            let source = if row.manual { "manual" } else { &row.source };
+            for stated in stated_roles(source, &row.role, extra) {
+                let (guessed, inherited) = (stated.guessed, stated.inherited);
+                let (role, attrs) = (stated.role, stated.attributes);
+                let key = (
+                    role.to_ascii_lowercase(),
+                    only_backs(&attrs),
+                    canonical_artist_id,
+                );
+                if let Some(&pos) = index.get(&key) {
+                    let existing = &mut out[pos];
+                    existing.guessed &= guessed;
+                    existing.inherited &= inherited;
+                    for attr in &attrs {
+                        push_unique_ci(&mut existing.attributes, attr);
+                    }
+                    if !existing.sources.iter().any(|s| s == source) {
+                        existing.sources.push(source.to_owned());
+                    }
+                } else {
+                    let pos = out.len();
+                    index.insert(key, pos);
+                    out.push(RoleCredit {
+                        artist_id: Some(canonical_artist_id),
+                        name: display_name.clone(),
+                        artist_name: artist_name.clone(),
+                        role,
+                        attributes: attrs,
+                        sources: vec![source.to_owned()],
+                        guessed,
+                        inherited,
+                        from_description: false,
+                        weak_label: false,
+                    });
                 }
-                if !existing.sources.iter().any(|s| s == source) {
-                    existing.sources.push(source.to_owned());
-                }
+            }
+        }
+
+        if group.named {
+            let pairs: Vec<_> = group.pairs.iter().cloned().collect();
+            let hides = hidden_keys.iter().any(|k| {
+                group
+                    .pairs
+                    .contains(&(k.source.clone(), k.identifier.clone()))
+            });
+            let hidden = if hides {
+                HiddenRoles::load(db, &pairs).await?
             } else {
-                let pos = out.len();
-                index.insert(key, pos);
-                out.push(RoleCredit {
-                    artist_id: Some(canonical_artist_id),
-                    name: display_name.clone(),
-                    artist_name: artist_name.clone(),
-                    role,
-                    attributes: attrs,
-                    sources: vec![source.to_owned()],
-                    guessed,
-                    inherited,
-                    from_description: false,
-                    weak_label: false,
+                HiddenRoles::default()
+            };
+            for (source, credit) in &group.text_credits {
+                let artist = credited.find(&credit.name, &here);
+                add_text_credit(
+                    source,
+                    credit,
+                    artist,
+                    &hidden,
+                    |a| credit_name(&overrides, members, a),
+                    &mut out,
+                );
+            }
+            let described: Vec<DescriptionCredit> = described
+                .iter()
+                .filter(|c| {
+                    group
+                        .pairs
+                        .contains(&(c.source.clone(), c.identifier.clone()))
+                })
+                .cloned()
+                .collect();
+            if !described.is_empty() {
+                add_description_credits(&described, &hidden, &mut out, |c| {
+                    // Someone on the song first, else the only one so named.
+                    credited.find(&c.name, &here).or_else(|| {
+                        c.artist
+                            .as_ref()
+                            .and_then(|pair| described_entry.get(pair))
+                            .and_then(|id| known.get(id))
+                    })
                 });
             }
         }
-    }
 
-    if named {
-        let credited = CreditedArtists::load(db, artists.values())
-            .await?
-            .named(db)
-            .await?;
-        let hidden = HiddenRoles::load(db, &pairs).await?;
-        let here: HashSet<i64> = artists.values().map(canonical_id).collect();
-        for (source, credit) in &text_credits {
-            let artist = credited.find(&credit.name, &here);
-            add_text_credit(
-                source,
-                credit,
-                artist,
-                &hidden,
-                |a| credit_name(&overrides, &members, a),
-                &mut out,
-            );
-        }
-        if !described.is_empty() {
-            let pairs: Vec<_> = described.iter().filter_map(|c| c.artist.clone()).collect();
-            let entry_of_pair: HashMap<_, _> = db
-                .source_rows_for_pairs(&pairs)
-                .await?
-                .into_iter()
-                .map(|s| ((s.source, s.identifier), s.entry_id))
-                .collect();
-            let ids: Vec<i64> = entry_of_pair.values().copied().collect();
-            let mut known = entry_summaries(db, &ids).await?;
-            known.retain(|_, a| a.entry_type == "artist");
-            add_description_credits(&described, &hidden, &mut out, |c| {
-                // Someone on the song first, else the only one so named.
-                credited.find(&c.name, &here).or_else(|| {
-                    c.artist
-                        .as_ref()
-                        .and_then(|pair| entry_of_pair.get(pair))
-                        .and_then(|id| known.get(id))
-                })
-            });
-        }
+        sort_by_role(&mut out, |c| &c.role);
+        result.insert(group.id, out);
     }
+    Ok(result)
+}
 
-    out.sort_by(|a, b| {
-        role_sort_rank(&a.role)
-            .cmp(&role_sort_rank(&b.role))
-            .then_with(|| {
-                a.role
-                    .to_ascii_lowercase()
-                    .cmp(&b.role.to_ascii_lowercase())
-            })
+/// Writers first, then performers, then the rest.
+pub(crate) fn sort_by_role<T>(credits: &mut [T], role: impl Fn(&T) -> &String) {
+    credits.sort_by(|a, b| {
+        let (a, b) = (role(a), role(b));
+        role_sort_rank(a)
+            .cmp(&role_sort_rank(b))
+            .then_with(|| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()))
     });
-    Ok(out)
 }
 
 /// The roles a description's credit can't add on `entry_id`'s song: those
@@ -718,6 +810,14 @@ impl HiddenRoles {
         self.roles
             .iter()
             .any(|(hidden, _)| hidden.eq_ignore_ascii_case(role))
+    }
+
+    /// `contains`, for a credit that has only its artist's id.
+    pub fn hides(&self, role: &str, artist_id: Option<i64>, name: &str) -> bool {
+        match artist_id {
+            Some(id) => self.roles.contains(&(role.to_ascii_lowercase(), id)),
+            None => self.contains(role, None, name),
+        }
     }
 
     /// Whether `role` is hidden for `artist`, or for the one hidden here who

@@ -11,6 +11,7 @@
 pub mod cover;
 pub mod discography;
 pub mod entries;
+pub mod inherited;
 pub mod lastfm;
 mod lastfm_metadata;
 pub mod library;

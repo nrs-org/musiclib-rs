@@ -21,9 +21,10 @@ use crate::{
     player::{
         Core,
         entries::{
-            component_members, dedupe_by_edition, entry_aliases, entry_credits, entry_role_credits,
-            entry_summaries, entry_summaries_with,
+            component_members, dedupe_by_edition, entry_aliases, entry_credits, entry_summaries,
+            entry_summaries_with,
         },
+        inherited::version_credits,
         playback, playlists, plays, preferences, privacy, recommend_profiles,
         respond::{self, HyperResponse, parse_query},
     },
@@ -643,7 +644,8 @@ pub async fn appearances(state: &Core, id: &str) -> HyperResponse {
 
 /// `GET /api/entries/{id}/credits` — the main artists the entry credits
 /// (`entries::entry_credits`), the formatted byline, and all non-main role
-/// credits (`entries::entry_role_credits`).
+/// credits: the entry's own, and apart from them those it has from the song
+/// it is a version of (`inherited::version_credits`).
 pub async fn credits(state: &Core, id: &str) -> HyperResponse {
     let entry_id = match parse_entry_id(id) {
         Ok(id) => id,
@@ -661,12 +663,17 @@ pub async fn credits(state: &Core, id: &str) -> HyperResponse {
 
 /// The body of `credits`.
 pub async fn credits_json(db: &MusicDb, entry_id: i64) -> anyhow::Result<serde_json::Value> {
-    let (credits, artist_credit, roles) = tokio::try_join!(
+    let (credits, artist_credit, version) = tokio::try_join!(
         entry_credits(db, entry_id),
         crate::player::playback::artist_line(db, entry_id, None),
-        entry_role_credits(db, entry_id),
+        version_credits(db, entry_id),
     )?;
-    Ok(json!({ "credits": credits, "artist_credit": artist_credit, "roles": roles }))
+    Ok(json!({
+        "credits": credits,
+        "artist_credit": artist_credit,
+        "roles": version.roles,
+        "inherited": version.inherited,
+    }))
 }
 
 pub fn parse_entry_id(id: &str) -> Result<i64, HyperResponse> {

@@ -9,7 +9,7 @@ import { el } from "./util.js";
 // greyed out, so hiding one can always be undone.
 
 /** @typedef {{ source: string, identifier: string }} Pair */
-/** @typedef {{ artist_id: number, name: string, roles: string[], main_artist: boolean, manual: boolean, hidden: boolean, providers: string[], credits: object[] }} CreditItem */
+/** @typedef {{ artist_id: number, name: string, roles: string[], main_artist: boolean, manual: boolean, hidden: boolean, inherited: boolean, providers: string[], credits: object[] }} CreditItem */
 
 const MAIN_ARTIST = "listed_artist";
 
@@ -102,7 +102,8 @@ export function creditEditor(entryId, { link, roleLabel, onChange }) {
         if (ok) (list.children[Math.min(index, list.children.length - 1)]?.querySelector("button") ?? add.root.querySelector("button"))?.focus();
       },
     });
-    const note = item.manual ? "added by you" : item.providers.map(sourceLabel).join(", ") + (item.hidden ? " · hidden" : "");
+    const from = item.inherited ? "from the original" : item.providers.map(sourceLabel).join(", ");
+    const note = item.manual ? "added by you" : from + (item.hidden ? " · hidden" : "");
     const li = el("li", { className: "credit-item flex items-center justify-between gap-3 py-1.5 border-b border-b-base-300", "data-hidden": String(item.hidden) }, [
       el("div", { className: `min-w-0 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 [overflow-wrap:anywhere]${item.hidden ? " opacity-50" : ""}` }, [
         link(item.artist_id, item.name, `credit-name${item.hidden ? " line-through" : ""}`),

@@ -1145,7 +1145,9 @@ pub fn extra_derived_entry(extra: &serde_json::Value) -> Option<i64> {
 /// in the match script emits an array -- a track can carry more than one
 /// marker at once (e.g. both "instrumental" and "named:long") -- space-joined
 /// to match that script's own `version_tokens()` convention.
-fn transformation_of(object: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+pub(crate) fn transformation_of(
+    object: &serde_json::Map<String, serde_json::Value>,
+) -> Option<String> {
     match object.get("transformation")? {
         serde_json::Value::String(s) => Some(s.clone()),
         serde_json::Value::Array(items) => {
@@ -4194,6 +4196,28 @@ impl MusicDb {
             reached,
             rows: rows.into_values().collect(),
         })
+    }
+
+    /// Enabled version relations with one of `entry_ids` at either end.
+    pub async fn edition_rows_touching(
+        &self,
+        entry_ids: &[i64],
+    ) -> Result<Vec<RelationRow>, Error> {
+        let mut out = Vec::new();
+        for batch in entry_ids.chunks(500) {
+            let rows = entry_relation::Entity::find()
+                .filter(entry_relation::Column::Kind.is_in(EDITION_KINDS.iter().copied()))
+                .filter(entry_relation::Column::Enabled.eq(true))
+                .filter(
+                    Condition::any()
+                        .add(entry_relation::Column::EntryA.is_in(batch.iter().copied()))
+                        .add(entry_relation::Column::EntryB.is_in(batch.iter().copied())),
+                )
+                .all(&self.db)
+                .await?;
+            out.extend(rows.into_iter().map(RelationRow::from));
+        }
+        Ok(out)
     }
 
     pub async fn edition_relations(&self) -> Result<Vec<RelationRow>, Error> {

@@ -168,13 +168,38 @@ export function formatRoleLabel(role) {
   return ROLE_LABELS[role.toLowerCase()] || (role.charAt(0).toUpperCase() + role.slice(1));
 }
 
-export function fillRoleCredits(container, roles) {
+const ROLES_HEADING = "section-label font-sans text-[11px] font-medium tracking-[0] normal-case text-base-content/48 mt-0 mr-0 mb-1.5 ml-0 pb-1 border-b border-b-base-300 [.artist-section_&]:flex [.artist-section_&]:justify-between [.artist-section_&]:items-baseline [.artist-section_&]:gap-3";
+
+// The entry's own role credits, then apart from them those it has from the
+// song it is a version of (`inherited`, each with its originals in `from`).
+export function fillRoleCredits(container, roles, inherited) {
   if (!container) return;
   container.replaceChildren();
-  if (!roles || !roles.length) {
-    container.hidden = true;
-    return;
+  if (roles?.length) {
+    container.appendChild(el("h2", { className: ROLES_HEADING, text: "Credits" }));
+    container.appendChild(roleList(roles));
   }
+  if (inherited?.length) container.appendChild(inheritedCredits(inherited, !!roles?.length));
+  container.hidden = !container.childElementCount;
+}
+
+function inheritedCredits(credits, belowOwn) {
+  const originals = new Map();
+  for (const c of credits) for (const o of c.from ?? []) originals.set(o.entry_id, o.title || "(untitled)");
+  const heading = el("h2", {
+    className: "section-label font-sans text-[11px] font-medium text-base-content/68 m-0 mb-1.5 [overflow-wrap:anywhere]",
+    text: originals.size > 1 ? "From the originals" : "From the original",
+  });
+  let first = true;
+  for (const [id, title] of originals) {
+    heading.appendChild(document.createTextNode(first ? ": " : ", "));
+    heading.appendChild(entryLink(id, title, "credit-name underline"));
+    first = false;
+  }
+  return el("div", { className: `inherited-credits border-l-2 border-dashed border-base-300 pl-3${belowOwn ? " mt-3" : ""}` }, [heading, roleList(credits)]);
+}
+
+function roleList(roles) {
   const grouped = new Map();
   for (const r of roles) {
     const key = r.role;
@@ -185,7 +210,6 @@ export function fillRoleCredits(container, roles) {
     }
     list.push(r);
   }
-  container.appendChild(el("h2", { className: "section-label font-sans text-[11px] font-medium tracking-[0] normal-case text-base-content/48 mt-0 mr-0 mb-1.5 ml-0 pb-1 border-b border-b-base-300 [.artist-section_&]:flex [.artist-section_&]:justify-between [.artist-section_&]:items-baseline [.artist-section_&]:gap-3", text: "Credits" }));
   const dl = el("dl", { className: "role-credit-list grid grid-cols-[minmax(110px,_150px)_1fr] gap-y-[5px] gap-x-3.5 m-0 max-[560px]:grid-cols-[1fr] max-[560px]:gap-0.5" });
   for (const [role, items] of grouped) {
     dl.appendChild(el("dt", { className: "role-credit-role font-sans text-[11px] text-base-content/68 pt-0.5", text: formatRoleLabel(role) }));
@@ -198,7 +222,7 @@ export function fillRoleCredits(container, roles) {
       const tipParts = [];
       if (item.artist_name && item.artist_name !== item.name) tipParts.push(item.artist_name);
       if (item.sources && item.sources.length) tipParts.push(item.sources.map((s) => (s === "manual" ? "added by you" : s)).join(", "));
-      if (item.inherited) tipParts.push("from the original song");
+      if (item.inherited) tipParts.push(item.from?.length ? `from ${item.from.map((o) => o.title || "(untitled)").join(", ")}` : "from the original song");
       if (item.guessed) tipParts.push("guessed: the source names no role");
       if (item.from_description) tipParts.push("read from the video's description");
       if (item.weak_label) tipParts.push("from a bare \"Music:\", which may name the band");
@@ -217,8 +241,7 @@ export function fillRoleCredits(container, roles) {
     }
     dl.appendChild(dd);
   }
-  container.appendChild(dl);
-  container.hidden = false;
+  return dl;
 }
 
 // The artists `entryId` credits, each a link to the artist with a rename
@@ -232,7 +255,7 @@ export async function loadCredits(entryId, container, byline, roleContainer) {
   }
   if (S.activeId === entryId) {
     fillCredits(entryId, container, data.credits, byline, data.artist_credit, roleContainer);
-    fillRoleCredits(roleContainer, data.roles);
+    fillRoleCredits(roleContainer, data.roles, data.inherited);
   }
 }
 
@@ -288,7 +311,7 @@ export function fillCredits(entryId, container, credits, byline, artistCredit, r
         onSave: async (name) => {
           const next = await postJson(`/api/entries/${entryId}/credits/${c.artist_id}/display-name`, { name });
           fillCredits(entryId, container, next.credits, byline, next.artist_credit, roleContainer);
-          fillRoleCredits(roleContainer, next.roles);
+          fillRoleCredits(roleContainer, next.roles, next.inherited);
           return null;
         },
       })
@@ -308,7 +331,7 @@ function creditEditorOf(entryId, container, byline, roleContainer) {
       roleLabel: formatRoleLabel,
       onChange: (next) => {
         fillCredits(entryId, container, next.credits, byline, next.artist_credit, roleContainer);
-        fillRoleCredits(roleContainer, next.roles);
+        fillRoleCredits(roleContainer, next.roles, next.inherited);
         refreshAfterEdit(entryId);
       },
     });
