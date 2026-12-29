@@ -365,9 +365,19 @@ pub async fn flush(
             let _ = uf.union(first, pair);
         }
     }
+    // A page MusicBrainz lists under two artists joins neither of them.
+    let shared_pages =
+        super::artist_links::shared_page_links(db, providers, is_rel.iter().map(|r| (&r.a, &r.b)))
+            .await?;
     // Process is_rel in a stable order so the (arbitrary) assignment of any
     // unclaimed shared node is deterministic across runs.
-    let mut is_rel_sorted: Vec<(&Pair, &Pair)> = is_rel.iter().map(|r| (&r.a, &r.b)).collect();
+    let mut is_rel_sorted: Vec<(&Pair, &Pair)> = is_rel
+        .iter()
+        .map(|r| (&r.a, &r.b))
+        .filter(|&(a, b)| {
+            shared_pages.is_empty() || !shared_pages.contains(&(a.clone(), b.clone()))
+        })
+        .collect();
     is_rel_sorted.sort();
     for &(a, b) in &is_rel_sorted {
         match uf.union(a, b) {
@@ -1743,6 +1753,58 @@ mod tests {
             2,
             "per-recording edges kept"
         );
+        Ok(())
+    }
+
+    /// A page two MusicBrainz artists both link to is stored for each, and
+    /// makes neither one the other.
+    #[tokio::test]
+    async fn a_page_under_two_artists_merges_neither() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let artist = |n: u8| {
+            (
+                "musicbrainz".to_string(),
+                format!("https://musicbrainz.org/artist/00000000-0000-4000-8000-{n:012}"),
+            )
+        };
+        let page = (
+            "spotify".to_string(),
+            "https://open.spotify.com/artist/x".to_string(),
+        );
+
+        let state = State::new();
+        {
+            let mut metadata = state.metadata.lock().unwrap();
+            for pair in [artist(1), artist(2), page.clone()] {
+                metadata.insert(
+                    pair,
+                    PairMetadata {
+                        specific_data: crate::providers::types::EntrySpecificData::Artist {
+                            members: vec![],
+                        },
+                        ..track_metadata()
+                    },
+                );
+            }
+        }
+        for n in [1, 2] {
+            state.push_is_rel(artist(n), page.clone(), artist(n), LinkVia::Fetch);
+        }
+        flush(
+            Arc::new(state),
+            &[],
+            &db,
+            &DedupConfig::default(),
+            None,
+            true,
+        )
+        .await?;
+
+        let mut ids = HashSet::new();
+        for pair in [artist(1), artist(2), page] {
+            ids.insert(db.find_entry_id_by_pair(&pair.0, &pair.1).await?);
+        }
+        assert_eq!(ids.len(), 3);
         Ok(())
     }
 

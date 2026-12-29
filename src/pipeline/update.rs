@@ -31,6 +31,7 @@ use serde::Serialize;
 use tracing::{info, warn};
 
 use super::{
+    artist_links,
     dedup::DedupConfig,
     description_credits::{self, NightlyReport},
     ingest::ingest_entries,
@@ -102,6 +103,8 @@ pub enum UpdateStep {
     FullRefresh,
     /// Importing name-only songs: `done` of `of`.
     Promote { done: usize, of: usize },
+    /// Artist accounts MusicBrainz lists (`pipeline::artist_links`).
+    ArtistLinks,
     /// The one soft-dedup pass.
     SoftDedup,
 }
@@ -157,6 +160,16 @@ pub struct UpdateReport {
     /// Credits read from new descriptions; `None` when that's off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description_credits: Option<NightlyReport>,
+    /// Artist page joins and suggestions; `None` when the step failed.
+    pub artist_links: Option<ArtistLinksOutcome>,
+}
+
+/// What `pipeline::artist_links` did in an update.
+#[derive(Debug, Clone, Serialize)]
+pub struct ArtistLinksOutcome {
+    pub joined: usize,
+    pub turned_off: usize,
+    pub suggestions: usize,
 }
 
 /// Run the update over `roots` (the caller picks them: every enabled one,
@@ -327,6 +340,36 @@ pub async fn run_update(
         Some(_) => description_credits::nightly_step(ctx.db, &ctx.http, now).await,
     };
 
+    // Artist accounts MusicBrainz lists, before matching so it sees them
+    // joined, and the suggestions. It never fails the update.
+    step(UpdateStep::ArtistLinks);
+    let artist_links = match artist_links::run(
+        ctx.db,
+        &providers,
+        &artist_links::Options {
+            scope: None,
+            apply: artist_links::automatic_joins_enabled(),
+            suggest: true,
+        },
+        now,
+    )
+    .await
+    {
+        Ok(report) => Some(ArtistLinksOutcome {
+            joined: if artist_links::automatic_joins_enabled() {
+                report.joins.len()
+            } else {
+                0
+            },
+            turned_off: report.retracted.len(),
+            suggestions: report.suggestions,
+        }),
+        Err(e) => {
+            warn!("linking artist accounts failed: {e:#}");
+            None
+        }
+    };
+
     if let Some(cfg) = ctx.soft_cfg {
         step(UpdateStep::SoftDedup);
         let mut cfg = cfg.clone();
@@ -365,6 +408,7 @@ pub async fn run_update(
         youtube_units_today,
         promoted,
         description_credits,
+        artist_links,
     })
 }
 

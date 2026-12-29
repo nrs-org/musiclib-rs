@@ -9,20 +9,21 @@ use async_trait::async_trait;
 use crate::{
     http::HttpClient,
     providers::{
-        CanonicalizeProvider, FetchProvider, RawFetchProvider, ResolveContext, TryDefault,
+        CanonicalizeProvider, FetchProvider, ListedArtist, RawFetchProvider, ResolveContext,
+        TryDefault,
         backends::musicbrainz::{
             SOURCE,
             artist::{
                 get_artist, get_artist_raw, get_artist_recordings_raw,
                 get_artist_release_groups_raw, get_artist_releases_raw,
             },
-            canonicalize::canonicalize,
+            canonicalize::{artist_url, canonicalize, match_artist_url},
             client::MusicBrainzClient,
             isrc::lookup_isrc,
             recording::{get_recording, get_recording_raw},
             release::{get_release, get_release_raw},
             release_group::{get_release_group, get_release_group_raw},
-            url::lookup_url,
+            url::{listed_artists, lookup_url},
         },
         matcher::filter_children,
         types::{
@@ -45,9 +46,19 @@ pub const EXTERNAL_TYPE_RECORDING: &str = "musicbrainz:recording";
 /// options set).
 pub const EXTERNAL_TYPE_RECORDING_ORIGINAL: &str = "musicbrainz:recording:original";
 
+/// Only the id of an artist lookup.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct CurrentId {
+    id: String,
+}
+
 pub struct Provider {
     client: MusicBrainzClient,
     mirror_db: Option<Arc<Mutex<rusqlite::Connection>>>,
+    /// An uncached client for a self-hosted server, for questions that must
+    /// be answered as the server is now. Never the public one, which is not
+    /// to be asked about every page of a library.
+    direct: Option<MusicBrainzClient>,
     pub fetch_release_durations: bool,
     pub resolve_original_recordings: bool,
 }
@@ -57,6 +68,7 @@ impl Provider {
         Ok(Self {
             client: MusicBrainzClient::new(token)?,
             mirror_db: None,
+            direct: None,
             fetch_release_durations: true,
             resolve_original_recordings: true,
         })
@@ -69,6 +81,7 @@ impl Provider {
         Ok(Self {
             client: MusicBrainzClient::new_with_client(client, token)?,
             mirror_db: None,
+            direct: None,
             fetch_release_durations: true,
             resolve_original_recordings: true,
         })
@@ -79,9 +92,19 @@ impl Provider {
         token: Option<String>,
         base_url: Option<String>,
     ) -> Result<Self, Error> {
+        let direct = if crate::mb_freshness::is_public_server(base_url.as_deref()) {
+            None
+        } else {
+            Some(MusicBrainzClient::new_with_client_and_base_url(
+                crate::http::default_http_client(),
+                token.clone(),
+                base_url.clone(),
+            )?)
+        };
         Ok(Self {
             client: MusicBrainzClient::new_with_client_and_base_url(client, token, base_url)?,
             mirror_db: None,
+            direct,
             fetch_release_durations: true,
             resolve_original_recordings: true,
         })
@@ -132,6 +155,30 @@ impl CanonicalizeProvider for Provider {
 
 #[async_trait]
 impl FetchProvider for Provider {
+    async fn page_artists(&self, url: &str) -> Result<Option<Vec<ListedArtist>>, Error> {
+        let (Some(client), Some(mirror)) = (&self.direct, &self.mirror_db) else {
+            return Ok(None);
+        };
+        listed_artists(client, url, mirror).await.map(Some)
+    }
+
+    async fn current_artist(&self, url: &str) -> Result<Option<String>, Error> {
+        let (Some(client), Some(mbid)) = (&self.direct, match_artist_url(url)) else {
+            return Ok(None);
+        };
+        let found = client
+            .get::<CurrentId, _, _, Error, _>(&format!("artist/{mbid}"), &[], |found| {
+                let url = artist_url(&found.id);
+                async move { Ok(url) }
+            })
+            .await;
+        match found {
+            Ok(url) => Ok(Some(url)),
+            Err(Error::NotFound(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     async fn fetch_entry(
         self: Arc<Self>,
         source_key: &str,

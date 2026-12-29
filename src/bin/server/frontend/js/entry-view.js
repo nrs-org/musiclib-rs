@@ -1,4 +1,5 @@
 // @ts-check
+import { MaybeSame } from "./maybe-same.js";
 import { S } from "./state.js";
 import { api, catalogNo, friendlyType, postJson } from "./api.js";
 import { artBox } from "./art.js";
@@ -165,6 +166,9 @@ export async function viewEntry(entryId, opts = {}) {
     if (others.length) {
       titleEl.after(el("p", { className: "artist-aliases text-[13px] text-base-content/48 -mt-1.5 mr-0 mb-1.5 ml-0 [overflow-wrap:anywhere]", text: others.join(" · ") }));
     }
+    const hintEl = el("div", { className: "mb-4", hidden: true });
+    detail.appendChild(hintEl);
+    MaybeSame.hint(entryId, hintEl);
     // The discography is the slow request: mount the page without it and
     // fill it in when it arrives, unless the page has moved on by then.
     const discoEl = el("div", {}, [el("p", { className: "note", text: "Loading discography…" })]);

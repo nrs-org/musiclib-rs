@@ -16,6 +16,7 @@
 //! which tracks are playable at all (the `playable` flag on
 //! `/releases/:id/tracks`).
 
+use musiclib_rs::player::maybe_same;
 use std::{collections::HashMap, sync::Arc};
 
 use bytes::Bytes;
@@ -72,6 +73,18 @@ pub async fn route(
             json!({ "server": "primary", "ingest": true, "curation": true, "credit_edits": true, "nrs": cfg!(feature = "nrs") }),
         ),
         "/api/fetch-options/files" if *method == Method::GET => fetch_options_files(),
+        "/api/maybe-same" if *method == Method::GET => {
+            maybe_same_list(state, &parse_query(query)).await
+        }
+        "/api/maybe-same/count" if *method == Method::GET => {
+            maybe_same_count(state, &parse_query(query)).await
+        }
+        "/api/maybe-same/answer" if post => {
+            recredit_after(state, maybe_same_answer(state, &body, false).await)
+        }
+        "/api/maybe-same/undo" if post => {
+            recredit_after(state, maybe_same_answer(state, &body, true).await)
+        }
         "/api/fetch-options/entry-points" if *method == Method::GET => {
             fetch_options_entry_points(&parse_query(query)).await
         }
@@ -107,6 +120,10 @@ pub async fn route(
         "/api/fetch-options/files"
         | "/api/fetch-options/entry-points"
         | "/api/capabilities"
+        | "/api/maybe-same"
+        | "/api/maybe-same/count"
+        | "/api/maybe-same/answer"
+        | "/api/maybe-same/undo"
         | "/api/ingest"
         | "/api/relations/link"
         | "/api/relations/unlink"
@@ -227,6 +244,85 @@ async fn nrs_pool_json(state: &Arc<AppState>, query: &HashMap<String, String>) -
         Err(e) => respond::json(
             StatusCode::OK,
             json!({ "available": false, "nrs_url": state.nrs_url, "error": format!("{e:#}") }),
+        ),
+    }
+}
+
+/// `GET /api/maybe-same?offset=&limit=`: the open artist suggestions.
+async fn maybe_same_list(state: &Arc<AppState>, query: &HashMap<String, String>) -> HyperResponse {
+    let number = |key: &str, default: usize| {
+        query
+            .get(key)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    };
+    // Which artists NRS has; without it they only lose their head start.
+    #[cfg(feature = "nrs")]
+    let nrs = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        musiclib_rs::pipeline::promote::nrs_urls(&state.nrs_url, false),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_default();
+    #[cfg(not(feature = "nrs"))]
+    let nrs: Vec<String> = Vec::new();
+    let nrs = nrs
+        .iter()
+        .map(|u| maybe_same::url_key(u).to_owned())
+        .collect();
+    match maybe_same::list(
+        &state.db,
+        &nrs,
+        query.get("entry").and_then(|v| v.parse().ok()),
+        number("offset", 0),
+        number("limit", 10).min(50),
+    )
+    .await
+    {
+        Ok(listing) => respond::json(StatusCode::OK, json!(listing)),
+        Err(e) => respond::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            &format!("{e:#}"),
+        ),
+    }
+}
+
+/// `GET /api/maybe-same/count?entry=`: how many concern one artist.
+async fn maybe_same_count(state: &Arc<AppState>, query: &HashMap<String, String>) -> HyperResponse {
+    let Some(entry) = query.get("entry").and_then(|v| v.parse().ok()) else {
+        return respond::error(StatusCode::BAD_REQUEST, "invalid_input", "entry required");
+    };
+    match maybe_same::count_for(&state.db, entry).await {
+        Ok(count) => respond::json(StatusCode::OK, json!({ "count": count })),
+        Err(e) => respond::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            &format!("{e:#}"),
+        ),
+    }
+}
+
+/// `POST /api/maybe-same/answer` and `/undo`.
+async fn maybe_same_answer(state: &Arc<AppState>, body: &[u8], undo: bool) -> HyperResponse {
+    let reply: maybe_same::Reply = match serde_json::from_slice(body) {
+        Ok(reply) => reply,
+        Err(e) => {
+            return respond::error(StatusCode::BAD_REQUEST, "invalid_input", &e.to_string());
+        }
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    match maybe_same::answer(&state.db, &reply, undo, now).await {
+        Ok(true) => respond::json(StatusCode::OK, json!({ "ok": true })),
+        Ok(false) => respond::error(StatusCode::NOT_FOUND, "not_found", "no such suggestion"),
+        Err(e) => respond::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            &format!("{e:#}"),
         ),
     }
 }

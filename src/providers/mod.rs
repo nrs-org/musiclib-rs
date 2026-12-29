@@ -64,6 +64,29 @@ pub trait FetchProvider: CanonicalizeProvider {
     fn stated_recording(&self, _source: &str, _identifier: &str) -> Option<StatedRecording> {
         None
     }
+    /// Every artist this provider's database lists the page `url` under,
+    /// asked now (no cache). `None` if this provider cannot say
+    /// (`pipeline::artist_links`).
+    async fn page_artists(&self, _url: &str) -> Result<Option<Vec<ListedArtist>>, Error> {
+        Ok(None)
+    }
+    /// The URL the artist at `url` has today (a database may merge artists),
+    /// asked now. `None` if this provider cannot say.
+    async fn current_artist(&self, _url: &str) -> Result<Option<String>, Error> {
+        Ok(None)
+    }
+}
+
+/// An artist a database lists a page under
+/// (see [`FetchProvider::page_artists`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedArtist {
+    /// The artist's own URL in that database.
+    pub url: String,
+    pub name: String,
+    /// The database's name for the relation: `official homepage`,
+    /// `free streaming`, `fanpage`, ...
+    pub relation: String,
 }
 
 /// See [`FetchProvider::stated_recording`].

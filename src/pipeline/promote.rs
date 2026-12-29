@@ -227,6 +227,11 @@ pub async fn name_only(db: &MusicDb, ids: &[i64]) -> anyhow::Result<HashSet<i64>
 
 /// Track URLs of the NRS app's music entries (`GET /api/v1/entries`).
 pub async fn nrs_track_urls(base: &str) -> anyhow::Result<Vec<String>> {
+    nrs_urls(base, true).await
+}
+
+/// The URLs of the NRS app's entries, of every kind or of tracks only.
+pub async fn nrs_urls(base: &str, tracks_only: bool) -> anyhow::Result<Vec<String>> {
     #[derive(Deserialize)]
     struct Page {
         entries: Vec<Entry>,
@@ -253,7 +258,7 @@ pub async fn nrs_track_urls(base: &str) -> anyhow::Result<Vec<String>> {
         .entries
         .into_iter()
         .filter(|e| e.store.starts_with("url") && e.store_id.contains("://"))
-        .filter(|e| e.kind.as_deref().is_none_or(|k| k == "track"))
+        .filter(|e| !tracks_only || e.kind.as_deref().is_none_or(|k| k == "track"))
         .map(|e| e.store_id)
         .collect())
 }

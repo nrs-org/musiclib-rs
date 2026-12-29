@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::providers::std_values::StandardProviderKeys;
 use crate::providers::{
+    ListedArtist,
     backends::musicbrainz::{
         SOURCE,
         canonicalize::{artist_url, recording_url, release_group_url, release_url},
@@ -62,6 +63,8 @@ pub(crate) struct UrlResponse {
 pub(crate) struct UrlRelation {
     #[serde(rename = "target-type")]
     pub target_type: String,
+    #[serde(rename = "type", default)]
+    pub relation_type: String,
     pub artist: Option<UrlRelationEntity>,
     pub recording: Option<UrlRelationEntity>,
     pub release: Option<UrlRelationEntity>,
@@ -72,6 +75,8 @@ pub(crate) struct UrlRelation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct UrlRelationEntity {
     pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 // --- Constants ---
@@ -133,6 +138,56 @@ pub async fn lookup_url(
     }
 
     fetch_url_relations(client, "url", &[("resource", resource_url)]).await
+}
+
+/// Every artist MusicBrainz lists `resource_url` under, over every raw form
+/// of the URL the mirror knows. A page MusicBrainz doesn't have gives none.
+pub async fn listed_artists(
+    client: &MusicBrainzClient,
+    resource_url: &str,
+    mirror_db: &Mutex<rusqlite::Connection>,
+) -> Result<Vec<ListedArtist>, Error> {
+    let norm = crate::providers::registry::normalize(resource_url);
+    let Some(gids) = mirror_rows_for(mirror_db, &norm) else {
+        return Ok(Vec::new());
+    };
+    let lookups: Vec<(String, Vec<(&str, &str)>)> = if gids.is_empty() {
+        vec![("url".to_string(), vec![("resource", norm.as_str())])]
+    } else {
+        gids.iter()
+            .map(|gid| (format!("url/{gid}"), Vec::new()))
+            .collect()
+    };
+    let mut out: Vec<ListedArtist> = Vec::new();
+    for (endpoint, mut params) in lookups {
+        params.push(("inc", "artist-rels"));
+        let found = client
+            .get::<UrlResponse, _, _, Error, _>(&endpoint, &params, |resp| {
+                let artists: Vec<ListedArtist> = resp
+                    .relations
+                    .iter()
+                    .filter_map(|rel| {
+                        let artist = rel.artist.as_ref()?;
+                        Some(ListedArtist {
+                            url: artist_url(&artist.id),
+                            name: artist.name.clone().unwrap_or_default(),
+                            relation: rel.relation_type.clone(),
+                        })
+                    })
+                    .collect();
+                async move { Ok(artists) }
+            })
+            .await;
+        match found {
+            Ok(found) => out.extend(found),
+            // A URL the server no longer has.
+            Err(Error::NotFound(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    out.sort_by(|a, b| (&a.url, &a.relation).cmp(&(&b.url, &b.relation)));
+    out.dedup();
+    Ok(out)
 }
 
 /// `None` if the mirror has no row at all for `norm` (MusicBrainz confidently

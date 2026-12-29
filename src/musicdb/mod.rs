@@ -573,6 +573,7 @@ mod dedup_block_key {
 // triple regardless of which side was passed first. Disabling a row (enabled=0)
 // tombstones the decision without losing history.
 mod anime;
+mod artist_links;
 mod batch;
 mod credits;
 mod description_credits;
@@ -586,6 +587,9 @@ mod songs;
 mod unlinks;
 pub use anime::{
     ANISONGDB_SOURCE, AnimeIds, AnimeSong, AnimeSongKind, AnisongApplied, AnisongPair,
+};
+pub use artist_links::{
+    ArtistCredit, ArtistPair, ArtistRelationRow, PAGE_LINK_ORIGIN, StoredSuggestion,
 };
 pub use batch::{FetchedPair, NewChildEdge, StubPair};
 pub use credits::CreditKey;
@@ -2453,6 +2457,7 @@ impl MusicDb {
         sea_orm::ConnectionTrait::execute_unprepared(&db, promote::SCHEMA).await?;
         sea_orm::ConnectionTrait::execute_unprepared(&db, description_credits::SCHEMA).await?;
         sea_orm::ConnectionTrait::execute_unprepared(&db, anime::SCHEMA).await?;
+        sea_orm::ConnectionTrait::execute_unprepared(&db, artist_links::SCHEMA).await?;
         let mdb = Self {
             db,
             write_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),

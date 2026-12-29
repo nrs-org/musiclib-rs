@@ -18,6 +18,7 @@ use crate::{
 };
 
 use super::{
+    artist_links,
     dedup::DedupConfig,
     flush::flush,
     importer::import,
@@ -235,6 +236,20 @@ pub async fn ingest_linked(
             return Err(e);
         }
     };
+
+    // The new and changed artists' accounts MusicBrainz lists. The import
+    // stands either way; the nightly update looks at everything again.
+    if artist_links::automatic_joins_enabled() {
+        let opts = artist_links::Options {
+            scope: Some(touched_ids.iter().copied().collect()),
+            apply: true,
+            suggest: false,
+        };
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        if let Err(e) = artist_links::run(db, providers, &opts, now).await {
+            warn!("linking the imported artists' accounts failed: {e:#}");
+        }
+    }
 
     if let Some(cfg) = soft_cfg {
         let mut cfg = cfg.clone();

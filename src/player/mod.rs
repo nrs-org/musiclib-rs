@@ -15,6 +15,7 @@ pub mod inherited;
 pub mod lastfm;
 mod lastfm_metadata;
 pub mod library;
+pub mod maybe_same;
 pub mod ops;
 pub mod outbox;
 pub mod playback;

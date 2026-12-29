@@ -93,6 +93,10 @@ path = "src/bin/anisongdb_update.rs"
 name = "anisongdb_link"
 path = "src/bin/anisongdb_link.rs"
 
+[[bin]]
+name = "artist_links"
+path = "src/bin/artist_links.rs"
+
 [features]
 default = ["player", "media_controls", "discord_presence"]
 # Generic C-ABI FFI rhai module (`pipeline::ffi`): bind/call any cdylib from a

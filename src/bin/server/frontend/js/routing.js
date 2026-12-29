@@ -3,6 +3,7 @@ import { searchEl } from "./dom.js";
 import { showInvite, viewEntry } from "./entry-view.js";
 import { viewGraph } from "./graph.js";
 import { Ingest } from "./ingest.js";
+import { MaybeSame } from "./maybe-same.js";
 import { setMode } from "./modes.js";
 import { Playlists } from "./playlists.js";
 import { runSearch } from "./search.js";
@@ -71,6 +72,8 @@ export function routeFromUrl(push) {
     receiveShare();
   } else if (path === "/settings") {
     setMode("settings");
+  } else if (path === "/maybe-same") {
+    MaybeSame.show(Number(new URLSearchParams(location.search).get("entry")) || null);
   } else if (path === "/search") {
     const q = new URLSearchParams(location.search).get("q") || "";
     showInvite();

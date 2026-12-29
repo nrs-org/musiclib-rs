@@ -1,4 +1,5 @@
 // @ts-check
+import { MaybeSame } from "./maybe-same.js";
 import { Backend } from "./backend.js";
 import { installSection } from "./install.js";
 import { serversSection } from "./servers.js";
@@ -366,6 +367,23 @@ export const YouTubeAccountSettings = (() => {
 // Settings, and is re-mounted on every render.
 const spotifyPanel = document.getElementById("spotify-panel");
 
+/** The way to the "Maybe the same?" page. */
+function artistsSection() {
+  return el("div", { className: "settings-section [html[data-server=edge]_&]:hidden! [.settings-section+&]:mt-9 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0" }, [
+    el("h2", { text: "Duplicate artists" }),
+    el("p", { className: "sub", text: "Accounts that may be one artist, for you to join or keep apart." }),
+    el("button", {
+      type: "button",
+      className: "btn btn-sm",
+      text: "Maybe the same?",
+      onclick: () => {
+        history.pushState({}, "", "/maybe-same");
+        MaybeSame.show(null);
+      },
+    }),
+  ]);
+}
+
 export const Settings = (() => {
   const viewEl = document.getElementById("view-settings");
 
@@ -428,7 +446,7 @@ export const Settings = (() => {
     viewEl.appendChild(
       el("div", { className: "settings-view has-mix max-w-[760px] m-0 p-0 [&.has-mix]:max-w-[760px] [&.has-mix]:m-0 [&.has-mix]:p-0 [.page_&]:max-w-none [.page_&]:m-0 [.page_&]:p-0 [.page_&.has-mix]:max-w-none [.page_&.has-mix]:m-0 [.page_&.has-mix]:p-0 grid grid-cols-[minmax(0,_1fr)_minmax(0,_1fr)] gap-x-14 [align-items:start] max-[900px]:block" }, [
         el("h1", { className: "page-title font-(family-name:--font-display) text-[clamp(26px,_4vw,_36px)] font-bold tracking-[-.03em] leading-[1.05] m-0 max-[760px]:text-[28px] mt-0 [.settings-view>&]:col-span-full [.page>&]:mb-4.5 [.page_.playlists-index>&]:mb-4.5 [.servers-card_&]:mb-2", text: "Settings" }),
-        el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "App" }), installSection(), serversSection()].filter(Boolean)),
+        el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "App" }), installSection(), serversSection(), artistsSection()].filter(Boolean)),
         el("div", { className: "settings-group mt-9 [.settings-view>&]:mt-7 [.settings-view>&:nth-of-type(3)]:col-[2] [.settings-view>&:nth-of-type(3)]:[grid-row:2_/_span_2] max-[900px]:[.settings-view>&:nth-of-type(3)]:mt-7" }, [
           el("h2", { className: "settings-group-title font-(family-name:--font-display) font-bold text-[22px] tracking-[-.02em] mt-0 mr-0 mb-1 ml-0 pb-2.5 border-b border-b-base-300", text: "Playback" }),
         el("div", { className: "settings-section [.settings-section+&]:mt-9 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0" }, [

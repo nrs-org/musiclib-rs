@@ -139,6 +139,10 @@ fn step_reporter(
                 "promote".to_string(),
                 format!("getting full info for name-only songs: {done} of {of}"),
             ),
+            UpdateStep::ArtistLinks => (
+                "artist_links".to_string(),
+                "checking artist accounts against MusicBrainz".to_string(),
+            ),
             UpdateStep::SoftDedup => (
                 "soft_dedup".to_string(),
                 "soft-dedup of everything that changed".to_string(),

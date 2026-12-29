@@ -29,6 +29,7 @@ export const viewImportEl = document.getElementById("view-import");
 export const viewJobsEl = document.getElementById("view-jobs");
 
 export const viewSettingsEl = document.getElementById("view-settings");
+export const viewMaybeSameEl = document.getElementById("view-maybe-same");
 
 export const viewPlaylistsEl = document.getElementById("view-playlists");
 

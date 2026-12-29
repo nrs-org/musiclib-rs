@@ -1,6 +1,6 @@
 // @ts-check
 import { S } from "./state.js";
-import { playerStageMountEl, searchEl, viewAddEl, viewEntryEl, viewGraphEl, viewLibraryEl, viewPlayerEl, viewPlaylistsEl, viewSearchEl, viewSettingsEl } from "./dom.js";
+import { playerStageMountEl, searchEl, viewAddEl, viewEntryEl, viewGraphEl, viewLibraryEl, viewMaybeSameEl, viewPlayerEl, viewPlaylistsEl, viewSearchEl, viewSettingsEl } from "./dom.js";
 import { viewEntry } from "./entry-view.js";
 import { viewGraph } from "./graph.js";
 import { Jobs } from "./jobs.js";
@@ -16,6 +16,7 @@ const PAGES = {
   playlists: viewPlaylistsEl,
   add: viewAddEl,
   settings: viewSettingsEl,
+  "maybe-same": viewMaybeSameEl,
 };
 
 export function pageOf(mode) {
@@ -36,7 +37,7 @@ export function setMode(mode) {
     tab.setAttribute("aria-selected", String(on));
   }
   // An entry belongs to the section you found it through.
-  const section = page === "entry" ? "search" : page;
+  const section = page === "entry" ? "search" : page === "maybe-same" ? "settings" : page;
   for (const btn of document.querySelectorAll("[data-mode]")) {
     const on = btn.dataset.mode === section;
     btn.setAttribute("aria-pressed", String(on));
