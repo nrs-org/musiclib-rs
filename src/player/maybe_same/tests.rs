@@ -61,7 +61,9 @@ impl Library {
     }
 
     async fn listing(&self) -> Listing {
-        list(&self.0, &HashSet::new(), None, 0, 10).await.unwrap()
+        list(&self.0, &HashSet::new(), &Order::default(), None, 0, 10)
+            .await
+            .unwrap()
     }
 
     async fn joined(&self, a: i64, b: i64) -> bool {
@@ -89,7 +91,8 @@ async fn nrs_artists_come_first_then_those_with_more_songs() {
     lib.suggest(&pairs[4], &pairs[5]).await;
     let nrs = HashSet::from([url_key(&pairs[4].1).to_owned()]);
 
-    let listing = list(&lib.0, &nrs, None, 0, 10).await.unwrap();
+    let order = Order::default();
+    let listing = list(&lib.0, &nrs, &order, None, 0, 10).await.unwrap();
 
     let first: Vec<_> = listing.items.iter().map(|i| i.a.clone()).collect();
     assert_eq!(
@@ -98,7 +101,11 @@ async fn nrs_artists_come_first_then_those_with_more_songs() {
     );
     assert_eq!(listing.items[1].sides[0].songs, ["two", "one"]);
     assert_eq!(
-        list(&lib.0, &nrs, None, 2, 10).await.unwrap().items.len(),
+        list(&lib.0, &nrs, &order, None, 2, 10)
+            .await
+            .unwrap()
+            .items
+            .len(),
         1
     );
 }
@@ -161,4 +168,39 @@ async fn different_is_kept_as_a_barrier_and_as_a_label() {
     assert!(!lib.joined(a, b).await);
     let kept = lib.0.manual_judgments().await.unwrap();
     assert_eq!(kept.last().unwrap().2, "different_identity");
+}
+
+#[tokio::test]
+async fn a_remembered_order_keeps_up_with_new_and_answered_suggestions() {
+    let lib = library().await;
+    let mut pairs = Vec::new();
+    for id in ["a", "b", "c", "d"] {
+        pairs.push(lib.artist(id).await);
+    }
+    let order = Order::default();
+    let nrs = HashSet::new();
+    lib.suggest(&pairs[0].1, &pairs[1].1).await;
+    assert!(order.is_old());
+    let one = list(&lib.0, &nrs, &order, None, 0, 10).await.unwrap();
+    assert_eq!((one.total, order.is_old()), (1, false));
+
+    lib.song("one", &pairs[2].1).await;
+    lib.suggest(&pairs[2].1, &pairs[3].1).await;
+    let of_one = list(&lib.0, &nrs, &order, Some(pairs[2].0), 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(of_one.total, 1);
+    let two = list(&lib.0, &nrs, &order, None, 0, 10).await.unwrap();
+    assert_eq!(two.total, 2);
+    assert_eq!(two.items[0].a, pairs[2].1);
+
+    let reply = Reply {
+        a: pairs[2].1.clone(),
+        b: pairs[3].1.clone(),
+        answer: Answer::Same,
+    };
+    super::answer(&lib.0, &reply, false, 5).await.unwrap();
+    let left = list(&lib.0, &nrs, &order, None, 0, 10).await.unwrap();
+    assert_eq!(left.total, 1);
+    assert_eq!(left.items[0].a, pairs[0].1);
 }

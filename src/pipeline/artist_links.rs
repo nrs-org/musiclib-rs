@@ -996,7 +996,17 @@ pub struct OpenSuggestion {
 
 /// Reads only around the suggested entries, so that a page can ask.
 pub async fn open_suggestions(db: &MusicDb) -> anyhow::Result<Vec<OpenSuggestion>> {
-    let stored = db.artist_suggestions().await?;
+    open_among(db, db.artist_suggestions().await?).await
+}
+
+/// Those of `stored` that still stand.
+pub async fn open_among(
+    db: &MusicDb,
+    stored: Vec<StoredSuggestion>,
+) -> anyhow::Result<Vec<OpenSuggestion>> {
+    if stored.is_empty() {
+        return Ok(Vec::new());
+    }
     let pairs: Vec<Pair> = stored
         .iter()
         .flat_map(|s| [s.a.clone(), s.b.clone()])

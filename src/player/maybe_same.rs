@@ -1,13 +1,16 @@
 //! "Maybe the same?": the suggested artist joins a person answers
 //! (docs/artist-page-links.md).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::musicdb::{IdentityJudgment, MusicDb, NewDedupFeedback};
-use crate::pipeline::artist_links::{OpenSuggestion, open_suggestions};
+use crate::pipeline::artist_links::{OpenSuggestion, open_among, open_suggestions};
 
 use super::entries::{EntrySummary, SourceRef, entry_summaries};
 
@@ -67,20 +70,77 @@ struct Rank {
     songs: BTreeMap<i64, Pair>,
 }
 
-/// The open suggestions: followed and NRS artists first, then by number of
-/// songs, the skipped last. `nrs` holds the [`url_key`]s of NRS's entries;
-/// with `of`, only those concerning that artist.
-pub async fn list(
+/// How long a remembered order is used before [`Order::is_old`].
+const ORDER_AGE: Duration = Duration::from_secs(600);
+
+/// Where a suggestion goes in the list: the followed and NRS artists first,
+/// then by number of songs.
+type Weight = (bool, usize);
+
+/// The order of the list, remembered: finding it reads every song of every
+/// suggested artist, while a page shows ten.
+#[derive(Default)]
+pub struct Order(Mutex<Option<(Instant, HashMap<(Pair, Pair), Weight>)>>);
+
+impl Order {
+    /// Whether [`Order::refresh`] is due. An old order is still used.
+    pub fn is_old(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() > ORDER_AGE)
+    }
+
+    pub async fn refresh(&self, db: &MusicDb, nrs: &HashSet<String>) -> anyhow::Result<()> {
+        self.find(db, nrs, &open_suggestions(db).await?).await?;
+        Ok(())
+    }
+
+    async fn find(
+        &self,
+        db: &MusicDb,
+        nrs: &HashSet<String>,
+        open: &[OpenSuggestion],
+    ) -> anyhow::Result<HashMap<(Pair, Pair), Weight>> {
+        let (_, ranks) = rank(db, nrs, open).await?;
+        let weights: HashMap<_, _> = open
+            .iter()
+            .map(|s| {
+                let sides = [&ranks[&s.groups.0], &ranks[&s.groups.1]];
+                (
+                    (s.stored.a.clone(), s.stored.b.clone()),
+                    (
+                        sides.iter().any(|r| r.followed || r.in_nrs),
+                        sides.iter().map(|r| r.songs.len()).sum(),
+                    ),
+                )
+            })
+            .collect();
+        *self.0.lock().unwrap() = Some((Instant::now(), weights.clone()));
+        Ok(weights)
+    }
+
+    /// The remembered order, if it knows all of `open`.
+    fn known(&self, open: &[OpenSuggestion]) -> Option<HashMap<(Pair, Pair), Weight>> {
+        let kept = self.0.lock().unwrap();
+        let (_, weights) = kept.as_ref()?;
+        open.iter()
+            .map(|s| {
+                let key = (s.stored.a.clone(), s.stored.b.clone());
+                let weight = *weights.get(&key)?;
+                Some((key, weight))
+            })
+            .collect()
+    }
+}
+
+/// The artists of `open` by entry, and what is known of each group.
+async fn rank(
     db: &MusicDb,
     nrs: &HashSet<String>,
-    of: Option<i64>,
-    offset: usize,
-    limit: usize,
-) -> anyhow::Result<Listing> {
-    let open = match of {
-        Some(entry) => open_for(db, entry).await?,
-        None => open_suggestions(db).await?,
-    };
+    open: &[OpenSuggestion],
+) -> anyhow::Result<(HashMap<i64, EntrySummary>, HashMap<i64, Rank>)> {
     let ids: Vec<i64> = open
         .iter()
         .flat_map(|s| [s.entries.0, s.entries.1])
@@ -100,7 +160,7 @@ pub async fn list(
             ]
         })
         .collect();
-    for s in &open {
+    for s in open {
         for (entry, group) in [(s.entries.0, s.groups.0), (s.entries.1, s.groups.1)] {
             let rank = ranks.entry(group).or_default();
             for source in summaries.get(&entry).into_iter().flat_map(|e| &e.sources) {
@@ -117,23 +177,43 @@ pub async fn list(
             rank.songs.entry(track).or_insert(pair);
         }
     }
+    Ok((summaries, ranks))
+}
 
-    let weight = |s: &OpenSuggestion| {
-        let sides = [s.groups.0, s.groups.1].map(|g| &ranks[&g]);
-        (
-            s.stored.skipped_at.is_some(),
-            !sides.iter().any(|r| r.followed || r.in_nrs),
-            std::cmp::Reverse(sides.iter().map(|r| r.songs.len()).sum::<usize>()),
-        )
+/// The open suggestions: followed and NRS artists first, then by number of
+/// songs, the skipped last. `nrs` holds the [`url_key`]s of NRS's entries;
+/// with `of`, only those concerning that artist.
+pub async fn list(
+    db: &MusicDb,
+    nrs: &HashSet<String>,
+    order: &Order,
+    of: Option<i64>,
+    offset: usize,
+    limit: usize,
+) -> anyhow::Result<Listing> {
+    let mut open = match of {
+        Some(entry) => open_for(db, entry).await?,
+        None => open_suggestions(db).await?,
     };
-    let mut order: Vec<&OpenSuggestion> = open.iter().collect();
-    order.sort_by(|x, y| {
-        weight(x)
-            .cmp(&weight(y))
-            .then_with(|| y.stored.score.total_cmp(&x.stored.score))
+    let total = open.len();
+    let weights = match order.known(&open) {
+        Some(weights) => weights,
+        // One artist's few must not replace the order of all.
+        None if of.is_some() => Order::default().find(db, nrs, &open).await?,
+        None => order.find(db, nrs, &open).await?,
+    };
+    open.sort_by(|x, y| {
+        y.stored
+            .score
+            .total_cmp(&x.stored.score)
             .then_with(|| x.groups.cmp(&y.groups))
     });
-    let shown: Vec<&OpenSuggestion> = order.into_iter().skip(offset).take(limit).collect();
+    open.sort_by_cached_key(|s| {
+        let (first, songs) = weights[&(s.stored.a.clone(), s.stored.b.clone())];
+        (s.stored.skipped_at.is_some(), !first, Reverse(songs))
+    });
+    let shown: Vec<OpenSuggestion> = open.into_iter().skip(offset).take(limit).collect();
+    let (summaries, ranks) = rank(db, nrs, &shown).await?;
 
     // Titles of the newest few songs of the sides shown, the newest first.
     let newest: BTreeSet<Pair> = shown
@@ -168,7 +248,7 @@ pub async fn list(
         }
     };
     Ok(Listing {
-        total: open.len(),
+        total,
         items: shown
             .iter()
             .map(|s| Item {
@@ -187,15 +267,20 @@ pub async fn list(
 async fn open_for(db: &MusicDb, entry: i64) -> anyhow::Result<Vec<OpenSuggestion>> {
     let (projection, _) = db.display_projections_around(&[entry]).await?;
     let group = projection.component_of(entry).unwrap_or(entry);
-    let members: HashSet<i64> = projection
+    let members = projection
         .members_by_component
         .get(&group)
-        .map_or_else(|| HashSet::from([entry]), |m| m.iter().copied().collect());
-    Ok(open_suggestions(db)
+        .cloned()
+        .unwrap_or_else(|| vec![entry]);
+    let accounts: HashSet<Pair> = db
+        .source_rows_by_entry_ids(&members)
         .await?
         .into_iter()
-        .filter(|s| members.contains(&s.entries.0) || members.contains(&s.entries.1))
-        .collect())
+        .map(|s| (s.source, s.identifier))
+        .collect();
+    let mut stored = db.artist_suggestions().await?;
+    stored.retain(|s| accounts.contains(&s.a) || accounts.contains(&s.b));
+    open_among(db, stored).await
 }
 
 pub async fn count_for(db: &MusicDb, entry: i64) -> anyhow::Result<usize> {

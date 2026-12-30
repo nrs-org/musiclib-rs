@@ -17,7 +17,10 @@
 //! `/releases/:id/tracks`).
 
 use musiclib_rs::player::maybe_same;
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use bytes::Bytes;
 use hyper::{Method, StatusCode};
@@ -248,15 +251,9 @@ async fn nrs_pool_json(state: &Arc<AppState>, query: &HashMap<String, String>) -
     }
 }
 
-/// `GET /api/maybe-same?offset=&limit=`: the open artist suggestions.
-async fn maybe_same_list(state: &Arc<AppState>, query: &HashMap<String, String>) -> HyperResponse {
-    let number = |key: &str, default: usize| {
-        query
-            .get(key)
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(default)
-    };
-    // Which artists NRS has; without it they only lose their head start.
+/// The pages of NRS's entries, as `maybe_same::url_key`s. Without NRS its
+/// artists only lose their head start.
+async fn nrs_artists(state: &AppState) -> HashSet<String> {
     #[cfg(feature = "nrs")]
     let nrs = tokio::time::timeout(
         std::time::Duration::from_secs(3),
@@ -268,20 +265,44 @@ async fn maybe_same_list(state: &Arc<AppState>, query: &HashMap<String, String>)
     .unwrap_or_default();
     #[cfg(not(feature = "nrs"))]
     let nrs: Vec<String> = Vec::new();
-    let nrs = nrs
-        .iter()
+    nrs.iter()
         .map(|u| maybe_same::url_key(u).to_owned())
-        .collect();
+        .collect()
+}
+
+/// Finds the order of the "Maybe the same?" list again.
+pub async fn refresh_maybe_same_order(state: Arc<AppState>) {
+    let nrs = nrs_artists(&state).await;
+    if let Err(e) = state.maybe_same.refresh(&state.db, &nrs).await {
+        tracing::warn!("ordering the artist suggestions failed: {e:#}");
+    }
+}
+
+/// `GET /api/maybe-same?offset=&limit=`: the open artist suggestions.
+async fn maybe_same_list(state: &Arc<AppState>, query: &HashMap<String, String>) -> HyperResponse {
+    let number = |key: &str, default: usize| {
+        query
+            .get(key)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    };
+    let nrs = nrs_artists(state).await;
     match maybe_same::list(
         &state.db,
         &nrs,
+        &state.maybe_same,
         query.get("entry").and_then(|v| v.parse().ok()),
         number("offset", 0),
         number("limit", 10).min(50),
     )
     .await
     {
-        Ok(listing) => respond::json(StatusCode::OK, json!(listing)),
+        Ok(listing) => {
+            if state.maybe_same.is_old() {
+                tokio::task::spawn_local(refresh_maybe_same_order(Arc::clone(state)));
+            }
+            respond::json(StatusCode::OK, json!(listing))
+        }
         Err(e) => respond::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",

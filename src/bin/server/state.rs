@@ -72,6 +72,9 @@ pub struct AppState {
     pub nrs_pool: Mutex<Option<Arc<crate::nrs_pool::NrsPool>>>,
     #[cfg(feature = "nrs")]
     pub nrs_bridge: crate::nrs_bridge::BridgeState,
+    /// The order of the "Maybe the same?" list.
+    #[cfg(feature = "player")]
+    pub maybe_same: musiclib_rs::player::maybe_same::Order,
     /// The player's Spotify login, shared by every device — see
     /// `spotify_auth`.
     #[cfg(feature = "player")]

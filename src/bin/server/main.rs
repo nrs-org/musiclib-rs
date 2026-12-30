@@ -451,6 +451,8 @@ async fn main() -> anyhow::Result<()> {
         #[cfg(feature = "nrs")]
         nrs_pool: Default::default(),
         #[cfg(feature = "player")]
+        maybe_same: Default::default(),
+        #[cfg(feature = "player")]
         spotify: spotify_auth::SpotifyAuth::load(db_path.with_file_name("spotify.json")),
         #[cfg(feature = "player")]
         lastfm: lastfm::LastFm::load(db_path.with_file_name("lastfm.json")),
@@ -492,6 +494,8 @@ async fn main() -> anyhow::Result<()> {
         let base_dir = config.base_dir.clone().unwrap_or(std::env::current_dir()?);
         local.spawn_local(local_reload::run(state.db.clone(), base_dir));
     }
+    #[cfg(feature = "player")]
+    local.spawn_local(player::refresh_maybe_same_order(Arc::clone(&state)));
     #[cfg(feature = "player")]
     {
         let state = Arc::clone(&state);
