@@ -54,7 +54,37 @@ export const MaybeSame = (() => {
 
   const badge = (text) => el("span", { className: "badge badge-sm badge-primary badge-soft", text });
 
-  function side(s) {
+  /** Copy and Google buttons for looking names up elsewhere. */
+  function lookup(text, query, suffix = "") {
+    const copy = el("button", {
+      type: "button",
+      className: "btn btn-xs",
+      title: `Copy ${text}`,
+      text: `Copy${suffix}`,
+      onclick: async () => {
+        let said = "Copied";
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          said = "Couldn't copy";
+        }
+        copy.textContent = said;
+        setTimeout(() => (copy.textContent = `Copy${suffix}`), 1500);
+      },
+    });
+    const google = el("a", {
+      className: "btn btn-xs",
+      href: `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+      target: "_blank",
+      rel: "noopener",
+      title: `Search Google for ${query}`,
+      text: `Google${suffix} ↗`,
+    });
+    return el("div", { className: "flex gap-1 flex-wrap" }, [copy, google]);
+  }
+
+  /** @param {boolean} sameName the two names match, so a song tells the searches apart */
+  function side(s, sameName) {
     const name = s.name || `No. ${s.entry_id}`;
     const open = (event) => {
       event.preventDefault();
@@ -87,6 +117,7 @@ export const MaybeSame = (() => {
     return el("div", { className: "maybe-side self-start min-w-0 flex flex-col gap-2" }, [
       artBox(s.entry_id, "maybe-art w-full aspect-square max-w-40 rounded-box", name),
       el("a", { className: "link link-hover font-semibold text-[15px] leading-snug [overflow-wrap:anywhere]", href: `/entry/${s.entry_id}`, onclick: open, text: name }),
+      lookup(name, sameName && s.songs[0] ? `${name} ${s.songs[0]}` : name),
       (s.followed || s.in_nrs) && el("div", { className: "flex gap-1 flex-wrap" }, [s.followed && badge("Followed"), s.in_nrs && badge("In NRS")]),
       el("div", { className: "flex gap-1 flex-wrap" }, sources),
       others || null,
@@ -100,6 +131,7 @@ export const MaybeSame = (() => {
     const status = el("p", { className: "text-[13px] text-error m-0 empty:hidden", role: "status" });
     const body = el("div", { className: "flex flex-col gap-3" });
     const names = item.sides.map((s) => s.name || `No. ${s.entry_id}`);
+    const sameName = names[0] === names[1];
     const send = async (path, answer, then) => {
       status.textContent = "";
       for (const b of body.querySelectorAll("button")) b.disabled = true;
@@ -126,8 +158,9 @@ export const MaybeSame = (() => {
       const shared = item.evidence?.examples || [];
       body.replaceChildren(
         el("p", { className: "text-[13px] m-0 [overflow-wrap:anywhere]", text: reason(item) }),
-        el("div", { className: "grid grid-cols-2 gap-3 sm:gap-6" }, item.sides.map(side)),
-        shared.length ? el("p", { className: "text-[12px] m-0 rounded-box bg-base-200 p-2 [overflow-wrap:anywhere]", text: `Shared: ${shared.join(" · ")}` }) : null,
+        el("div", { className: "grid grid-cols-2 gap-3 sm:gap-6" }, item.sides.map((s) => side(s, sameName))),
+        sameName ? "" : lookup(names.join(" / "), names.map((n) => `"${n}"`).join(" "), " both"),
+        shared.length ? el("p", { className: "text-[12px] m-0 rounded-box bg-base-200 p-2 [overflow-wrap:anywhere]", text: `Shared: ${shared.join(" · ")}` }) : "",
         el("div", { className: "grid grid-cols-3 gap-2" }, [button("same", "Same", "btn-primary"), button("different", "Different", ""), button("skip", "Skip", "btn-ghost")])
       );
     };
