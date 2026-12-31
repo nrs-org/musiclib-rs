@@ -56,10 +56,21 @@ about as read, so the nightly step doesn't pay for them again. `undo` takes
 
 Part of the update's promotion step (`POST /api/update`, the cron job; off with
 it too). It runs after the imports and before soft-dedup, over videos fetched
-in the last 7 days that were never read and whose song has no composer,
-lyricist or writer. A failure is noted in the report and never fails the
-update. The checks are the Python files in
-`src/pipeline/description_credits/`, built into the binary.
+in the last 7 days that were never read, newest first, up to 500 a night.
+
+A video is read when its song lacks a writer (composer, lyricist or writer) or
+a singer (`vocal`, backing included; an uploader or listed artist is not one),
+going by the same roles that decide what shows. A title that says it is
+instrumental or off vocal needs no singer. Complete songs get no read mark:
+they are looked at again each night for free.
+
+A video counts as read once asked about, or when its lookup found nothing to
+ask (no job named, a Topic channel's, or gone). A failure is noted in the
+report and never fails the update; a failed lookup leaves its videos unread.
+The checks are the Python files in `src/pipeline/description_credits/`, built
+into the binary. Among them: "Composition" next to the video's staff
+(animation, movie, direction) is compositing when another line says who
+composed.
 
 Off unless all of these are set (server's `.env`):
 
@@ -72,8 +83,24 @@ Off unless all of these are set (server's `.env`):
 | `MUSICLIB_PYTHON` | default `python3` |
 
 A description costs about $0.00008, so the default cap is some 500 of them.
-What is over waits for the next night.
+What is over waits for the next night, behind newer videos: after a large
+import the oldest can leave the 7 days unread. A catch-up picks them up.
 
 ```sh
 cargo run --release --bin description_credits -- nightly --dry-run   # counts, asks nothing
 ```
+
+## Catch-up
+
+```sh
+cargo run --release --bin description_credits -- catch-up --dry-run
+cargo run --release --bin description_credits -- catch-up [--days 14] [--budget 0.25]
+```
+
+First drops the `nightly:%` read marks that cost nothing (songs once passed
+over, and descriptions with nothing to ask, which are looked up once more).
+Paid marks and `import:%` marks stay. Then it reads videos fetched in the last
+`--days`, with no limit but `--budget`, which is apart from the nights'. Its
+batches are `catchup:%`. Results are stored every 200 videos, so a stopped run
+can be started again. `--dry-run` looks descriptions up (YouTube quota) and
+writes nothing.

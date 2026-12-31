@@ -1,5 +1,6 @@
 //! Credits read from video descriptions (docs/description-credits.md): load
-//! the first run's file, take it out again, or run the nightly step by hand.
+//! the first run's file, take it out again, or run the nightly step (or a
+//! catch-up over older videos) by hand.
 
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
@@ -8,7 +9,7 @@ use clap::{Parser, Subcommand};
 use musiclib_rs::{
     app_dirs,
     musicdb::MusicDb,
-    pipeline::description_credits::{self, Config, OpenRouter, Row},
+    pipeline::description_credits::{self, CatchUp, Config, OpenRouter, Row},
 };
 
 #[derive(Parser)]
@@ -46,6 +47,28 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Drop the nightly runs' read marks that cost nothing, then read older
+    /// videos too.
+    CatchUp {
+        /// Videos fetched in this many days.
+        #[arg(long, default_value_t = 14)]
+        days: u32,
+        /// US$ this run may spend, apart from the nights' budget.
+        #[arg(long, default_value_t = description_credits::CATCH_UP_BUDGET)]
+        budget: f64,
+        /// Count what would be read; ask the model nothing, write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+/// The settings and clients a run by hand needs.
+fn model_run() -> anyhow::Result<(Config, Arc<dyn musiclib_rs::http::HttpClient>, OpenRouter)> {
+    let config = Config::from_env().context(
+        "off: needs MUSICLIB_DESCRIPTION_CREDITS=on, OPENROUTER_API_KEY and YOUTUBE_API_KEY",
+    )?;
+    let model = OpenRouter::new(config.openrouter_key.clone())?;
+    Ok((config, musiclib_rs::http::default_http_client(), model))
 }
 
 #[derive(serde::Deserialize)]
@@ -79,7 +102,9 @@ async fn main() -> anyhow::Result<()> {
         .as_secs() as i64;
     let dry_run = matches!(
         args.command,
-        Command::Import { dry_run: true, .. } | Command::Nightly { dry_run: true }
+        Command::Import { dry_run: true, .. }
+            | Command::Nightly { dry_run: true }
+            | Command::CatchUp { dry_run: true, .. }
     );
     // A dry run doesn't migrate the library either.
     let db = if dry_run {
@@ -112,14 +137,22 @@ async fn main() -> anyhow::Result<()> {
             println!("removed {credits} credit(s) and {reads} read mark(s)");
         }
         Command::Nightly { dry_run } => {
-            let config = Config::from_env().context(
-                "off: needs MUSICLIB_DESCRIPTION_CREDITS=on, OPENROUTER_API_KEY and YOUTUBE_API_KEY",
-            )?;
-            let http: Arc<dyn musiclib_rs::http::HttpClient> =
-                musiclib_rs::http::default_http_client();
-            let model = OpenRouter::new(config.openrouter_key.clone())?;
+            let (config, http, model) = model_run()?;
             let report =
                 description_credits::nightly(&db, &http, &config, &model, now, dry_run).await?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        Command::CatchUp {
+            days,
+            budget,
+            dry_run,
+        } => {
+            anyhow::ensure!(budget.is_finite(), "the budget must be a number");
+            let (config, http, model) = model_run()?;
+            let run = CatchUp { days, budget };
+            let report =
+                description_credits::catch_up(&db, &http, &config, &model, now, run, dry_run)
+                    .await?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
     }

@@ -95,7 +95,11 @@ impl CoalesceRule for YouTubeListRule {
         // Only id-based requests are batchable. `channels`/`playlists` are
         // shared with non-id selectors (forHandle, channelId, …); those must
         // pass straight through to the inner client.
-        if !url.query_pairs().any(|(k, _)| k == "id") {
+        // A request already listing several ids (`id=A,B`, or repeated) is a
+        // batch of its own: splitting would look for one item called "A,B".
+        let mut ids = url.query_pairs().filter(|(k, _)| k == "id");
+        let (_, id) = ids.next()?;
+        if id.contains(',') || ids.next().is_some() {
             return None;
         }
 
@@ -333,6 +337,14 @@ mod tests {
             ..Default::default()
         };
         assert!(rule.group(&by_channel).is_none());
+    }
+
+    #[test]
+    fn group_rejects_requests_already_listing_several_ids() {
+        let rule = YouTubeListRule::videos();
+        for ids in ["A,B", "A%2CB", "A&id=B"] {
+            assert!(rule.group(&req(ids)).is_none(), "should not batch: {ids}");
+        }
     }
 
     #[test]

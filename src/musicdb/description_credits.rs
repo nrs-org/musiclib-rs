@@ -206,13 +206,45 @@ impl MusicDb {
         Ok((removed[0], removed[1]))
     }
 
-    /// What asking the model has cost since `since` (Unix seconds).
+    /// The nightly step's read marks that cost nothing: the model wasn't
+    /// asked about those videos.
+    pub async fn unpaid_reads(&self) -> Result<u64, Error> {
+        let count: i64 = self
+            .db
+            .query_one_raw(self.statement(
+                "SELECT COUNT(*) AS n FROM description_read \
+                 WHERE batch LIKE 'nightly:%' AND cost = 0",
+                Vec::new(),
+            ))
+            .await?
+            .expect("an aggregate has one row")
+            .try_get("", "n")?;
+        Ok(count as u64)
+    }
+
+    /// Drops [`Self::unpaid_reads`], and returns how many there were.
+    pub async fn forget_unpaid_reads(&self) -> Result<u64, Error> {
+        let _guard = self.write_lock.lock().await;
+        let txn = begin_write(&self.db).await?;
+        let removed = txn
+            .execute_raw(self.statement(
+                "DELETE FROM description_read WHERE batch LIKE 'nightly:%' AND cost = 0",
+                Vec::new(),
+            ))
+            .await?
+            .rows_affected();
+        txn.commit().await?;
+        Ok(removed)
+    }
+
+    /// What asking the model has cost since `since` (Unix seconds), catch-up
+    /// runs aside: they have budgets of their own.
     pub async fn description_spend_since(&self, since: i64) -> Result<f64, Error> {
         Ok(self
             .db
             .query_one_raw(self.statement(
                 "SELECT COALESCE(SUM(cost), 0.0) AS cost FROM description_read \
-                 WHERE created_at >= ?",
+                 WHERE created_at >= ? AND batch NOT LIKE 'catchup:%'",
                 vec![since.into()],
             ))
             .await?
@@ -222,7 +254,12 @@ impl MusicDb {
 
     /// Track videos fetched since `since` that weren't asked about, newest
     /// first. Topic channels' are left out: the YouTube provider reads those.
-    pub async fn unread_videos_since(&self, since: i64) -> Result<Vec<(String, i64)>, Error> {
+    /// `unpaid_too` counts [`Self::unpaid_reads`] as not asked about.
+    pub async fn unread_videos_since(
+        &self,
+        since: i64,
+        unpaid_too: bool,
+    ) -> Result<Vec<(String, i64)>, Error> {
         self.db
             .query_all_raw(self.statement(
                 "SELECT s.identifier, s.entry_id FROM entry_source s \
@@ -230,14 +267,15 @@ impl MusicDb {
                  WHERE s.source = 'youtube' AND s.identifier LIKE 'https://youtu.be/%' \
                    AND s.fetched_at >= ? AND s.gone_at IS NULL \
                    AND NOT EXISTS (SELECT 1 FROM description_read r \
-                       WHERE r.source = s.source AND r.identifier = s.identifier) \
+                       WHERE r.source = s.source AND r.identifier = s.identifier \
+                           AND NOT (? AND r.cost = 0 AND r.batch LIKE 'nightly:%')) \
                    AND NOT EXISTS (SELECT 1 FROM contribution c \
                        JOIN entry_alias a ON a.source = c.artist_source \
                            AND a.identifier = c.artist_identifier \
                        WHERE c.source = s.source AND c.identifier = s.identifier \
                            AND c.role = 'uploader' AND a.name LIKE '% - Topic') \
                  ORDER BY s.fetched_at DESC, s.identifier",
-                vec![since.into()],
+                vec![since.into(), i64::from(unpaid_too).into()],
             ))
             .await?
             .iter()

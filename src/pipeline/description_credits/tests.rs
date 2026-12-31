@@ -312,7 +312,7 @@ async fn reads_new_descriptions_within_the_budget() -> anyhow::Result<()> {
         item("aaa", credits), item("bbb", credits), item("ccc", "Thanks for watching"),
     ]})
     .to_string();
-    let (ids, _) = candidates(&db, now).await?;
+    let ids = candidates(&db, now - FRESH_SECONDS, MAX_VIDEOS, false).await?;
     assert_eq!(ids.len(), 3);
     let mut http = MockHttpClient::new();
     http.add_route(
@@ -355,7 +355,185 @@ async fn reads_new_descriptions_within_the_budget() -> anyhow::Result<()> {
     );
     // The same night, the budget stays spent; the silent video isn't looked
     // up again.
-    assert_eq!(candidates(&db, now).await?.0.len(), 1);
+    assert_eq!(
+        candidates(&db, now - FRESH_SECONDS, MAX_VIDEOS, false)
+            .await?
+            .len(),
+        1
+    );
     assert!(db.description_spend_since(now - 1).await? > 0.0);
+    Ok(())
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+fn config() -> Config {
+    Config {
+        budget: 0.05,
+        python: "python3".into(),
+        openrouter_key: "unused".into(),
+        youtube_key: "unused".into(),
+    }
+}
+
+/// YouTube answering for exactly `ids`, each with `description`.
+fn youtube(ids: &[&str], description: &str) -> Arc<dyn HttpClient> {
+    let items: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({"id": id, "snippet": {"title": "Song", "channelTitle": "Ch", "description": description}}))
+        .collect();
+    let mut http = MockHttpClient::new();
+    http.add_route(
+        Method::GET,
+        &format!(
+            "https://www.googleapis.com/youtube/v3/videos?part=snippet&id={}",
+            ids.join(",")
+        ),
+        crate::http::ResponseStatus::OK,
+        json!({"items": items}).to_string().into(),
+    );
+    Arc::new(http)
+}
+
+#[tokio::test]
+async fn a_song_is_complete_with_a_writer_and_a_singer() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = library(&dir).await;
+    artist(&db, "mb", "Someone").await;
+    video(&db, "both", "Song").await;
+    video(&db, "inst", "Song (Instrumental)").await;
+    video(&db, "sung", "Song").await;
+    video(&db, "uploaded", "Song").await;
+    video(&db, "written", "Song").await;
+    for (id, role) in [
+        ("both", "composer"),
+        ("both", "vocal"),
+        ("inst", "composer"),
+        ("sung", "vocal"),
+        ("uploaded", "composer"),
+        ("uploaded", "uploader"),
+        ("written", "lyricist"),
+    ] {
+        contribute(&db, id, "mb", role).await;
+    }
+    let mut ids = candidates(&db, unix_now() - FRESH_SECONDS, MAX_VIDEOS, false).await?;
+    ids.sort();
+    assert_eq!(ids, ["sung", "uploaded", "written"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_lookup_is_noted_and_marks_nothing() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = library(&dir).await;
+    video(&db, "aaa", "First").await;
+    let now = unix_now();
+    let http: Arc<dyn HttpClient> = Arc::new(MockHttpClient::new());
+    let model = Recorded {
+        asked: Default::default(),
+        cost: 0.001,
+    };
+    let report = nightly(&db, &http, &config(), &model, now, false).await?;
+    assert_eq!(
+        (report.candidates, report.to_read, report.notes.len()),
+        (1, 0, 1),
+        "{report:?}"
+    );
+    assert_eq!(db.unpaid_reads().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn catching_up_reads_again_what_cost_nothing() -> anyhow::Result<()> {
+    if std::process::Command::new("python3")
+        .arg("-V")
+        .output()
+        .is_err()
+    {
+        eprintln!("no python3: skipped");
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let db = library(&dir).await;
+    let now = unix_now();
+    for (id, cost, batch) in [
+        ("aaa", 0.0, "nightly:1"),
+        ("bbb", 0.001, "nightly:1"),
+        ("ccc", 0.0, "import:1"),
+    ] {
+        video(&db, id, "Song").await;
+        let read = ((SOURCE.to_owned(), video_url(id)), cost);
+        db.add_description_credits(&[], &[read], batch, now).await?;
+    }
+    let http = youtube(&["aaa"], "作詞:詞の人\n作曲:曲の人");
+    let model = Recorded {
+        asked: Default::default(),
+        cost: 0.001,
+    };
+    let run = || CatchUp {
+        days: 14,
+        budget: 0.05,
+    };
+
+    let dry = catch_up(&db, &http, &config(), &model, now, run(), true).await?;
+    assert_eq!((dry.marks_dropped, dry.reading.to_read), (1, 1), "{dry:?}");
+    assert_eq!(db.unpaid_reads().await?, 1);
+    assert!(model.asked.lock().unwrap().is_empty());
+
+    let done = catch_up(&db, &http, &config(), &model, now, run(), false).await?;
+    assert_eq!(
+        (done.marks_dropped, done.reading.read, done.reading.added),
+        (1, 1, 2),
+        "{done:?}"
+    );
+    assert_eq!(db.unpaid_reads().await?, 0);
+    // Only the nights' own spending counts against theirs.
+    assert_eq!(db.description_spend_since(now - 1).await?, 0.001);
+    Ok(())
+}
+
+#[tokio::test]
+async fn composition_among_the_video_staff_is_not_composing() -> anyhow::Result<()> {
+    if std::process::Command::new("python3")
+        .arg("-V")
+        .output()
+        .is_err()
+    {
+        eprintln!("no python3: skipped");
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let db = library(&dir).await;
+    let path = db.file_path().await?.expect("a file");
+    let videos = [Video {
+        id: "aaa".into(),
+        channel: "Ch".into(),
+        title: "Song".into(),
+        description: "Music:曲の人\n\nAnimation:絵の人\nComposition:HAR".into(),
+    }];
+    let items: Vec<Value> = script(
+        Path::new("python3"),
+        &json!({"mode": "prepare", "db": path, "videos": videos}),
+    )
+    .await?;
+    let answers = json!({"aaa": [
+        {"line": 3, "role": "Composition", "kinds": ["composer"], "name": "HAR", "of": "this"},
+    ]});
+    let rows: Vec<Row> = script(
+        Path::new("python3"),
+        &json!({"mode": "check", "db": path, "items": items, "answers": answers}),
+    )
+    .await?;
+    let har: Vec<_> = rows
+        .iter()
+        .filter(|r| r.name == "HAR")
+        .map(|r| r.status.as_str())
+        .collect();
+    assert_eq!(har, ["held"]);
     Ok(())
 }
