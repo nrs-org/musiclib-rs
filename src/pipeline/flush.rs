@@ -1,3 +1,4 @@
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use crate::providers::types::{Contribution, EntrySpecificData, EntryType};
 use crate::providers::{FetchProvider, ISRC_DURATION_TOLERANCE_MS, is_info_only};
 use tracing::{debug, info, warn};
 
+use super::artist_links::{current_artist, mb_artist};
 use super::dedup::{AnchorId, DedupConfig};
 use super::page_rules;
 use super::state::{ChildEdge, IsRel, LinkVia, Pair, PairMetadata, State, StubInfo};
@@ -369,8 +371,16 @@ pub async fn flush(
     let shared_pages =
         super::artist_links::shared_page_links(db, providers, is_rel.iter().map(|r| (&r.a, &r.b)))
             .await?;
+    // What is one entry already, or one by declaration, before any new link.
+    let mut artists = artist_guard(db, &existing, &is_rel, &regrouped).await?;
+    for mates in by_anchor.values() {
+        for mate in &mates[1..] {
+            artists.join(&mates[0], mate);
+        }
+    }
     // Process is_rel in a stable order so the (arbitrary) assignment of any
-    // unclaimed shared node is deterministic across runs.
+    // unclaimed shared node is deterministic across runs. A MusicBrainz
+    // artist's own links go first, ahead of what others say about its pages.
     let mut is_rel_sorted: Vec<(&Pair, &Pair)> = is_rel
         .iter()
         .map(|r| (&r.a, &r.b))
@@ -378,10 +388,17 @@ pub async fn flush(
             shared_pages.is_empty() || !shared_pages.contains(&(a.clone(), b.clone()))
         })
         .collect();
-    is_rel_sorted.sort();
+    is_rel_sorted.sort_by_key(|&(a, b)| (mb_artist(a).or(mb_artist(b)).is_none(), a, b));
     for &(a, b) in &is_rel_sorted {
+        if artists.keeps_apart(providers, a, b).await {
+            debug!(
+                "two MusicBrainz artists — cut edge {}:{} <-> {}:{}",
+                a.0, a.1, b.0, b.1
+            );
+            continue;
+        }
         match uf.union(a, b) {
-            Ok(()) => {}
+            Ok(()) => artists.join(a, b),
             Err(Refused::Anchors(la, lb)) => debug!(
                 "dedup: kept anchors {:?}/{} and {:?}/{} apart (group '{}') — cut edge {}:{} <-> {}:{}",
                 la.1,
@@ -789,6 +806,127 @@ pub async fn flush(
     }
 
     Ok(touched)
+}
+
+/// The MusicBrainz artists each connected group of pairs stands for, so that
+/// no new link puts two of them into one entry. What an entry holds already
+/// counts as connected: one holding two artists stays whole.
+struct ArtistGuard {
+    groups: UnionFind,
+    /// Per group, keyed by root: MusicBrainz artist URLs.
+    artists: HashMap<Pair, BTreeSet<String>>,
+    /// URL to the artist's current one, as far as asked.
+    current: HashMap<String, String>,
+}
+
+impl ArtistGuard {
+    fn add(&mut self, pair: &Pair) -> Pair {
+        self.groups.make_set(pair);
+        let root = self.groups.find(pair);
+        if let Some(artist) = mb_artist(pair) {
+            self.artists
+                .entry(root.clone())
+                .or_default()
+                .insert(artist.to_owned());
+        }
+        root
+    }
+
+    fn join(&mut self, a: &Pair, b: &Pair) {
+        let (ra, rb) = (self.add(a), self.add(b));
+        if ra == rb {
+            return;
+        }
+        // A bare `UnionFind` refuses nothing.
+        let _ = self.groups.union(&ra, &rb);
+        let root = self.groups.find(&ra);
+        let mut both = self.artists.remove(&ra).unwrap_or_default();
+        both.extend(self.artists.remove(&rb).unwrap_or_default());
+        if !both.is_empty() {
+            self.artists.insert(root, both);
+        }
+    }
+
+    /// Whether a link between `a` and `b` would give either side an artist it
+    /// does not have while it has one of its own. An ID MusicBrainz merged
+    /// into another is the same artist.
+    async fn keeps_apart(
+        &mut self,
+        providers: &[Arc<dyn FetchProvider>],
+        a: &Pair,
+        b: &Pair,
+    ) -> bool {
+        let (ra, rb) = (self.add(a), self.add(b));
+        let (Some(x), Some(y)) = (self.artists.get(&ra), self.artists.get(&rb)) else {
+            return false;
+        };
+        if ra == rb || x.is_subset(y) || y.is_subset(x) {
+            return false;
+        }
+        let (x, y) = (x.clone(), y.clone());
+        let mut now = [BTreeSet::new(), BTreeSet::new()];
+        for (side, ids) in [x, y].into_iter().enumerate() {
+            for id in ids {
+                let found = match self.current.get(&id) {
+                    Some(found) => found.clone(),
+                    None => {
+                        let found = current_artist(providers, &id).await;
+                        self.current.insert(id, found.clone());
+                        found
+                    }
+                };
+                now[side].insert(found);
+            }
+        }
+        let [x, y] = now;
+        !x.is_subset(&y) && !y.is_subset(&x)
+    }
+}
+
+/// The `ArtistGuard` of what is stored: every pair of an entry a link touches
+/// is connected, except in a regrouped entry, where only its remaining links
+/// connect.
+async fn artist_guard(
+    db: &MusicDb,
+    existing: &HashMap<Pair, Option<i64>>,
+    is_rel: &[IsRel],
+    regrouped: &HashMap<i64, Regroup>,
+) -> anyhow::Result<ArtistGuard> {
+    let mut guard = ArtistGuard {
+        groups: UnionFind::new(),
+        artists: HashMap::new(),
+        current: HashMap::new(),
+    };
+    let ids: BTreeSet<i64> = is_rel
+        .iter()
+        .flat_map(|r| [&r.a, &r.b])
+        .filter_map(|p| existing.get(p).copied().flatten())
+        .collect();
+    let mut first: HashMap<i64, Pair> = HashMap::new();
+    let ids: Vec<i64> = ids.into_iter().collect();
+    // Only the artists' own pairs need reading; the rest come from `existing`.
+    let stored = db.mb_artist_pairs_by_entry_ids(&ids).await?;
+    let seen = existing
+        .iter()
+        .filter_map(|(pair, id)| Some(((*id)?, pair.clone())));
+    for (id, pair) in stored.into_iter().chain(seen) {
+        guard.add(&pair);
+        if regrouped.contains_key(&id) {
+            continue;
+        }
+        match first.entry(id) {
+            Entry::Vacant(slot) => {
+                slot.insert(pair);
+            }
+            Entry::Occupied(slot) => guard.join(slot.get(), &pair),
+        }
+    }
+    for regroup in regrouped.values() {
+        for (a, b) in &regroup.links {
+            guard.join(a, b);
+        }
+    }
+    Ok(guard)
 }
 
 /// Confidence for a provider-asserted original->derived relation. `"cover"`
@@ -1379,6 +1517,10 @@ impl UnionFind {
 mod tests {
     use super::*;
     use crate::pipeline::state::LinkVia;
+    use crate::providers::CanonicalizeProvider;
+    use crate::providers::types::{
+        CanonicalizeResult, EntityResult, EntryFetchOptionsPool, Error, OptionsId,
+    };
 
     fn p(s: &str) -> Pair {
         ("x".to_string(), s.to_string())
@@ -3025,6 +3167,164 @@ mod tests {
 
     fn video(name: &str) -> Pair {
         ("youtube".to_string(), format!("https://youtu.be/{name}"))
+    }
+
+    /// MusicBrainz artist `n`, and a page of the artist kind.
+    fn mb(n: u8) -> Pair {
+        (
+            "musicbrainz".to_string(),
+            format!("https://musicbrainz.org/artist/00000000-0000-4000-8000-{n:012}"),
+        )
+    }
+
+    fn account(source: &str, n: u8) -> Pair {
+        (source.to_string(), format!("https://{source}.net/Ar/{n}"))
+    }
+
+    /// Flushes artist accounts and links between them, each stated by its
+    /// first end.
+    async fn flush_artists(
+        db: &MusicDb,
+        providers: &[Arc<dyn FetchProvider>],
+        links: &[(&Pair, &Pair)],
+    ) -> anyhow::Result<()> {
+        let state = State::new();
+        for &(a, b) in links {
+            state.insert_metadata(a.clone(), artist_metadata());
+            state.insert_metadata(b.clone(), artist_metadata());
+            state.push_is_rel(a.clone(), b.clone(), a.clone(), LinkVia::Fetch);
+        }
+        flush(
+            Arc::new(state),
+            providers,
+            db,
+            &DedupConfig::default(),
+            None,
+            true,
+        )
+        .await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_page_keeps_two_stored_artists_apart() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let (one, two) = (mb(1), mb(2));
+        let (a, b) = (account("youtube", 1), account("discogs", 2));
+        let site = account("deezer", 1);
+        // The first's entry holds `a` through another account, not by a link
+        // of its own.
+        flush_artists(&db, &[], &[(&one, &site), (&site, &a)]).await?;
+        flush_artists(&db, &[], &[(&two, &b)]).await?;
+        let (first, second) = (entry_of(&db, &one).await?, entry_of(&db, &two).await?);
+
+        // The second links that page: the only MusicBrainz link naming it.
+        for _ in 0..2 {
+            flush_artists(&db, &[], &[(&two, &a), (&two, &b)]).await?;
+            assert_eq!(entry_of(&db, &one).await?, first);
+            assert_eq!(entry_of(&db, &two).await?, second);
+            assert_eq!(entry_of(&db, &a).await?, first);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_chain_in_one_batch_keeps_two_artists_apart() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let (one, two) = (mb(1), mb(2));
+        let (a, b, c) = (
+            account("deezer", 1),
+            account("youtube", 1),
+            account("discogs", 1),
+        );
+        // one - a - b - c - two
+        let links = [(&one, &a), (&a, &b), (&c, &b), (&two, &c)];
+        flush_artists(&db, &[], &links).await?;
+        let mut ids = Vec::new();
+        for pair in [&one, &two, &a, &b, &c] {
+            ids.push(entry_of(&db, pair).await?);
+        }
+        assert_ne!(ids[0], ids[1]);
+        // Each artist keeps its own page.
+        assert_eq!((ids[0], ids[1]), (ids[2], ids[4]));
+
+        flush_artists(&db, &[], &links).await?;
+        for (pair, id) in [&one, &two, &a, &b, &c].into_iter().zip(ids) {
+            assert_eq!(entry_of(&db, pair).await?, id);
+        }
+        Ok(())
+    }
+
+    /// MusicBrainz having merged artist 1 into artist 2.
+    struct Merged;
+
+    #[async_trait::async_trait]
+    impl CanonicalizeProvider for Merged {
+        async fn canonicalize(&self, _: &str, _: &str) -> Option<CanonicalizeResult> {
+            None
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FetchProvider for Merged {
+        async fn fetch_entry(
+            self: Arc<Self>,
+            _: &str,
+            identifier: &str,
+            _: Arc<EntryFetchOptionsPool>,
+            _: OptionsId,
+        ) -> Result<EntityResult, Error> {
+            Err(Error::InvalidUrl(identifier.to_string()))
+        }
+
+        async fn current_artist(&self, url: &str) -> Result<Option<String>, Error> {
+            Ok(Some(if url == mb(1).1 { mb(2).1 } else { url.into() }))
+        }
+    }
+
+    #[tokio::test]
+    async fn an_artist_musicbrainz_merged_is_one_artist() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let providers: Vec<Arc<dyn FetchProvider>> = vec![Arc::new(Merged)];
+        let (old, new, page) = (mb(1), mb(2), account("youtube", 1));
+        flush_artists(&db, &providers, &[(&old, &page)]).await?;
+        flush_artists(&db, &providers, &[(&new, &page)]).await?;
+        assert_eq!(entry_of(&db, &old).await?, entry_of(&db, &new).await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_entry_of_two_artists_stays_whole_and_takes_no_third() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let (one, two, three) = (mb(1), mb(2), mb(3));
+        let (a, b) = (account("youtube", 1), account("vocadb", 1));
+        flush_artists(&db, &[], &[(&one, &a)]).await?;
+        flush_artists(&db, &[], &[(&two, &b)]).await?;
+        let (first, second) = (entry_of(&db, &one).await?, entry_of(&db, &two).await?);
+        db.merge_entries(second, first).await?;
+
+        flush_artists(&db, &[], &[(&one, &a), (&two, &b), (&three, &b)]).await?;
+        assert_eq!(entry_of(&db, &two).await?, first);
+        assert_eq!(entry_of(&db, &b).await?, first);
+        assert_ne!(entry_of(&db, &three).await?, first);
+        Ok(())
+    }
+
+    /// Only artist accounts are held apart: recordings still merge.
+    #[tokio::test]
+    async fn two_recordings_of_one_page_still_merge() -> anyhow::Result<()> {
+        let db = MusicDb::new("sqlite::memory:").await?;
+        let recording = |n: u8| (mb(n).0, mb(n).1.replace("/artist/", "/recording/"));
+        let (a, b, page) = (recording(1), recording(2), p("page"));
+        let links = [(&a, &page), (&b, &page)];
+        let state = State::new();
+        for (a, b) in links {
+            state.insert_metadata(a.clone(), track_metadata());
+            state.push_is_rel(a.clone(), b.clone(), a.clone(), LinkVia::Fetch);
+        }
+        flush_final(&db, state).await?;
+        assert_eq!(entry_of(&db, &a).await?, entry_of(&db, &b).await?);
+        Ok(())
     }
 
     fn song_page(source: &str, id: u32) -> Pair {

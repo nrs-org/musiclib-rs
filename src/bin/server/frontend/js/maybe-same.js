@@ -43,6 +43,8 @@ export const MaybeSame = (() => {
         return `MusicBrainz lists ${page} under several artists (${(e.artists || []).join(", ")}), so it was not joined by itself.`;
       case "two_artists":
         return `MusicBrainz lists ${page} under ${e.mb_name || "an artist"}, but joining would put two MusicBrainz artists together.`;
+      case "linked_artists":
+        return `${page} links these, but they are two MusicBrainz artists, so they were not joined.`;
       case "weak_relation":
         return `MusicBrainz links ${page} to ${e.mb_name || "an artist"} only as a page about them.`;
       case "removed_link":

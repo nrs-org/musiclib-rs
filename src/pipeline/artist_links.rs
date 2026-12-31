@@ -780,6 +780,34 @@ impl Songs {
     }
 }
 
+/// Accounts of two different MusicBrainz artists that something links: the
+/// importer keeps them in two entries, so a person is asked.
+async fn linked_apart(db: &MusicDb, graph: &ArtistGraph) -> anyhow::Result<Vec<Doubt>> {
+    let mut out = Vec::new();
+    for (x, y) in db.links_across_artists().await? {
+        let (Some(a), Some(b)) = (graph.group_of(&x), graph.group_of(&y)) else {
+            continue;
+        };
+        let (mine, theirs) = (graph.own_artists(a), graph.own_artists(b));
+        if a == b
+            || mine.is_empty()
+            || theirs.is_empty()
+            || !mine.is_disjoint(&theirs)
+            || graph.barred(a, b) == Some(Barred::Apart)
+        {
+            continue;
+        }
+        let page = if mb_artist(&y).is_some() { x } else { y };
+        out.push(Doubt {
+            a,
+            b,
+            kind: "linked_artists",
+            evidence: json!({ "page": page.1 }),
+        });
+    }
+    Ok(out)
+}
+
 /// Stores what a person might join: the doubtful MusicBrainz cases, and
 /// groups that go by one name and share a song.
 async fn suggest(
@@ -789,6 +817,9 @@ async fn suggest(
     now: i64,
     report: &mut Report,
 ) -> anyhow::Result<()> {
+    // First, so that what a MusicBrainz listing says of the same two wins.
+    let mut doubts = doubts;
+    doubts.splice(0..0, linked_apart(db, graph).await?);
     let mut by_name: HashMap<String, BTreeSet<i64>> = HashMap::new();
     let mut placeholders = HashSet::new();
     let mut shown_name: HashMap<(i64, String), String> = HashMap::new();
@@ -1100,6 +1131,19 @@ pub async fn list(db: &MusicDb) -> anyhow::Result<Vec<Join>> {
         .collect())
 }
 
+/// The URL MusicBrainz has the artist under now, after any merge there; the
+/// one given if nobody can say.
+pub async fn current_artist(providers: &[Arc<dyn FetchProvider>], url: &str) -> String {
+    let mut now = None;
+    for provider in providers {
+        match provider.current_artist(url).await {
+            Ok(found) => now = now.or(found),
+            Err(e) => warn!("looking up {url}: {e:#}"),
+        }
+    }
+    now.unwrap_or_else(|| url.to_owned())
+}
+
 /// The MusicBrainz-artist links of a flush that go through a page listed
 /// under two or more artists, as `(pair, pair)` in both directions. Those
 /// links are stored like any other but join no entries: a shared page is no
@@ -1146,14 +1190,7 @@ pub async fn shared_page_links(
         // One artist under a retired ID and its current one is not two.
         let mut current = BTreeSet::new();
         for artist in &artists {
-            let mut now = None;
-            for provider in providers {
-                match provider.current_artist(artist).await {
-                    Ok(found) => now = now.or(found),
-                    Err(e) => warn!("looking up {artist}: {e:#}"),
-                }
-            }
-            current.insert(now.unwrap_or_else(|| artist.clone()));
+            current.insert(current_artist(providers, artist).await);
         }
         if current.len() < 2 {
             continue;

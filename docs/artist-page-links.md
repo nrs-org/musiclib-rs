@@ -27,6 +27,17 @@ No join is made when:
 
 Existing joins are never removed.
 
+## Imports
+
+An import never puts two MusicBrainz artists into one entry, however they are
+linked: directly, through a shared page, or through a chain of pages and
+database entries (`ArtistGuard` in `pipeline/flush.rs`). The link that would do
+it is stored but joins nothing, so a page stays in the entry that already holds
+it. A new page goes to the artist MusicBrainz's own link names, else to the
+first link in sort order. An ID MusicBrainz merged into another is the same
+artist, which only the self-hosted server can say. Declared barriers and manual
+links still apply, and entries that hold two artists already are left whole.
+
 Answers come from the self-hosted MusicBrainz server (`musicbrainz.base_url`,
 asked without the HTTP cache) and the URL mirror. With the public server or no
 mirror, the step is skipped.
@@ -45,6 +56,8 @@ Nothing in it joins anything.
 - `name_and_song`: two groups share a name (also `Family Given` swapped) and at
   least one song, are not credited side by side, and are not two different
   MusicBrainz artists.
+- `linked_artists`: a stored link between two groups with different
+  MusicBrainz artists, such as one an import refused.
 - `shared_page`, `two_artists`, `weak_relation`, `removed_link`: the
   MusicBrainz cases above that a person should see.
 

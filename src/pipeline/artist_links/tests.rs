@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::sync::Mutex;
 
 use super::*;
-use crate::musicdb::{IdentityJudgment, NewDedupFeedback};
+use crate::musicdb::{IdentityJudgment, LinkRow, NewDedupFeedback, link_key};
 use crate::providers::CanonicalizeProvider;
 use crate::providers::types::{
     Alias, CanonicalizeResult, Contribution, EntityResult, EntryFetchOptionsPool, EntryType, Error,
@@ -266,6 +266,24 @@ async fn a_shared_page_joins_nobody_and_is_asked_about() {
     assert_eq!(report.shared_pages, 1);
     assert!(!lib.joined(a, page).await && !lib.joined(b, page).await);
     assert_eq!(lib.open_kinds().await, ["shared_page", "shared_page"]);
+}
+
+#[tokio::test]
+async fn a_link_between_two_artists_is_suggested() {
+    let lib = Library::new().await;
+    lib.artist(&mb(1), "A").await;
+    lib.artist(&mb(2), "B").await;
+    lib.song("one", &[&mb(1)]).await;
+    let link = LinkRow {
+        link: link_key(&mb(1), &mb(2)),
+        asserted_by: mb(1),
+        via: "fetch",
+    };
+    lib.db.insert_links(&[link], None).await.unwrap();
+
+    lib.run().await;
+
+    assert_eq!(lib.open_kinds().await, ["linked_artists"]);
 }
 
 #[tokio::test]

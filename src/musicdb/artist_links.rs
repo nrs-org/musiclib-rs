@@ -91,6 +91,60 @@ impl MusicDb {
             .collect()
     }
 
+    /// Stored links whose ends are in two different artist entries.
+    pub async fn links_across_artists(&self) -> Result<Vec<(Pair, Pair)>, Error> {
+        self.db
+            .query_all_raw(self.link_sql(
+                "SELECT DISTINCT l.source_a, l.identifier_a, l.source_b, l.identifier_b \
+                 FROM pair_link l \
+                 JOIN entry_source a ON a.source = l.source_a AND a.identifier = l.identifier_a \
+                 JOIN entry x ON x.id = a.entry_id AND x.entry_type = 'artist' \
+                 JOIN entry_source b ON b.source = l.source_b AND b.identifier = l.identifier_b \
+                 JOIN entry y ON y.id = b.entry_id AND y.entry_type = 'artist' \
+                 WHERE a.entry_id <> b.entry_id \
+                 ORDER BY 1, 2, 3, 4",
+                Vec::new(),
+            ))
+            .await?
+            .iter()
+            .map(|r| {
+                Ok((
+                    (r.try_get("", "source_a")?, r.try_get("", "identifier_a")?),
+                    (r.try_get("", "source_b")?, r.try_get("", "identifier_b")?),
+                ))
+            })
+            .collect()
+    }
+
+    /// The MusicBrainz artist pairs of these entries.
+    pub async fn mb_artist_pairs_by_entry_ids(
+        &self,
+        entry_ids: &[i64],
+    ) -> Result<Vec<(i64, Pair)>, Error> {
+        if entry_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wanted: Value = serde_json::to_string(entry_ids)
+            .expect("ids serialize")
+            .into();
+        self.db
+            .query_all_raw(self.link_sql(
+                "SELECT entry_id, source, identifier FROM entry_source \
+                 WHERE entry_id IN (SELECT value FROM json_each(?)) \
+                 AND source = 'musicbrainz' AND identifier LIKE '%/artist/%'",
+                vec![wanted],
+            ))
+            .await?
+            .iter()
+            .map(|r| {
+                Ok((
+                    r.try_get("", "entry_id")?,
+                    (r.try_get("", "source")?, r.try_get("", "identifier")?),
+                ))
+            })
+            .collect()
+    }
+
     pub async fn artist_relation_rows(&self) -> Result<Vec<ArtistRelationRow>, Error> {
         self.db
             .query_all_raw(self.link_sql(
