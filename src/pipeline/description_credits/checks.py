@@ -136,6 +136,23 @@ def song_blocks(lines, title):
         if now: out[n] = now
     return out if count > 1 else {}
 
+# Labels of the people who made the video, and of those who made the song.
+VISUAL = rx(r"animat|movie|video|illust|direct|design|映像|動画|イラスト|アニメ|デザイン|監督")
+SONG = rx(r"詞|曲|lyric|arrang|vocal|music|sound")
+
+def compositing(x, lines, label_line):
+    """"Composition" between lines of the video's staff is compositing, when
+    another line already says who composed."""
+    if not any("composer" in kinds and nk(label) != "composition" for _, kinds, label, _ in rule_lines(lines)): return False
+    label_of = lambda l: (m := re.match(r"^\W*([^:：]{1,40}?)\s*[:：]", nfkc(l))) and m[1]
+    for block in re.split(r"\n\s*\n", x["description"].replace("\r", "")):
+        block = [l for l in block.split("\n") if nk(l)]
+        at = next((i for i, l in enumerate(block) if nk(l) == nk(label_line)), None)
+        if at is None: continue
+        near = [s for l in [*block[max(at - 1, 0):at], *block[at + 1:at + 2]] if (s := label_of(l))]
+        return any(VISUAL.search(s) for s in near) and not any(SONG.search(s) for s in near)
+    return False
+
 def check(x, credits, who):
     lines = render(x)[1]; title = lines[0]; ctx = x["context"]
     own = {nk(n) for n in [*ctx["channel_names"], *ctx["channel_members"], x["channel"]]}
@@ -194,6 +211,7 @@ def check(x, credits, who):
                 if m and any(nk(q["name"]) == nk(m[1]) for q in credits): bad["a character, not the voice"].append(k)
                 else: good.append(k)
                 continue
+            if k == "composer" and nk(c["role"]) == "composition" and compositing(x, lines, lines[ln]): bad["'Composition' among the video's staff: compositing?"].append(k); continue
             if k == "composer" and re.fullmatch(r"\W*original\s*(music|song|曲)(\s*(by|from))?\W*", c["role"], re.I): bad["'Original music' may only name the original's performer"].append(k); continue
             if not SAYS[k].search(strip_label(ext.split(" ¦ ")[0], k)) or k in NOT and not SAYS[k].search(strip_label(ext.split(" ¦ ")[1], k)) and NOT[k].search(ext):
                 song = k == "composer" and re.search(r"\bsong\b", c["role"], re.I)

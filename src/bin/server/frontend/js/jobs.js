@@ -75,6 +75,7 @@ export const Jobs = (() => {
       if (promoted.failed) parts.push(`${promoted.failed} failed`);
     }
     for (const note of promoted?.notes || []) parts.push(note);
+    for (const note of r.description_credits?.notes || []) parts.push(`description credits: ${note}`);
     if (r.mirror && r.mirror.to !== r.mirror.from) {
       parts.push(`MusicBrainz mirror ${r.mirror.from} → ${r.mirror.to}`);
     }

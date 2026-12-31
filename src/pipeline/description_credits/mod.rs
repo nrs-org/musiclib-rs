@@ -25,6 +25,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use crate::{
     http::{HeaderName, HeaderValue, HttpClient, Request},
     musicdb::{DescriptionCredit, MusicDb},
+    pipeline::promote::version_markers,
     player::entries::{name_key, stated_roles_of},
 };
 
@@ -342,6 +343,8 @@ pub async fn import(
 
 /// US$ a night, unless configured otherwise: some 500 descriptions.
 pub const DEFAULT_BUDGET: f64 = 0.05;
+/// US$ for a catch-up run by hand: some 3,000 descriptions.
+pub const CATCH_UP_BUDGET: f64 = 0.25;
 /// A night's spending is what was spent this long before now.
 const BUDGET_WINDOW: i64 = 20 * 3600;
 /// Videos fetched longer ago than this aren't "newly fetched".
@@ -349,6 +352,9 @@ const FRESH_SECONDS: i64 = 7 * 86_400;
 /// Held back before a request: more than any request has cost.
 const RESERVE: f64 = 0.002;
 const MAX_VIDEOS: usize = 500;
+/// Videos looked up, asked about and stored before the next ones, so a run
+/// that stops keeps what it paid for.
+const PAGE: usize = 200;
 
 /// `MUSICLIB_DESCRIPTION_CREDITS=on` turns the step on; it also needs
 /// `OPENROUTER_API_KEY` and `YOUTUBE_API_KEY`.
@@ -502,7 +508,7 @@ impl Model for OpenRouter {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct NightlyReport {
-    /// Videos fetched lately that no one stated a writer for.
+    /// Videos fetched lately whose song lacks a stated writer or singer.
     pub candidates: usize,
     /// Of those, with a description naming a job.
     pub to_read: usize,
@@ -521,71 +527,85 @@ struct Video {
     description: String,
 }
 
-/// Fetched videos not asked about: those to read, whose song has no writer
-/// from anywhere, and those passed over because it has one.
-async fn candidates(db: &MusicDb, now: i64) -> anyhow::Result<(Vec<String>, Vec<String>)> {
+/// Whether the video's title says it has no singing.
+async fn instrumental(db: &MusicDb, identifier: &str) -> anyhow::Result<bool> {
+    let pair = (SOURCE.to_owned(), identifier.to_owned());
+    Ok(db
+        .alias_rows_for_pairs(std::slice::from_ref(&pair))
+        .await?
+        .iter()
+        .any(|a| version_markers(&a.name).contains("inst")))
+}
+
+/// Up to `max` videos fetched since `since` and not asked about, newest first,
+/// whose song lacks a writer or a singer from everywhere else. The complete
+/// ones get no read mark: looking again costs nothing, and they are read if
+/// their song loses a credit.
+async fn candidates(
+    db: &MusicDb,
+    since: i64,
+    max: usize,
+    unpaid_too: bool,
+) -> anyhow::Result<Vec<String>> {
     let mut out = Vec::new();
-    let mut written = Vec::new();
-    for (identifier, entry) in db.unread_videos_since(now - FRESH_SECONDS).await? {
+    for (identifier, entry) in db.unread_videos_since(since, unpaid_too).await? {
+        if out.len() == max {
+            break;
+        }
         let Some(id) = identifier.strip_prefix("https://youtu.be/") else {
             continue;
         };
+        // The same roles that keep a description's credit from showing.
         let stated = stated_roles_of(db, entry).await?;
-        if ["composer", "lyricist", "writer"]
+        let written = ["composer", "lyricist", "writer"]
             .iter()
-            .any(|r| stated.contains(*r))
-        {
-            written.push(id.to_owned());
+            .any(|r| stated.contains(*r));
+        if written && (stated.contains("vocal") || instrumental(db, &identifier).await?) {
             continue;
         }
         out.push(id.to_owned());
-        if out.len() == MAX_VIDEOS {
-            break;
-        }
     }
-    Ok((out, written))
+    Ok(out)
 }
 
-/// The videos' descriptions, Topic channels' left out (the YouTube provider
-/// reads those itself). One quota unit for 50.
+/// The descriptions of up to 50 videos, Topic channels' left out (the YouTube
+/// provider reads those itself). One quota unit.
 async fn descriptions(
     http: &Arc<dyn HttpClient>,
     key: &str,
     ids: &[String],
 ) -> anyhow::Result<Vec<Video>> {
+    let mut key = HeaderValue::from_str(key).context("the YouTube key")?;
+    key.set_sensitive(true);
+    let response = http
+        .get_bytes(Request {
+            url: format!(
+                "https://www.googleapis.com/youtube/v3/videos?part=snippet&id={}",
+                ids.join(",")
+            ),
+            headers: vec![(HeaderName::from_static("x-goog-api-key"), key)],
+            no_cache: true,
+            ..Default::default()
+        })
+        .await?;
+    anyhow::ensure!(
+        response.status.is_success(),
+        "YouTube answered {}",
+        response.status
+    );
+    let reply: Value = serde_json::from_slice(&response.body_to_bytes().await?)?;
     let mut out = Vec::new();
-    for chunk in ids.chunks(50) {
-        let mut key = HeaderValue::from_str(key).context("the YouTube key")?;
-        key.set_sensitive(true);
-        let response = http
-            .get_bytes(Request {
-                url: format!(
-                    "https://www.googleapis.com/youtube/v3/videos?part=snippet&id={}",
-                    chunk.join(",")
-                ),
-                headers: vec![(HeaderName::from_static("x-goog-api-key"), key)],
-                no_cache: true,
-                ..Default::default()
-            })
-            .await?;
-        anyhow::ensure!(
-            response.status.is_success(),
-            "YouTube answered {}",
-            response.status
-        );
-        let reply: Value = serde_json::from_slice(&response.body_to_bytes().await?)?;
-        for item in reply["items"].as_array().into_iter().flatten() {
-            let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-            let snippet = &item["snippet"];
-            let video = Video {
-                id: text(&item["id"]),
-                channel: text(&snippet["channelTitle"]),
-                title: text(&snippet["title"]),
-                description: text(&snippet["description"]),
-            };
-            if !video.channel.ends_with(" - Topic") {
-                out.push(video);
-            }
+    for item in reply["items"].as_array().into_iter().flatten() {
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+        let snippet = &item["snippet"];
+        let video = Video {
+            id: text(&item["id"]),
+            channel: text(&snippet["channelTitle"]),
+            title: text(&snippet["title"]),
+            description: text(&snippet["description"]),
+        };
+        if !video.channel.ends_with(" - Topic") {
+            out.push(video);
         }
     }
     Ok(out)
@@ -625,6 +645,19 @@ async fn script<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+/// What one run reads and may spend.
+struct Scope {
+    /// Videos fetched since then.
+    since: i64,
+    max_videos: usize,
+    budget: f64,
+    /// Already counted against `budget`.
+    spent: f64,
+    batch: String,
+    /// See [`MusicDb::unread_videos_since`].
+    unpaid_too: bool,
+}
+
 /// Reads the descriptions of the videos fetched lately, within the budget.
 /// `dry_run` asks the model nothing and writes nothing.
 pub async fn nightly(
@@ -635,120 +668,212 @@ pub async fn nightly(
     now: i64,
     dry_run: bool,
 ) -> anyhow::Result<NightlyReport> {
+    let scope = Scope {
+        since: now - FRESH_SECONDS,
+        max_videos: MAX_VIDEOS,
+        budget: config.budget,
+        spent: db.description_spend_since(now - BUDGET_WINDOW).await?,
+        batch: format!("nightly:{now}"),
+        unpaid_too: false,
+    };
+    read_videos(db, http, config, model, now, dry_run, scope).await
+}
+
+/// What a catch-up run goes back over.
+pub struct CatchUp {
+    /// Videos fetched in this many days.
+    pub days: u32,
+    /// US$ for this run, apart from the nights'.
+    pub budget: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CatchUpReport {
+    /// Nightly read marks that cost nothing, dropped (on a dry run: that
+    /// would be).
+    pub marks_dropped: u64,
+    #[serde(flatten)]
+    pub reading: NightlyReport,
+}
+
+/// Drops the nightly runs' unpaid read marks, then reads a wider window than
+/// a night does, with no limit on the videos but the budget. `dry_run` asks
+/// the model nothing and writes nothing.
+pub async fn catch_up(
+    db: &MusicDb,
+    http: &Arc<dyn HttpClient>,
+    config: &Config,
+    model: &dyn Model,
+    now: i64,
+    run: CatchUp,
+    dry_run: bool,
+) -> anyhow::Result<CatchUpReport> {
+    let marks_dropped = if dry_run {
+        db.unpaid_reads().await?
+    } else {
+        db.forget_unpaid_reads().await?
+    };
+    let scope = Scope {
+        since: now - i64::from(run.days) * 86_400,
+        max_videos: usize::MAX,
+        budget: run.budget,
+        spent: 0.0,
+        batch: format!("catchup:{now}"),
+        unpaid_too: dry_run,
+    };
+    let reading = read_videos(db, http, config, model, now, dry_run, scope).await?;
+    Ok(CatchUpReport {
+        marks_dropped,
+        reading,
+    })
+}
+
+async fn read_videos(
+    db: &MusicDb,
+    http: &Arc<dyn HttpClient>,
+    config: &Config,
+    model: &dyn Model,
+    now: i64,
+    dry_run: bool,
+    scope: Scope,
+) -> anyhow::Result<NightlyReport> {
     let mut report = NightlyReport::default();
     if !dry_run {
         db.refresh_display_groups().await?;
     }
-    let batch = format!("nightly:{now}");
-    let (ids, written) = candidates(db, now).await?;
+    let batch = scope.batch.as_str();
+    let ids = candidates(db, scope.since, scope.max_videos, scope.unpaid_too).await?;
     report.candidates = ids.len();
-    // A song with a writer isn't looked at again.
-    if !dry_run {
-        let written: Vec<_> = written
-            .iter()
-            .map(|id| ((SOURCE.to_owned(), video_url(id)), 0.0))
-            .collect();
-        db.add_description_credits(&[], &written, &batch, now)
-            .await?;
-    }
     if ids.is_empty() {
         return Ok(report);
     }
-    let videos = descriptions(http, &config.youtube_key, &ids).await?;
     let Some(path) = db.file_path().await? else {
         anyhow::bail!("the library isn't a file");
     };
-    let items: Vec<Value> = script(
-        &config.python,
-        &json!({"mode": "prepare", "db": path, "videos": videos}),
-    )
-    .await?;
-    report.to_read = items.len();
-    // Videos with nothing to ask about aren't looked up again.
-    let asked: HashSet<&str> = items.iter().filter_map(|i| i["id"].as_str()).collect();
-    let silent: Vec<_> = videos
-        .iter()
-        .filter(|v| !asked.contains(v.id.as_str()))
-        .map(|v| ((SOURCE.to_owned(), video_url(&v.id)), 0.0))
-        .collect();
-    if dry_run {
-        return Ok(report);
-    }
-    db.add_description_credits(&[], &silent, &batch, now)
-        .await?;
-
-    let mut spent = db.description_spend_since(now - BUDGET_WINDOW).await?;
-    let mut answers = serde_json::Map::new();
-    let mut costs = HashMap::new();
+    let mut spent = scope.spent;
     let mut failures = 0;
-    for item in &items {
-        if spent + RESERVE > config.budget {
-            report
-                .notes
-                .push("tonight's budget is spent; the rest waits".to_owned());
+    let mut stop = false;
+    // Videos whose lookup failed, and the first error.
+    let mut unfetched = 0;
+    let mut lookup_error = None;
+    for page in ids.chunks(PAGE) {
+        if stop {
             break;
         }
-        let (Some(id), Some(message)) = (item["id"].as_str(), item["message"].as_str()) else {
+        let mut videos = Vec::new();
+        let mut looked_up = Vec::new();
+        for chunk in page.chunks(50) {
+            match descriptions(http, &config.youtube_key, chunk).await {
+                Ok(found) => {
+                    videos.extend(found);
+                    looked_up.extend_from_slice(chunk);
+                }
+                Err(e) => {
+                    warn!("looking up {} description(s): {e:#}", chunk.len());
+                    unfetched += chunk.len();
+                    lookup_error.get_or_insert(e);
+                }
+            }
+        }
+        if looked_up.is_empty() {
             continue;
-        };
-        match model.ask(message).await {
-            Ok(answer) => {
-                failures = 0;
-                spent += answer.cost;
-                report.cost += answer.cost;
-                match answer.credits {
-                    Some(credits) => {
-                        answers.insert(id.to_owned(), Value::Array(credits));
-                        costs.insert(id.to_owned(), answer.cost);
-                    }
-                    // Paid for and unreadable: don't pay again.
-                    None => {
-                        let read = ((SOURCE.to_owned(), video_url(id)), answer.cost);
-                        db.add_description_credits(&[], &[read], &batch, now)
-                            .await?;
-                    }
-                }
-            }
-            Err(e) => {
-                warn!("asking about {id}: {e:#}");
-                failures += 1;
-                if failures >= 3 {
-                    report.notes.push(format!("the model didn't answer: {e}"));
-                    break;
-                }
-            }
         }
-    }
-    report.read = answers.len();
-    if answers.is_empty() {
-        return Ok(report);
-    }
-    let reads: Vec<_> = costs
-        .iter()
-        .map(|(id, cost)| ((SOURCE.to_owned(), video_url(id)), *cost))
-        .collect();
-    let checked: anyhow::Result<Vec<Row>> = script(
-        &config.python,
-        &json!({"mode": "check", "db": path, "items": items, "answers": answers}),
-    )
-    .await;
-    let rows = match checked {
-        Ok(rows) => rows,
-        Err(e) => {
-            // The spending still counts.
-            db.add_description_credits(&[], &reads, &batch, now).await?;
-            return Err(e);
-        }
-    };
-    let titles = videos.into_iter().map(|v| (v.id, v.title)).collect();
-    let (mut credits, _) = planned(&rows, &titles);
-    let names = Names::load(db).await?;
-    for c in &mut credits {
-        c.artist = names.only(&c.name);
-    }
-    report.added = db
-        .add_description_credits(&credits, &reads, &batch, now)
+        let items: Vec<Value> = script(
+            &config.python,
+            &json!({"mode": "prepare", "db": path, "videos": videos}),
+        )
         .await?;
+        report.to_read += items.len();
+        if dry_run {
+            continue;
+        }
+        // Videos with nothing to ask about (gone and Topic channels' ones
+        // included) aren't looked up again.
+        let asked: HashSet<&str> = items.iter().filter_map(|i| i["id"].as_str()).collect();
+        let silent: Vec<_> = looked_up
+            .iter()
+            .filter(|id| !asked.contains(id.as_str()))
+            .map(|id| ((SOURCE.to_owned(), video_url(id)), 0.0))
+            .collect();
+        db.add_description_credits(&[], &silent, batch, now).await?;
+
+        let mut answers = serde_json::Map::new();
+        let mut costs = HashMap::new();
+        for item in &items {
+            if spent + RESERVE > scope.budget {
+                report
+                    .notes
+                    .push("the budget is spent; the rest waits".to_owned());
+                stop = true;
+                break;
+            }
+            let (Some(id), Some(message)) = (item["id"].as_str(), item["message"].as_str()) else {
+                continue;
+            };
+            match model.ask(message).await {
+                Ok(answer) => {
+                    failures = 0;
+                    spent += answer.cost;
+                    report.cost += answer.cost;
+                    match answer.credits {
+                        Some(credits) => {
+                            answers.insert(id.to_owned(), Value::Array(credits));
+                            costs.insert(id.to_owned(), answer.cost);
+                        }
+                        // Paid for and unreadable: don't pay again.
+                        None => {
+                            let read = ((SOURCE.to_owned(), video_url(id)), answer.cost);
+                            db.add_description_credits(&[], &[read], batch, now).await?;
+                        }
+                    }
+                }
+                Err(e) => {
+                    warn!("asking about {id}: {e:#}");
+                    failures += 1;
+                    if failures >= 3 {
+                        report.notes.push(format!("the model didn't answer: {e}"));
+                        stop = true;
+                        break;
+                    }
+                }
+            }
+        }
+        report.read += answers.len();
+        if answers.is_empty() {
+            continue;
+        }
+        let reads: Vec<_> = costs
+            .iter()
+            .map(|(id, cost)| ((SOURCE.to_owned(), video_url(id)), *cost))
+            .collect();
+        let checked: anyhow::Result<Vec<Row>> = script(
+            &config.python,
+            &json!({"mode": "check", "db": path, "items": items, "answers": answers}),
+        )
+        .await;
+        let rows = match checked {
+            Ok(rows) => rows,
+            Err(e) => {
+                // The spending still counts.
+                db.add_description_credits(&[], &reads, batch, now).await?;
+                return Err(e);
+            }
+        };
+        let titles = videos.into_iter().map(|v| (v.id, v.title)).collect();
+        let (mut credits, _) = planned(&rows, &titles);
+        let names = Names::load(db).await?;
+        for c in &mut credits {
+            c.artist = names.only(&c.name);
+        }
+        report.added += db
+            .add_description_credits(&credits, &reads, batch, now)
+            .await?;
+    }
+    if let Some(e) = lookup_error {
+        report.notes.push(format!(
+            "{unfetched} video description(s) couldn't be looked up: {e:#}"
+        ));
+    }
     Ok(report)
 }
 
