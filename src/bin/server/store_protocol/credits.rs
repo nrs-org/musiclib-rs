@@ -11,7 +11,8 @@ use musiclib_rs::{
 use serde_json::{Value, json};
 
 use crate::entries::{
-    CreditedArtists, EntrySummary, HiddenRoles, canonical_id, credit_name, entry_summaries,
+    CreditedArtists, EntrySummary, HiddenRoles, canonical_id, credit_name, entry_role_credits,
+    entry_summaries,
 };
 
 use super::{SummaryExtras, URL_PRIORITY, summary_json};
@@ -208,8 +209,8 @@ fn bill(credits: &mut [Credit]) {
 }
 
 /// `json`, plus what takes the credited artists' own pages to tell: who is
-/// in which of the entry's groups, and who the names in credits stated as
-/// text (`TextCredit`) are.
+/// in which of the entry's groups, who the names in credits stated as text
+/// (`TextCredit`) are, and the credits read from descriptions.
 pub(super) async fn resolved_json(
     db: &MusicDb,
     entry: &EntrySummary,
@@ -249,13 +250,15 @@ pub(super) async fn resolved_json(
         row["member_of"] = json!(member_of(Some(c.artist_id()), &c.name));
     }
 
-    if !any_text {
-        return Ok(Value::Array(out));
-    }
     let pairs: Vec<_> = sources
         .iter()
         .map(|s| (s.source.clone(), s.identifier.clone()))
         .collect();
+    let described = described_json(db, entry, &pairs, &member_of).await?;
+    if !any_text {
+        out.extend(described);
+        return Ok(Value::Array(out));
+    }
     let hidden = HiddenRoles::load(db, &pairs).await?;
     let overrides = db.credit_display_names(&members).await?;
     let extras = SummaryExtras::default();
@@ -308,7 +311,58 @@ pub(super) async fn resolved_json(
             "extra": null,
         }));
     }
+    out.extend(described);
     Ok(Value::Array(out))
+}
+
+/// The credits read from descriptions that the player shows, for the roles
+/// nothing else states. A weak label's are left out: they often name the
+/// band or the original performer.
+async fn described_json(
+    db: &MusicDb,
+    entry: &EntrySummary,
+    pairs: &[(String, String)],
+    member_of: &impl Fn(Option<i64>, &str) -> Vec<String>,
+) -> anyhow::Result<Vec<Value>> {
+    let lines = db.description_credits(pairs).await?;
+    if lines.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut credits = entry_role_credits(db, entry.entry_id).await?;
+    credits.retain(|c| c.from_description && !c.weak_label);
+    let ids: Vec<i64> = credits.iter().filter_map(|c| c.artist_id).collect();
+    let artists = entry_summaries(db, &ids).await?;
+    let extras = SummaryExtras::default();
+    Ok(credits
+        .iter()
+        .filter_map(|c| {
+            let stated = || lines.iter().filter(|l| l.role == c.role && !l.weak);
+            // A handle is shown by the artist's name instead.
+            let line = stated()
+                .find(|l| l.name == c.name)
+                .or_else(|| stated().next())?;
+            let artist = c.artist_id.and_then(|id| Some((id, artists.get(&id)?)));
+            Some(json!({
+                "artist": artist.map(|(id, a)| {
+                    let mut summary = summary_json(a, &extras);
+                    summary["store_id"] = json!(id.to_string());
+                    summary
+                }),
+                "name": c.name,
+                "credited_name": line.name,
+                "renamed": false,
+                "role": c.role,
+                "roles": text_roles(&c.role),
+                "billing": null,
+                "member_of": member_of(c.artist_id, &c.name),
+                "main_artist": false,
+                "origin": "description",
+                "source": {"source": line.source, "identifier": line.identifier},
+                "artist_source": null,
+                "extra": null,
+            }))
+        })
+        .collect())
 }
 
 /// Each credit carries an artist summary so NRS can recognize/bind the
@@ -835,5 +889,61 @@ mod tests {
             rows[3]["roles"],
             json!([{ "role": "lyricist", "known": true }])
         );
+    }
+
+    /// A description's credit reaches NRS only while nothing else states
+    /// the role, and not from a weak label.
+    #[tokio::test]
+    async fn credits_read_from_descriptions_are_listed() {
+        use musiclib_rs::musicdb::DescriptionCredit;
+
+        let db = MusicDb::new("sqlite::memory:").await.unwrap();
+        let video = ("youtube", "https://youtu.be/video");
+        let singer = ("youtube", "https://www.youtube.com/@singer");
+        let id = entry(&db, EntryType::Track, video, "Song").await;
+        let singer_id = entry(&db, EntryType::Artist, singer, "Singer").await;
+        contribute(&db, video, singer, "uploader", true, Value::Null).await;
+        let line = |role: &str, name: &str, weak: bool| DescriptionCredit {
+            source: video.0.into(),
+            identifier: video.1.into(),
+            role: role.into(),
+            name: name.into(),
+            artist: None,
+            label: String::new(),
+            line: String::new(),
+            weak,
+        };
+        let lines = [
+            line("vocal", "Singer", false),
+            line("lyricist", "Stranger", false),
+            line("composer", "Band", true),
+        ];
+        db.add_description_credits(&lines, &[], "test", 0)
+            .await
+            .unwrap();
+        let rows = async || {
+            let summaries = entry_summaries(&db, &[id]).await.unwrap();
+            let credits = load(&db, &[&summaries[&id]]).await.unwrap();
+            let rows = resolved_json(&db, &summaries[&id], &credits[&id])
+                .await
+                .unwrap();
+            let Value::Array(mut rows) = rows else {
+                panic!("not a list")
+            };
+            rows.retain(|r| r["origin"] == "description");
+            rows
+        };
+        let shown = rows().await;
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        let vocal = shown.iter().find(|r| r["role"] == "vocal").unwrap();
+        assert_eq!(vocal["artist"]["store_id"], singer_id.to_string());
+        assert_eq!(vocal["roles"], json!([{"role": "vocal", "known": true}]));
+        assert_eq!(vocal["source"]["identifier"], video.1);
+        let lyrics = shown.iter().find(|r| r["role"] == "lyricist").unwrap();
+        assert_eq!(lyrics["artist"], Value::Null);
+
+        contribute(&db, video, singer, "vocal", false, Value::Null).await;
+        let shown = rows().await;
+        assert!(shown.iter().all(|r| r["role"] != "vocal"), "{shown:?}");
     }
 }

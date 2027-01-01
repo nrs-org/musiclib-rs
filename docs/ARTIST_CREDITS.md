@@ -51,8 +51,8 @@ show credit evidence and prepare artist bindings and role choices.
 ```
 
 Each row is one assertion. `origin` is `provider`, `manual` for a credit
-the user added, or `text` for one a source only states as text; credits the
-user hid are left out (see [The user's edits](#the-users-edits)). `artist` is
+the user added, `text` for one a source only states as text, or `description`
+for one read from a video's description; credits the user hid are left out (see [The user's edits](#the-users-edits)). `artist` is
 a protocol entry summary;
 its store ID is the least ID in the artist's current soft-identity
 component, and its URLs span that component. Multiple assertions can refer
@@ -95,6 +95,10 @@ A `text` credit comes from a video's description (YouTube's "- Topic"
 channels). `artist` is the entry's credited artist, or a member of one, who
 goes by that name; null when none or several do. Its `artist_source` and
 `extra` are null.
+
+A `description` credit is an LLM's reading of a video's description, listed
+only for a role nothing above states ([description credits](description-credits.md)).
+It is shaped like a `text` one. Bare "Music:" labels are left out.
 
 `source` identifies the credited entry's exact provider record.
 `artist_source` identifies the artist record that assertion names. `extra`

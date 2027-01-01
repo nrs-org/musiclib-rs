@@ -23,7 +23,8 @@ In `GET /api/entries/{id}/credits`, such an entry of `roles` has
 from a bare "Music:" also has `"weak_label": true`: that label often names the
 band or the original performer, not the writer. Both fields are absent
 otherwise. The player labels them "from description" ("from description?" when
-weak). Artist pages, bylines and the NRS store protocol don't list them yet.
+weak). The NRS store protocol lists them with `"origin": "description"`, without
+the weak ones. Artist pages and bylines don't list them yet.
 
 ## Storage
 
