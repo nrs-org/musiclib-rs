@@ -36,6 +36,8 @@ credits.
 A name is linked to an artist already on the song (decided on read), else to
 the only artist in the library known by it, else kept as text. No artist is
 ever created.
+A name that is only a YouTube handle (`@name`) is that channel's artist, shown
+by their own name (also decided on read).
 
 Not taken: `writer` (words, music or both), original artists, other jobs, a
 "feat." read as singing, and on covers the original's singer and arranger.

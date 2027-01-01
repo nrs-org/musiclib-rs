@@ -561,7 +561,10 @@ pub(crate) async fn role_credits_of(
     let text_pairs: Vec<(String, String)> =
         named_pairs.iter().map(|pair| (*pair).clone()).collect();
     let hidden_keys = db.hidden_credits(&text_pairs).await?;
-    let described_artists: Vec<_> = described.iter().filter_map(|c| c.artist.clone()).collect();
+    let described_artists: Vec<_> = described
+        .iter()
+        .flat_map(|c| c.artist.iter().cloned().chain(handle_pairs(&c.name)))
+        .collect();
     let described_entry: HashMap<_, _> = db
         .source_rows_for_pairs(&described_artists)
         .await?
@@ -672,14 +675,17 @@ pub(crate) async fn role_credits_of(
                 .cloned()
                 .collect();
             if !described.is_empty() {
+                let known_as = |pair: &(String, String)| {
+                    described_entry.get(pair).and_then(|id| known.get(id))
+                };
                 add_description_credits(&described, &hidden, &mut out, |c| {
-                    // Someone on the song first, else the only one so named.
-                    credited.find(&c.name, &here).or_else(|| {
-                        c.artist
-                            .as_ref()
-                            .and_then(|pair| described_entry.get(pair))
-                            .and_then(|id| known.get(id))
-                    })
+                    // A handle is one channel's. Else someone on the song
+                    // first, then the only one so named.
+                    handle_pairs(&c.name)
+                        .iter()
+                        .find_map(known_as)
+                        .or_else(|| credited.find(&c.name, &here))
+                        .or_else(|| c.artist.as_ref().and_then(known_as))
                 });
             }
         }
@@ -897,6 +903,28 @@ fn add_text_credit<'a>(
     }
 }
 
+/// The pairs of the channel a name that is only its YouTube handle (`@name`)
+/// stands for: as written, and in the lower case most are stored in.
+fn handle_pairs(name: &str) -> Vec<(String, String)> {
+    let Some(handle) = name.trim().strip_prefix('@') else {
+        return Vec::new();
+    };
+    if handle.is_empty() || handle.contains(|c: char| c.is_whitespace() || c == '/') {
+        return Vec::new();
+    }
+    let mut handles = vec![handle.to_owned(), handle.to_lowercase()];
+    handles.dedup();
+    handles
+        .into_iter()
+        .map(|h| {
+            (
+                "youtube".to_owned(),
+                format!("https://www.youtube.com/@{h}"),
+            )
+        })
+        .collect()
+}
+
 /// Adds the credits read from descriptions, for the roles nothing else
 /// states: the user's edits and every provider come first. A role the user
 /// hid a credit of is theirs too.
@@ -913,7 +941,13 @@ fn add_description_credits<'a>(
         }
         let artist = artist_of(credit);
         let artist_id = artist.map(canonical_id);
-        let key = name_key(&credit.name);
+        let title = artist.and_then(|a| a.title.clone());
+        // An artist's name reads better than their handle.
+        let name = title
+            .clone()
+            .filter(|_| credit.name.trim().starts_with('@'))
+            .unwrap_or_else(|| credit.name.clone());
+        let key = name_key(&name);
         let known = out.iter_mut().find(|c| {
             c.role == credit.role
                 && (artist_id.is_some() && c.artist_id == artist_id || name_key(&c.name) == key)
@@ -924,10 +958,8 @@ fn add_description_credits<'a>(
         }
         out.push(RoleCredit {
             artist_id,
-            name: credit.name.clone(),
-            artist_name: artist
-                .and_then(|a| a.title.clone())
-                .unwrap_or_else(|| credit.name.clone()),
+            artist_name: title.unwrap_or_else(|| name.clone()),
+            name,
             role: credit.role.clone(),
             attributes: Vec::new(),
             sources: vec!["description".to_owned()],

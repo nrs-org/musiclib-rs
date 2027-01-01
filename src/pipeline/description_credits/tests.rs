@@ -231,6 +231,38 @@ async fn an_artist_on_the_song_goes_first() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A handle is its channel's artist, by their name, even if another artist's
+/// name is written like it.
+#[tokio::test]
+async fn a_handle_is_its_channel() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = library(&dir).await;
+    let song = video(&db, "v1", "Song").await;
+    let channel = "https://www.youtube.com/@nanahira_confetto";
+    let singer = entry(&db, EntryType::Artist, "youtube", channel, "ななひら").await;
+    artist(&db, "other", "Nanahira Confetto").await;
+    contribute(&db, "v1", "other", "mix").await;
+    let rows = [
+        row("v1", "vocal", "Vocal", "@Nanahira_Confetto"),
+        row("v1", "vocal", "Vocal", "ななひら"),
+        row("v1", "arranger", "Arrange", "@nobody_here"),
+    ];
+    import(&db, &rows, &[], "b", false, 1).await?;
+    let credits = shown(&db, song).await;
+    assert!(
+        credits
+            .iter()
+            .any(|c| c.role == "arranger" && c.name == "@nobody_here" && c.artist_id.is_none())
+    );
+    let singers: Vec<_> = credits
+        .iter()
+        .filter(|c| c.role == "vocal")
+        .map(|c| (c.name.as_str(), c.artist_id))
+        .collect();
+    assert_eq!(singers, [("ななひら", Some(singer))]);
+    Ok(())
+}
+
 #[test]
 fn reads_a_recorded_answer() -> anyhow::Result<()> {
     let answer = read_answer(&json!({
