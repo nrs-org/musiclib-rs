@@ -344,7 +344,7 @@ async fn reads_new_descriptions_within_the_budget() -> anyhow::Result<()> {
         item("aaa", credits), item("bbb", credits), item("ccc", "Thanks for watching"),
     ]})
     .to_string();
-    let ids = candidates(&db, now - FRESH_SECONDS, MAX_VIDEOS, false).await?;
+    let ids = candidates(&db, now - FRESH_SECONDS, MAX_VIDEOS, false, None).await?;
     assert_eq!(ids.len(), 3);
     let mut http = MockHttpClient::new();
     http.add_route(
@@ -388,7 +388,7 @@ async fn reads_new_descriptions_within_the_budget() -> anyhow::Result<()> {
     // The same night, the budget stays spent; the silent video isn't looked
     // up again.
     assert_eq!(
-        candidates(&db, now - FRESH_SECONDS, MAX_VIDEOS, false)
+        candidates(&db, now - FRESH_SECONDS, MAX_VIDEOS, false, None)
             .await?
             .len(),
         1
@@ -453,9 +453,32 @@ async fn a_song_is_complete_with_a_writer_and_a_singer() -> anyhow::Result<()> {
     ] {
         contribute(&db, id, "mb", role).await;
     }
-    let mut ids = candidates(&db, unix_now() - FRESH_SECONDS, MAX_VIDEOS, false).await?;
+    let mut ids = candidates(&db, unix_now() - FRESH_SECONDS, MAX_VIDEOS, false, None).await?;
     ids.sort();
     assert_eq!(ids, ["sung", "uploaded", "written"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_import_reads_only_its_own_videos() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = library(&dir).await;
+    let mine = video(&db, "aaa", "First").await;
+    video(&db, "bbb", "Second").await;
+    let only = HashSet::from([mine]);
+    let since = unix_now() - FRESH_SECONDS;
+    assert_eq!(
+        candidates(&db, since, MAX_VIDEOS, false, Some(&only)).await?,
+        ["aaa"]
+    );
+    // The lookup fails (no route), for that one video alone.
+    let http: Arc<dyn HttpClient> = Arc::new(MockHttpClient::new());
+    let model = Recorded {
+        asked: Default::default(),
+        cost: 0.001,
+    };
+    let report = imported(&db, &http, &config(), &model, unix_now(), only).await?;
+    assert_eq!((report.candidates, report.notes.len()), (1, 1));
     Ok(())
 }
 

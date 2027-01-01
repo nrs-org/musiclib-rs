@@ -27,7 +27,7 @@ use hyper::{Method, StatusCode};
 use musiclib_rs::{
     musicdb::{DERIVED_FROM, IdentityJudgment, NewDedupFeedback, RowImage, SongEdit},
     pipeline::{
-        dedup::DedupConfig, ingest::ingest_entries, promote,
+        dedup::DedupConfig, description_credits, ingest::ingest_entries, promote,
         softmatch::match_changed_entries_offloaded,
     },
     player::library::{db_error_response, entry_details, parse_entry_id},
@@ -494,7 +494,15 @@ async fn ingest(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
             "refresh": req.refresh,
         }),
     };
-    let job_id = spawn_ingest_job(state, vec![query], pool, options_id, providers, meta, None);
+    let job_id = spawn_ingest_job(
+        state,
+        vec![query],
+        pool,
+        options_id,
+        providers,
+        meta,
+        ImportKind::ByHand,
+    );
 
     respond::json(
         StatusCode::ACCEPTED,
@@ -502,14 +510,38 @@ async fn ingest(state: &Arc<AppState>, body: &[u8]) -> HyperResponse {
     )
 }
 
+/// Who asked for an import.
+pub(crate) enum ImportKind {
+    /// The user: the new videos' descriptions are read for credits right
+    /// after, instead of in the next nightly update.
+    ByHand,
+    /// The radio. The job waits for one of the gate's permits before
+    /// importing: imports sharing a one-permit gate run one at a time instead
+    /// of all competing for the database and memory at once.
+    Radio(Arc<tokio::sync::Semaphore>),
+}
+
+/// Reads the descriptions of `entries`' new videos for credits, in the
+/// background (`description_credits::imported_step`).
+fn read_credits_soon(state: &Arc<AppState>, entries: HashSet<i64>) {
+    let state = Arc::clone(state);
+    crate::offload::detach(async move {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let added = description_credits::imported_step(&state.db, &state.http, now, entries).await;
+        if added > 0 {
+            state.playback.recredit();
+        }
+    });
+}
+
 /// Runs `ingest_entries` for `queries` as one `ingest` job; returns its id.
 /// Several queries share one run: one traversal (an entity reachable from
 /// several is fetched once), one flush, one soft-dedup pass. With one query
 /// the job succeeds with `{"entry_id"}`; with several, with `{"entry_ids"}`
 /// (per query, null where no provider recognised it). It fails when no
-/// provider recognised any query. With a `gate`, the job waits for one of its permits before
-/// importing: imports sharing a one-permit gate run one at a time instead
-/// of all competing for the database and memory at once.
+/// provider recognised any query.
 pub(crate) fn spawn_ingest_job(
     state: &Arc<AppState>,
     queries: Vec<String>,
@@ -517,19 +549,20 @@ pub(crate) fn spawn_ingest_job(
     options_id: musiclib_rs::providers::types::OptionsId,
     providers: Arc<Vec<Arc<dyn musiclib_rs::providers::FetchProvider>>>,
     meta: crate::jobs::JobMeta,
-    gate: Option<Arc<tokio::sync::Semaphore>>,
+    kind: ImportKind,
 ) -> String {
     let job_state = Arc::clone(state);
     state.jobs.spawn("ingest", meta, move |handle| async move {
-        let _permit = match gate {
-            Some(gate) => {
+        let by_hand = matches!(kind, ImportKind::ByHand);
+        let _permit = match kind {
+            ImportKind::Radio(gate) => {
                 handle.progress("queued", "waiting for earlier imports");
                 match gate.acquire_owned().await {
                     Ok(permit) => Some(permit),
                     Err(_) => return handle.fail("internal", "import queue closed"),
                 }
             }
-            None => None,
+            ImportKind::ByHand => None,
         };
         handle.progress("fetching", "running import pipeline");
         let usage = musiclib_rs::http::usage::Usage::new();
@@ -556,6 +589,13 @@ pub(crate) fn spawn_ingest_job(
             if moved > 0 {
                 tracing::info!("re-pointed {moved} queued track(s) the import merged");
             }
+        }
+        if let Ok(outcome) = &result
+            && by_hand
+        {
+            let entries = outcome.touched_ids.iter().copied();
+            let entries = entries.chain(outcome.entry_ids.iter().copied().flatten());
+            read_credits_soon(&job_state, entries.collect());
         }
         match result {
             Ok(outcome) => match outcome.entry_ids.as_slice() {
@@ -647,6 +687,7 @@ async fn full_info(state: &Arc<AppState>, entry_id: i64) -> HyperResponse {
                 Ok(report) => {
                     job_state.playback.repoint_merged(&job_state.db).await;
                     job_state.playback.recredit();
+                    read_credits_soon(&job_state, report.promoted_ids.iter().copied().collect());
                     match report.promoted_ids.first() {
                         Some(id) => handle.succeed(json!({ "entry_id": id })),
                         None => handle.fail(

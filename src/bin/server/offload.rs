@@ -37,6 +37,14 @@ where
     }
 }
 
+/// Starts `fut` on the import runtime and doesn't wait for it.
+pub fn detach<F>(fut: F)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    runtime().spawn(fut);
+}
+
 #[cfg(test)]
 mod tests {
     use std::{

@@ -44,7 +44,7 @@ use musiclib_rs::{
 
 use crate::{
     jobs::{JobMeta, Trigger},
-    player::{fetch_options_dir, spawn_ingest_job},
+    player::{ImportKind, fetch_options_dir, spawn_ingest_job},
     respond::{self, HyperResponse},
     state::AppState,
 };
@@ -331,7 +331,7 @@ async fn flush_batch(state: &Arc<AppState>, key: &str) -> usize {
         options_id,
         Arc::clone(&state.providers),
         meta,
-        Some(Arc::clone(&IMPORTS.gate)),
+        ImportKind::Radio(Arc::clone(&IMPORTS.gate)),
     );
     n
 }

@@ -1,8 +1,9 @@
 //! Music credits an LLM read from video descriptions
 //! (docs/description-credits.md).
 //!
-//! Two ways in: [`import`] loads the file of the first, offline run, and
-//! [`nightly`] reads the descriptions fetched since, inside the library update.
+//! Three ways in: [`import`] loads the file of the first, offline run,
+//! [`nightly`] reads the descriptions fetched since, inside the library update,
+//! and [`imported`] reads those of songs just imported by hand.
 //! Both store only composer, lyricist, arranger and vocal credits that passed
 //! the checks, keyed by the video, and never an artist entry or a relation.
 
@@ -546,11 +547,15 @@ async fn candidates(
     since: i64,
     max: usize,
     unpaid_too: bool,
+    only: Option<&HashSet<i64>>,
 ) -> anyhow::Result<Vec<String>> {
     let mut out = Vec::new();
     for (identifier, entry) in db.unread_videos_since(since, unpaid_too).await? {
         if out.len() == max {
             break;
+        }
+        if only.is_some_and(|only| !only.contains(&entry)) {
+            continue;
         }
         let Some(id) = identifier.strip_prefix("https://youtu.be/") else {
             continue;
@@ -656,6 +661,8 @@ struct Scope {
     batch: String,
     /// See [`MusicDb::unread_videos_since`].
     unpaid_too: bool,
+    /// Only videos of these entries.
+    only: Option<HashSet<i64>>,
 }
 
 /// Reads the descriptions of the videos fetched lately, within the budget.
@@ -675,8 +682,31 @@ pub async fn nightly(
         spent: db.description_spend_since(now - BUDGET_WINDOW).await?,
         batch: format!("nightly:{now}"),
         unpaid_too: false,
+        only: None,
     };
     read_videos(db, http, config, model, now, dry_run, scope).await
+}
+
+/// Reads now what the next [`nightly`] would read of `entries`, out of the
+/// same budget. Its batch has a night's name, so a catch-up treats it as one.
+pub async fn imported(
+    db: &MusicDb,
+    http: &Arc<dyn HttpClient>,
+    config: &Config,
+    model: &dyn Model,
+    now: i64,
+    entries: HashSet<i64>,
+) -> anyhow::Result<NightlyReport> {
+    let scope = Scope {
+        since: now - FRESH_SECONDS,
+        max_videos: MAX_VIDEOS,
+        budget: config.budget,
+        spent: db.description_spend_since(now - BUDGET_WINDOW).await?,
+        batch: format!("nightly:{now}"),
+        unpaid_too: false,
+        only: Some(entries),
+    };
+    read_videos(db, http, config, model, now, false, scope).await
 }
 
 /// What a catch-up run goes back over.
@@ -720,6 +750,7 @@ pub async fn catch_up(
         spent: 0.0,
         batch: format!("catchup:{now}"),
         unpaid_too: dry_run,
+        only: None,
     };
     let reading = read_videos(db, http, config, model, now, dry_run, scope).await?;
     Ok(CatchUpReport {
@@ -742,7 +773,14 @@ async fn read_videos(
         db.refresh_display_groups().await?;
     }
     let batch = scope.batch.as_str();
-    let ids = candidates(db, scope.since, scope.max_videos, scope.unpaid_too).await?;
+    let ids = candidates(
+        db,
+        scope.since,
+        scope.max_videos,
+        scope.unpaid_too,
+        scope.only.as_ref(),
+    )
+    .await?;
     report.candidates = ids.len();
     if ids.is_empty() {
         return Ok(report);
@@ -877,6 +915,10 @@ async fn read_videos(
     Ok(report)
 }
 
+/// Held while reading, so an import and the update never pay for the same
+/// video twice.
+static READING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The library update's step: nothing when it isn't turned on, and a note
 /// instead of a failure.
 pub async fn nightly_step(
@@ -885,6 +927,7 @@ pub async fn nightly_step(
     now: i64,
 ) -> Option<NightlyReport> {
     let config = Config::from_env()?;
+    let _reading = READING.lock().await;
     let result = match OpenRouter::new(config.openrouter_key.clone()) {
         Ok(model) => nightly(db, http, &config, &model, now, false).await,
         Err(e) => Err(e),
@@ -905,6 +948,45 @@ pub async fn nightly_step(
             }
         }
     })
+}
+
+/// [`imported`], when descriptions are turned on; returns how many credits it
+/// added. A failure is only logged: the next night tries again.
+pub async fn imported_step(
+    db: &MusicDb,
+    http: &Arc<dyn HttpClient>,
+    now: i64,
+    entries: HashSet<i64>,
+) -> u64 {
+    let Some(config) = Config::from_env() else {
+        return 0;
+    };
+    let _reading = READING.lock().await;
+    let result = match OpenRouter::new(config.openrouter_key.clone()) {
+        Ok(model) => imported(db, http, &config, &model, now, entries).await,
+        Err(e) => Err(e),
+    };
+    match result {
+        Ok(report) => {
+            info!(
+                "description credits of an import: read {} of {} video(s), {} credit(s), ${:.4}{}",
+                report.read,
+                report.to_read,
+                report.added,
+                report.cost,
+                report
+                    .notes
+                    .iter()
+                    .map(|n| format!("; {n}"))
+                    .collect::<String>()
+            );
+            report.added
+        }
+        Err(e) => {
+            warn!("reading an import's description credits failed: {e:#}");
+            0
+        }
+    }
 }
 
 #[cfg(test)]

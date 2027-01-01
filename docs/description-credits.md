@@ -92,6 +92,14 @@ import the oldest can leave the 7 days unread. A catch-up picks them up.
 cargo run --release --bin description_credits -- nightly --dry-run   # counts, asks nothing
 ```
 
+## After an import by hand
+
+A song added in the player, or given data with "Get full info", doesn't wait
+for the night: its new videos are read in the background once the import is
+done, by the same rules and out of the same nightly budget. A failure is
+logged and left to the next night. Radio tracks, plays and NRS's own imports
+wait for the nightly step.
+
 ## Catch-up
 
 ```sh
