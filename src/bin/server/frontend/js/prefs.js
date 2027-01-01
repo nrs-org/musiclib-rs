@@ -139,7 +139,9 @@ export function getSpotifyEdgeQuality() {
     const v = localStorage.getItem(SPOTIFY_EDGE_QUALITY_KEY);
     if (v && SPOTIFY_EDGE_QUALITIES.some(([id]) => id === v)) return v;
   } catch {}
-  return "160k";
+  // Browsers wait for 32 KB before they play: 1.8 s of a 160 kbps stream,
+  // which arrives in real time at first, but next to nothing of FLAC.
+  return Native.available ? "160k" : "flac";
 }
 
 export function setSpotifyEdgeQuality(quality) {
