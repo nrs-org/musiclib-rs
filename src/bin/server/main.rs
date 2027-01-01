@@ -33,6 +33,8 @@ mod discord_presence;
 mod idle;
 pub(crate) use musiclib_rs::fetch_presets as fetch_options;
 #[cfg(feature = "player")]
+mod edge_relay;
+#[cfg(feature = "player")]
 mod edge_sync;
 #[cfg(feature = "player")]
 mod find_source;
@@ -219,6 +221,11 @@ async fn route_request(
     #[cfg(feature = "player")]
     if lastfm::handles(&path) {
         return Ok(lastfm::route(&state.lastfm, &state.db, &method, &path, body).await);
+    }
+    // Before `spotify_auth`, which has the rest of `/api/spotify/`.
+    #[cfg(feature = "player")]
+    if edge_relay::handles(&path) {
+        return Ok(edge_relay::RELAY.route(&method, &path, &query).await);
     }
     #[cfg(feature = "player")]
     if spotify_auth::handles(&path) {
