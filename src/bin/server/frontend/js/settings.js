@@ -476,12 +476,14 @@ export const Settings = (() => {
             }),
             mirrorVideoCheck(),
           ]),
-          Native.available && el("div", { className: "settings-section [.settings-section+&]:mt-9 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0" }, [
+          (Native.available || Server.spotifyStream()) && el("div", { className: "settings-section [.settings-section+&]:mt-9 [&_h2]:[font-family:var(--serif)] [&_h2]:text-[20px] [&_h2]:font-medium [&_h2]:mt-0 [&_h2]:mr-0 [&_h2]:mb-1 [&_h2]:ml-0" }, [
             el("h2", { text: "Spotify playback" }),
             el("p", {
               className: "sub",
               text:
-                "Stream Spotify audio from the edge server into the built-in player instead of controlling the Spotify app via App Remote (when the server supports it). Turn off to fall back to the Spotify app.",
+                Native.available
+                  ? "Stream Spotify audio from the edge server into the built-in player instead of controlling the Spotify app via App Remote (when the server supports it). Turn off to fall back to the Spotify app."
+                  : "Stream Spotify audio from your edge server, with no Spotify sign-in in this browser. The edge has one Spotify player, so the newest device to play wins. Turn off to use Spotify's in-browser player. Smart transitions don't apply to the stream.",
             }),
             ...spotifyEdgeControls(),
           ]),
@@ -540,7 +542,11 @@ export const Settings = (() => {
         btn.className = active ? "btn btn-sm btn-primary" : "btn btn-sm";
       });
       const desc = SPOTIFY_EDGE_QUALITIES.find(([v]) => v === current)?.[1] || "";
-      note.textContent = enabled ? `${desc}. Applies from the next track or seek.` : "Using the Spotify app (App Remote).";
+      note.textContent = enabled
+        ? `${desc}. Applies from the next track or seek.`
+        : Native.available
+          ? "Using the Spotify app (App Remote)."
+          : "Using Spotify's in-browser player. Applies from the next track.";
     }
     box.onchange = () => {
       setSpotifyEdgeStream(box.checked);

@@ -917,6 +917,8 @@ pub async fn playable_sources(state: &Core, id: &str) -> HyperResponse {
                 "identifier": s.identifier,
                 "embed_url": embed_url,
                 "capabilities": capabilities,
+                // The shortest known: the edge stream has no length of its own.
+                "duration_ms": s.duration_ms.first(),
                 "preferred_weight": weights.get(pair).copied().unwrap_or(0),
             }))
         })

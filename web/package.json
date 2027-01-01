@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "tailwindcss -i src/app.css -o ../src/bin/server/frontend/css/ui.css --minify",
-    "watch": "tailwindcss -i src/app.css -o ../src/bin/server/frontend/css/ui.css --watch"
+    "watch": "tailwindcss -i src/app.css -o ../src/bin/server/frontend/css/ui.css --watch",
+    "test": "node --test test/*.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/bricolage-grotesque": "*",

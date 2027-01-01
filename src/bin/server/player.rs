@@ -73,7 +73,7 @@ pub async fn route(
         }
         "/api/capabilities" if *method == Method::GET => respond::json(
             StatusCode::OK,
-            json!({ "server": "primary", "ingest": true, "curation": true, "credit_edits": true, "nrs": cfg!(feature = "nrs") }),
+            json!({ "server": "primary", "ingest": true, "curation": true, "credit_edits": true, "nrs": cfg!(feature = "nrs"), "spotify_stream": crate::edge_relay::RELAY.configured() }),
         ),
         "/api/fetch-options/files" if *method == Method::GET => fetch_options_files(),
         "/api/maybe-same" if *method == Method::GET => {

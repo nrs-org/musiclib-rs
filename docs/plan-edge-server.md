@@ -173,6 +173,28 @@ login and the edge login are independent. Keep the player private because
 anyone with access to it can obtain a short-lived Spotify access token and
 control playback. Disconnecting signs out all devices using that server.
 
+### The edge stream in the web player
+
+Where `/api/capabilities` answers `"spotify_stream":true`, the web player
+plays Spotify tracks from `/api/spotify/stream` in an `<audio>` element, with
+no Spotify sign-in in the browser (`frontend/js/edge-spotify.js`). "Stream
+Spotify from edge server" in Settings turns it off, back to the Web Playback
+SDK; smart transitions only work with the SDK. A browser that can't play Ogg
+Opus gets FLAC, and one that can't play either uses the SDK.
+
+The edge's own player uses the stream on the same origin. The PC server
+relays it when `NRS_EDGE_URL` (the variable `edge-sync.py` uses, here in the
+server's environment or `.env`) names the edge, such as
+`NRS_EDGE_URL=https://musiclib-edge.<tailnet>.ts.net`. Unset, there is no
+such route.
+
+The edge has one Spotify player, so a phone and the PC cannot stream
+different songs at once: the newest request wins. The other stream ends
+early, and that player pauses with a message instead of skipping. The web
+player pauses the edge by closing its stream (the edge acts 1.5 s later), not
+through `/api/spotify/stream/pause`, which would also stop what another
+device has started since.
+
 ## Deployment
 
 - Package: `packages.<system>.musiclib-edge` (only the `edge` binary,

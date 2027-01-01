@@ -2,8 +2,10 @@
 import { S } from "./state.js";
 import { api, friendlyType, postJson, setStatus } from "./api.js";
 import { artBox, coverUrl } from "./art.js";
+import { Backend } from "./backend.js";
 import { PLATFORM_COLOR, providerLabel } from "./consts.js";
 import { playerStageEmptyEl, playerStageWrapEl } from "./dom.js";
+import { EdgeSpotifyTrack, playableQuality } from "./edge-spotify.js";
 import { editionKind, fillEditions, preferPill, preferToggle } from "./editions.js";
 import { entryLink } from "./entry-edit.js";
 import { viewEntry } from "./entry-view.js";
@@ -20,8 +22,9 @@ import { LibraryChanges } from "./library-changes.js";
 import { Native } from "./native-bridge.js";
 import { Playlists } from "./playlists.js";
 import { PlayLog } from "./playlog.js";
-import { getMirrorVideo, getSmartTransitions, isProviderAllowed, sortByProviderPreference } from "./prefs.js";
+import { getMirrorVideo, getSmartTransitions, getSpotifyEdgeQuality, getSpotifyEdgeStream, isProviderAllowed, sortByProviderPreference } from "./prefs.js";
 import { Remote } from "./remote.js";
+import { Server } from "./server.js";
 import { YouTubeMode } from "./settings.js";
 import { SPOTIFY_TRACK_PREFIX, Spotify } from "./spotify.js";
 import { el } from "./util.js";
@@ -136,6 +139,10 @@ export const Player = (() => {
   let spotifyRun = null;
   // The Spotify track id mounted now (see `holdSpotify`).
   let spotifyMountedId = null;
+  // A Spotify track streamed from the edge instead (`edge-spotify.js`);
+  // `provider` is "spotify" then too. The element is kept between tracks.
+  let edgeTrack = null;
+  let edgeAudio = null;
   // The run item Spotify moved on to by itself, reported as the end of
   // the one before (`reportAdvanced`): once the server's snapshot names
   // it, the engine adopts what's already playing instead of remounting.
@@ -462,6 +469,7 @@ export const Player = (() => {
 
   function engineSeek(seconds) {
     if (provider === "youtube" && ytPlayer?.seekTo) ytPlayer.seekTo(seconds, true);
+    else if (edgeTrack) edgeTrack.seek(seconds * 1000);
     else if (provider === "spotify") {
       if (spotifyPending) spotifyPending.positionMs = seconds * 1000;
       else Spotify.seek(seconds * 1000).catch(() => {});
@@ -474,6 +482,7 @@ export const Player = (() => {
 
   function enginePlay() {
     if (provider === "youtube" && ytPlayer?.playVideo) ytPlayer.playVideo();
+    else if (edgeTrack) edgeTrack.play();
     else if (provider === "spotify") {
       if (spotifyPending) {
         const { ids, positionMs, token } = spotifyPending;
@@ -486,6 +495,7 @@ export const Player = (() => {
 
   function enginePause() {
     if (provider === "youtube" && ytPlayer?.pauseVideo) ytPlayer.pauseVideo();
+    else if (edgeTrack) edgeTrack.pause();
     else if (provider === "spotify" && !spotifyPending) Spotify.pause().catch(() => {});
     else if (provider === "soundcloud" && scWidget) scWidget.pause();
     else if (provider === "nicovideo") nicoPostMessage({ eventName: "pause" });
@@ -619,10 +629,15 @@ export const Player = (() => {
     volumeBar?.dispatchEvent(new CustomEvent("volume-ui"));
   }
 
+  function effectiveVolume() {
+    return muted ? 0 : (volumeGlobal / 100) * (playerVolume() / 100) * 100;
+  }
+
   function applyVolume() {
     if (!isActive()) return;
-    const effective = muted ? 0 : (volumeGlobal / 100) * (playerVolume() / 100) * 100;
+    const effective = effectiveVolume();
     if (provider === "youtube" && ytPlayer?.setVolume) ytPlayer.setVolume(effective);
+    else if (edgeTrack) edgeTrack.setVolume(effective / 100);
     else if (provider === "spotify") Spotify.setVolume(effective / 100).catch(() => {});
     else if (provider === "soundcloud" && scWidget) scWidget.setVolume(effective);
     else if (provider === "nicovideo") nicoPostMessage({ eventName: "volumeChange", data: { volume: effective / 100 } });
@@ -974,6 +989,135 @@ export const Player = (() => {
     return wrapper;
   }
 
+  // The dock for a Spotify track, which has no video to show: its cover over
+  // a blurred copy of itself, the title, the artist and a status line.
+  // `setArt` takes Spotify's cover, used when the library has none.
+  function spotifySurface(title, entryId, text) {
+    const status = el("p", {
+      className: "player-dock-spotify-sub",
+      text,
+    });
+    const byline = el("p", { className: "player-dock-spotify-artist text-[13px] text-base-content/68 mt-0 mr-0 mb-2 ml-0 [overflow-wrap:anywhere] [&:empty]:hidden [#player-dock.stage_&]:text-[15px] [#player-dock.stage_&]:mb-3", text: snap?.artist || "" });
+    const backdrop = el("div", { className: "player-dock-spotify-backdrop absolute inset--8 [background:center_/_cover_no-repeat] [filter:blur(32px)_saturate(1.3)] opacity-32 pointer-events-none", "aria-hidden": "true" });
+    const art = artBox(entryId, "player-dock-spotify-art", title);
+    const showBackdrop = (src) => (backdrop.style.backgroundImage = `url("${src}")`);
+    let libraryArtMissing = entryId == null;
+    let spotifyArt = null;
+    const libraryImg = art.querySelector("img");
+    libraryImg?.addEventListener("load", () => showBackdrop(libraryImg.src));
+    libraryImg?.addEventListener("error", () => {
+      libraryArtMissing = true;
+      useSpotifyArt();
+    });
+    function useSpotifyArt() {
+      if (!libraryArtMissing || !spotifyArt || art.querySelector("img")) return;
+      const img = el("img", { alt: "", decoding: "async" });
+      img.onload = () => {
+        art.classList.add("has-art");
+        showBackdrop(img.src);
+      };
+      img.onerror = () => img.remove();
+      img.src = spotifyArt;
+      art.appendChild(img);
+    }
+    surfaceEl.appendChild(
+      el("div", { className: "player-dock-spotify flex items-center gap-3.5 [#player-dock.stage_&]:py-9 [#player-dock.stage_&]:px-6 [#player-dock.stage_&]:gap-7 max-[560px]:[#player-dock.stage_&]:gap-4 max-[560px]:[#player-dock.stage_&]:py-6 max-[560px]:[#player-dock.stage_&]:px-4" }, [
+        backdrop,
+        art,
+        el("div", { className: "player-dock-spotify-text" }, [
+          el("p", { className: "player-dock-spotify-title font-medium [overflow-wrap:anywhere] mt-0 mr-0 mb-1 ml-0 [#player-dock.stage_&]:text-[22px]", text: title || "(untitled)" }),
+          byline,
+          status,
+        ]),
+      ])
+    );
+    const setArt = (url) => {
+      spotifyArt = url;
+      useSpotifyArt();
+    };
+    return { status, byline, setArt };
+  }
+
+  // ---- Spotify from the edge server's stream (`edge-spotify.js`) ----
+
+  // The quality to stream at, or null to use the in-browser Spotify player:
+  // no edge, the setting off, or a browser that can't play the stream.
+  function edgeSpotifyQuality() {
+    if (!Server.spotifyStream() || !getSpotifyEdgeStream()) return null;
+    edgeAudio ??= new Audio();
+    return playableQuality(getSpotifyEdgeQuality(), (type) => !!edgeAudio.canPlayType(type));
+  }
+
+  function mountEdgeSpotify(spotifyId, title, entryId, durationMs, { startAt, autoplay }) {
+    const token = mountToken;
+    spotifyMountedId = spotifyId;
+    const { status } = spotifySurface(title, entryId, "Paused");
+    const say = (text, failed = false) => {
+      status.textContent = text;
+      status.classList.toggle("failed", failed);
+    };
+    const live = (fn) => () => {
+      if (token === mountToken) fn();
+    };
+    // The bar, and what the session hears, at the track's own position.
+    const show = (playing) => {
+      const duration = track.durationMs / 1000 || progress.duration;
+      progress = { pos: track.position() / 1000, at: performance.now(), playing: progress.playing, duration };
+      engineState(playing, true);
+      renderProgress();
+    };
+    const track = new EdgeSpotifyTrack({
+      audio: edgeAudio,
+      url: (path) => Backend.url(path),
+      trackId: spotifyId,
+      positionMs: startAt * 1000,
+      durationMs,
+      quality: () => edgeSpotifyQuality() || "160k",
+      volume: effectiveVolume() / 100,
+      on: {
+        connecting: live(() => {
+          say("Connecting to your edge server…");
+          show(true);
+        }),
+        playing: live(() => {
+          say("Streaming through your edge server");
+          show(true);
+        }),
+        paused: live(() => {
+          say("Paused");
+          show(false);
+        }),
+        blocked: live(() => {
+          say("Press play to start");
+          show(false);
+        }),
+        cut: live(() => {
+          const message = "The edge stream stopped early; another device may have taken it. Press play to resume.";
+          say(message);
+          setStatus(message);
+          show(false);
+        }),
+        ended: live(() => reportEnded(token)),
+        failed: live(() => {
+          const message = "Couldn't stream this track from your edge server.";
+          say(message, true);
+          setStatus(message);
+          // No "paused" report first: the next source carries on playing
+          // (`sourceFailed` reports it if there is none).
+          sourceFailed(token);
+        }),
+      },
+    });
+    edgeTrack = track;
+    stopProgressPolling();
+    progressTimer = setInterval(() => {
+      if (token !== mountToken || track.state !== "open") return;
+      engineProgress(track.position() / 1000, track.durationMs / 1000);
+    }, 500);
+    if (autoplay) track.play();
+    else engineState(false, true);
+  }
+
   function startSpotify(spotifyIds, positionMs, token) {
     const status = surfaceEl.querySelector(".player-dock-spotify-sub");
     Spotify.play(spotifyIds, positionMs, () => token === mountToken)
@@ -1018,44 +1162,7 @@ export const Player = (() => {
       };
     }
     const ids = spotifyRun ? spotifyRun.ids : [spotifyId];
-    const status = el("p", {
-      className: "player-dock-spotify-sub",
-      text: autoplay ? "Connecting to Spotify…" : "Paused",
-    });
-    const byline = el("p", { className: "player-dock-spotify-artist text-[13px] text-base-content/68 mt-0 mr-0 mb-2 ml-0 [overflow-wrap:anywhere] [&:empty]:hidden [#player-dock.stage_&]:text-[15px] [#player-dock.stage_&]:mb-3", text: snap?.artist || "" });
-    const backdrop = el("div", { className: "player-dock-spotify-backdrop absolute inset--8 [background:center_/_cover_no-repeat] [filter:blur(32px)_saturate(1.3)] opacity-32 pointer-events-none", "aria-hidden": "true" });
-    const art = artBox(entryId, "player-dock-spotify-art", title);
-    const showBackdrop = (src) => (backdrop.style.backgroundImage = `url("${src}")`);
-    let libraryArtMissing = entryId == null;
-    let spotifyArt = null;
-    const libraryImg = art.querySelector("img");
-    libraryImg?.addEventListener("load", () => showBackdrop(libraryImg.src));
-    libraryImg?.addEventListener("error", () => {
-      libraryArtMissing = true;
-      useSpotifyArt();
-    });
-    function useSpotifyArt() {
-      if (!libraryArtMissing || !spotifyArt || art.querySelector("img")) return;
-      const img = el("img", { alt: "", decoding: "async" });
-      img.onload = () => {
-        art.classList.add("has-art");
-        showBackdrop(img.src);
-      };
-      img.onerror = () => img.remove();
-      img.src = spotifyArt;
-      art.appendChild(img);
-    }
-    surfaceEl.appendChild(
-      el("div", { className: "player-dock-spotify flex items-center gap-3.5 [#player-dock.stage_&]:py-9 [#player-dock.stage_&]:px-6 [#player-dock.stage_&]:gap-7 max-[560px]:[#player-dock.stage_&]:gap-4 max-[560px]:[#player-dock.stage_&]:py-6 max-[560px]:[#player-dock.stage_&]:px-4" }, [
-        backdrop,
-        art,
-        el("div", { className: "player-dock-spotify-text" }, [
-          el("p", { className: "player-dock-spotify-title font-medium [overflow-wrap:anywhere] mt-0 mr-0 mb-1 ml-0 [#player-dock.stage_&]:text-[22px]", text: title || "(untitled)" }),
-          byline,
-          status,
-        ]),
-      ])
-    );
+    const { status, byline, setArt } = spotifySurface(title, entryId, autoplay ? "Connecting to Spotify…" : "Paused");
     const onState = (state) => {
       if (!state || token !== mountToken) return;
       const track = state.track_window?.current_track;
@@ -1069,8 +1176,7 @@ export const Player = (() => {
       const artists = (track.artists || []).map((a) => a.name).join(", ");
       setEngineArtist(artists);
       byline.textContent = [snap?.artist || artists, track.album?.name].filter(Boolean).join(" · ");
-      spotifyArt = (track.album?.images || []).reduce((a, b) => ((b.width || 0) > (a?.width || 0) ? b : a), null)?.url;
-      useSpotifyArt();
+      setArt((track.album?.images || []).reduce((a, b) => ((b.width || 0) > (a?.width || 0) ? b : a), null)?.url);
       engineState(!state.paused, true);
       status.textContent = state.paused ? "Paused" : "Playing via your Spotify account";
       status.classList.remove("failed");
@@ -1234,6 +1340,9 @@ export const Player = (() => {
   // also covers a play request still in flight) unless `keepSpotify`:
   // a run's next track it's already playing, being adopted.
   function clearSurface(keepSpotify = false) {
+    // Before the element is reused: closing it stops the edge.
+    edgeTrack?.close();
+    edgeTrack = null;
     if (!keepSpotify) {
       if (provider === "spotify") Spotify.release();
       spotifyRun = null;
@@ -1263,8 +1372,11 @@ export const Player = (() => {
 
   function mountSource(source, opts) {
     PlayLog.sourceChanged();
-    const isSpotify =
-      source.provider === "spotify" && Spotify.isConnected() && source.identifier.startsWith(SPOTIFY_TRACK_PREFIX);
+    const isTrack = source.provider === "spotify" && source.identifier.startsWith(SPOTIFY_TRACK_PREFIX);
+    // The edge stream needs no Spotify sign-in here. Not for a track the
+    // in-browser player already went on to by itself.
+    const viaEdge = isTrack && !opts.adopt && !!edgeSpotifyQuality();
+    const isSpotify = viaEdge || (isTrack && Spotify.isConnected());
     clearSurface(isSpotify && !!opts.adopt);
     const token = mountToken;
     // The source's own provider (a Spotify track without a Spotify
@@ -1287,9 +1399,15 @@ export const Player = (() => {
     if (isSpotify) {
       provider = "spotify";
       const spotifyId = source.identifier.slice(SPOTIFY_TRACK_PREFIX.length);
-      mountSpotify(spotifyId, currentTitle, snap?.current?.entry_id, opts);
-      mounted();
-      startSpotifyProgressPolling(token, spotifyId);
+      if (viaEdge) {
+        const durationMs = source.duration_ms || snap?.duration_ms || 0;
+        mountEdgeSpotify(spotifyId, currentTitle, snap?.current?.entry_id, durationMs, opts);
+        mounted();
+      } else {
+        mountSpotify(spotifyId, currentTitle, snap?.current?.entry_id, opts);
+        mounted();
+        startSpotifyProgressPolling(token, spotifyId);
+      }
     } else if (source.provider === "youtube") {
       provider = "youtube";
       const videoId = source.embed_url.split("/").pop();
@@ -1354,8 +1472,9 @@ export const Player = (() => {
     if (!isProviderAllowed("spotify")) return [];
     const ahead = s.run_ahead || [];
     if (!ahead.length || !getSmartTransitions()) return [];
-    await Spotify.ready;
-    if (!Spotify.isConnected()) return [];
+    await Promise.all([Spotify.ready, Server.ready]);
+    // Smart transitions are the in-browser player's: a stream is one track.
+    if (edgeSpotifyQuality() || !Spotify.isConnected()) return [];
     const isTrack = (identifier) => !!identifier?.startsWith(SPOTIFY_TRACK_PREFIX);
     const lists = await Promise.all(ahead.map((it) => (it.source ? null : loadSources(it.entry_id))));
     const run = [];
@@ -1392,6 +1511,7 @@ export const Player = (() => {
       loadSourcesWith(s.current.entry_id, s.source),
       Spotify.ready,
       adopt ? [] : spotifyRunFor(s),
+      Server.ready,
     ]).then(([list, , run]) => {
       if (mountedKey !== key) return;
       // Ordered by this device's Settings-mode source preference, not
@@ -2504,6 +2624,16 @@ export const Player = (() => {
     if (provider !== "spotify" || spotifyPending || !spotifyMountedId) return null;
     const token = mountToken;
     const id = spotifyMountedId;
+    const track = edgeTrack;
+    if (track) {
+      if (!localPlaying) return null;
+      const at = track.position();
+      return () => {
+        if (token !== mountToken) return;
+        track.seek(at);
+        track.play();
+      };
+    }
     const state = await Spotify.getCurrentState().catch(() => null);
     if (!state || token !== mountToken) return null;
     const heldAt = performance.now();

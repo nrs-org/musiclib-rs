@@ -10,6 +10,7 @@ export const Server = (() => {
   let discord = false;
   let creditEdits = false;
   let ingest = false;
+  let spotifyStream = false;
 
   function ago(seconds) {
     const s = Math.max(0, Date.now() / 1000 - seconds);
@@ -30,6 +31,7 @@ export const Server = (() => {
     discord = edge && caps.discord_sdk === true;
     creditEdits = caps.credit_edits === true;
     ingest = caps.ingest === true;
+    spotifyStream = caps.spotify_stream === true;
     document.documentElement.dataset.server = caps.server || "primary";
     if (!edge) return;
     const pending = caps.pending_ops ?? 0;
@@ -43,6 +45,7 @@ export const Server = (() => {
   }
 
   const ready = refresh();
+  window.addEventListener("backendchange", refresh);
   setInterval(refresh, 60_000);
-  return { ready, isEdge: () => edge, hasDiscord: () => discord, creditEdits: () => creditEdits, canIngest: () => ingest };
+  return { ready, isEdge: () => edge, hasDiscord: () => discord, creditEdits: () => creditEdits, canIngest: () => ingest, spotifyStream: () => spotifyStream };
 })();
